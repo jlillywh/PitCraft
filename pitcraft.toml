@@ -56,6 +56,14 @@ powder_factor_kg_t = 0.25   # kg of explosive per tonne of rock blasted
 default_blast_bank_m3 = 20000 # default shot volume (bank m3) for manual and auto-blasts
 auto_blast = true           # blast automatically when the excavator runs out of blasted rock
 
+[geology]
+seed = 42                   # random seed for the synthetic 3D gold block model
+block_size_xy_m = 5.0       # horizontal block size (east-west and north-south)
+block_size_z_m = 5.0        # vertical block height (matches bench height)
+max_depth_m = 100.0         # maximum depth modelled below original ground
+cutoff_grade_gt = 0.8       # gold cutoff grade (g/t Au) separating ore from waste
+background_grade_gt = 0.05  # background gold grade (g/t Au) in barren host rock
+
 [dump]
 x_m = 330.0
 y_m = 100.0
