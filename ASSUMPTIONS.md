@@ -36,12 +36,13 @@ Keep the two in step.
 | trucks.speed_empty_kmh | 35 km/h | Average empty return speed. |
 | trucks.queue_spacing_m | 18 m | Visual gap between waiting trucks (display only). |
 
-## Pit (Phase 1, pre-placed)
+## Pit (Phase 1 demo defaults)
 | Key | Value | Reason |
 |---|---|---|
 | pit.x_m, y_m, width_m, length_m | (80, 160), 80 × 60 m | A starter pit west of the loading point. |
 | pit.depth_m | 15 m | Three benches; about 72,000 bank m³ (194,000 t). |
 | pit.bench_height_m | 5 m | Common bench height for selective gold mining. |
+| *rule* build limits | 10–400 m sides, 5–100 m deep | Guardrails on proposed pits in Phase 2. |
 | *rule* walls | vertical | Batters and berms come with Phase 3. |
 | *rule* dig order | bench by bench, outward from the loading point | Simple face advance away from the trucks. |
 
@@ -50,6 +51,7 @@ Keep the two in step.
 |---|---|---|
 | dump.x_m, y_m, width_m, length_m | (330, 100), 120 × 100 m | East of the pit; one lift holds the whole starter pit. |
 | dump.lift_height_m | 10 m | Typical dump lift. |
+| *rule* build limits | 10–400 m sides, 1–50 m lifts | Guardrails on proposed dumps in Phase 2. |
 | *rule* placement | fills outward from the tip point, then a new lift on the same footprint | Simple end-tipping advance; no setbacks yet. |
 
 ## Haul route
@@ -82,6 +84,7 @@ Keep the two in step.
 | agent.model | `"claude-sonnet-5-5"` | Strong tool-use accuracy at lower cost than Opus. |
 | agent.max_turns | 8 | Caps tool-use loops per user message so a runaway turn stops cleanly. |
 | agent.max_tokens | 1024 | Enough for concise replies and tool calls while keeping latency low. |
+| *rule* history & clicks | last 10 messages, last 10 clicks | Bounds token usage and map clutter while sending live mine state every turn. |
 
 ## Sanity check (default config)
 - Excavator-limited rate: 89.7 t ÷ (45 + 4 × 30 s) = **1,957 t/h**.

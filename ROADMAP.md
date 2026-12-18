@@ -15,15 +15,20 @@ Done (2026-12-17):
   play/pause/speed, command console, cursor coordinates, click-to-log coordinates.
 - Commands: start, pause, speed, advance, trucks, add/remove truck, pit W L [D], depth, reset, status, help.
 
-## 🔜 Phase 2 – Agent and clicking
+## ✅ Phase 2 – Agent and clicking
 Step-by-step plan: `docs/phase2-plan.md`.
-Click on the map to get coordinates; the agent turns plain-English requests into tool calls.
-Build a pit, a haul road, or a dump from a click and a sentence.
-- Start from bare ground (no pre-placed pit/route/dump).
-- Tools: propose_pit, propose_dump, propose_haul_road, confirm_build, assign_excavator, set_fleet, start/pause, status.
-- Multiple pits/dumps/routes; a route network instead of one polyline.
+Click on the map to place waypoints and type commands or plain English; an AI agent turns
+requests into tool calls that propose a pit, waste dump, or haul road for confirmation.
 
-## ⬜ Phase 3 – Blasting and swell
+Done (2026-12-17):
+- Road network (`mine/roads.py`) with vertex snapping, T-junction segment splitting, and Dijkstra shortest-path routing.
+- Multi-pit/dump/road layout (`mine/layout.py`) and bare-ground default start (`scenario.start = "bare"`, `"demo"` keeps Phase 1).
+- Proposal-based build and control tools (`mine/tools.py`) with geometry checks and JSON schemas: `propose_pit`, `propose_dump`, `propose_haul_road`, `confirm_build`, `cancel_build`, `assign_excavator`, `set_fleet`, `start`, `pause`, `set_speed`, `status`, `describe_mine`.
+- Browser map clicking (`/api/click`, `/api/clicks/clear`) with numbered `P1`–`P10` markers, dashed 3D proposal previews, and Confirm / Cancel / Clear points buttons.
+- Anthropic tool-use agent (`mine/agent.py`, `mine/agent_prompt.md`) using `ANTHROPIC_API_KEY`, conversation history, token logging, and fake-client tests.
+- Unified console (`/api/say`) running typed commands first (`pit here`, `dump here`, `road`, `confirm`, `cancel`, `assign`) and routing plain English to the agent.
+
+## 🔜 Phase 3 – Blasting and swell
 Blast a strip to turn in-place rock into loose (blasted) material using the swell factor, then dig it.
 Bench-style pit walls (batter angle, berm width), ramps so trucks drive into the pit.
 
