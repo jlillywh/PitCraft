@@ -6,7 +6,7 @@ from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
-from mine import agent
+from mine import agent, tools
 from mine.commands import run_command
 from mine.world import get_world
 
@@ -101,3 +101,36 @@ def api_click(request):
 def api_clicks_clear(request):
     clicks = get_world().clear_clicks()
     return JsonResponse({"clicks": clicks})
+
+
+@require_POST
+def api_tool(request):
+    """Invoke a named tool from mine.tools with structured JSON arguments."""
+    try:
+        body = json.loads(request.body or b"{}")
+        if not isinstance(body, dict):
+            return HttpResponseBadRequest("bad JSON")
+        name = body.get("name")
+        args = body.get("args", {})
+    except ValueError:
+        return HttpResponseBadRequest("bad JSON")
+    if not isinstance(name, str) or name not in tools.TOOLS:
+        return HttpResponseBadRequest(f"Unknown tool: {name!r}")
+    if not isinstance(args, dict):
+        return HttpResponseBadRequest("args must be a JSON object")
+
+    world = get_world()
+    before = world.scenario
+    fn = tools.TOOLS[name]
+    try:
+        res = fn(world, **args)
+    except TypeError as e:
+        return HttpResponseBadRequest(f"Bad arguments for {name}: {e}")
+    return JsonResponse(
+        {
+            "ok": bool(res.get("ok", False)),
+            "reply": str(res.get("message", "")),
+            "result": res,
+            "reset": world.scenario != before,
+        }
+    )
