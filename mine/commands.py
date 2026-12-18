@@ -24,6 +24,9 @@ HELP = """Commands:
   blast [VOLUME]                blast next in-situ rock (bank m3; default 20,000)
   blast strip                   blast current-bench cells between the last two clicked points
   autoblast on|off              toggle automatic blasting when blasted rock runs out
+  drill [DEPTH]                 drill an exploration hole at the last clicked point (default 50 m)
+  drill all [DEPTH]             drill exploration holes at all clicked points
+  drill grid [SPACING] [DEPTH]  drill a grid between the last two clicked points (default 40 m)
   pit W L [D]                   resize the pit (m); keeps its east edge at the loading point; resets
   depth D                       change pit depth (m); resets
   reset                         start the scenario again
@@ -252,6 +255,34 @@ def run_command(world: World, text: str) -> str:
             if len(args) == 1 and args[0] in ("on", "off"):
                 return tools.set_auto_blast(world, args[0] == "on")["message"]
             return "Bad arguments for 'autoblast'. Use: autoblast on|off."
+        if cmd == "drill":
+            if not args or (len(args) == 1 and _is_num(args[0])):
+                if not world.clicks:
+                    return "No clicked point yet. Click on the map first."
+                px, py = _click_xy(world.clicks[-1])
+                depth = _num(args[0]) if args else None
+                return tools.drill(world, x=px, y=py, depth_m=depth)["message"]
+            if args[0] == "all" and len(args) in (1, 2) and (len(args) == 1 or _is_num(args[1])):
+                if not world.clicks:
+                    return "No clicked points yet. Click on the map first."
+                depth = _num(args[1]) if len(args) == 2 else None
+                lines = []
+                for pt in list(world.clicks):
+                    px, py = _click_xy(pt)
+                    lines.append(tools.drill(world, x=px, y=py, depth_m=depth)["message"])
+                return "\n".join(lines)
+            if args[0] == "grid" and len(args) in (1, 2, 3) and all(_is_num(a) for a in args[1:]):
+                if len(world.clicks) < 2:
+                    return "Need at least two clicked points (opposite corners of the drill grid)."
+                x1, y1 = _click_xy(world.clicks[-2])
+                x2, y2 = _click_xy(world.clicks[-1])
+                rx, ry = min(x1, x2), min(y1, y2)
+                rw, rl = abs(x2 - x1), abs(y2 - y1)
+                spacing = _num(args[1]) if len(args) >= 2 else None
+                depth = _num(args[2]) if len(args) >= 3 else None
+                return tools.drill_grid(
+                    world, x=rx, y=ry, width=rw, length=rl, spacing_m=spacing, depth_m=depth
+                )["message"]
         if cmd == "depth" and args:
             return set_depth(world, _num(args[0]))
         if cmd == "reset":

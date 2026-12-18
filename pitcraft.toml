@@ -64,6 +64,13 @@ max_depth_m = 100.0         # maximum depth modelled below original ground
 cutoff_grade_gt = 0.8       # gold cutoff grade (g/t Au) separating ore from waste
 background_grade_gt = 0.05  # background gold grade (g/t Au) in barren host rock
 
+[drilling]
+default_depth_m = 50.0      # default vertical exploration drillhole depth
+interval_m = 5.0            # assay composite interval downhole
+max_depth_m = 100.0         # maximum allowed exploration hole depth
+default_grid_spacing_m = 40.0 # default hole spacing for drill_grid
+max_grid_holes = 25         # maximum holes drilled in a single drill_grid call
+
 [dump]
 x_m = 330.0
 y_m = 100.0

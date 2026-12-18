@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import simpy
 
 from .config import bucket_payload_t, kmh_to_ms
+from .geology import BlockModel, Drillhole
 from .layout import MineLayout
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
@@ -98,6 +99,14 @@ class MineSim:
         self.default_blast_bank_m3 = float(bl.get("default_blast_bank_m3", 20000.0))
         self.auto_blast = True if is_demo else bool(bl.get("auto_blast", True))
         self._blast_event: simpy.Event = self.env.event()
+
+        geo = cfg.get("geology", {})
+        self.block_model = BlockModel.from_config(cfg)
+        self.cutoff_grade_gt = float(geo.get("cutoff_grade_gt", 0.8))
+        dr = cfg.get("drilling", {})
+        self.default_drill_depth_m = float(dr.get("default_depth_m", 50.0))
+        self.drill_interval_m = float(dr.get("interval_m", 5.0))
+        self.max_drill_depth_m = float(dr.get("max_depth_m", self.block_model.max_depth_m))
 
         self.excavator = simpy.Resource(self.env, capacity=1)
         self.excavator_state = "idle"
@@ -203,6 +212,16 @@ class MineSim:
         if self.auto_blast:
             self._notify_blast()
         return self.auto_blast
+
+    # --- exploration drilling ---------------------------------------------
+    def drill_hole(self, x: float, y: float, depth_m: float | None = None) -> Drillhole:
+        """Drill a vertical exploration hole at (x, y) and record its downhole assays."""
+        d = self.default_drill_depth_m if depth_m is None else float(depth_m)
+        if d <= 0.0 or d > self.max_drill_depth_m + EPS:
+            raise ValueError(f"Drill depth must be between 0 and {self.max_drill_depth_m:g} m")
+        intervals = self.block_model.sample_drillhole(x, y, d, interval_m=self.drill_interval_m)
+        collar_z = self.terrain.height_at(float(x), float(y))
+        return self.mine_layout.add_drillhole(x, y, collar_z, d, intervals)
 
     def _dig_bucket_m3(self, pit: Pit, want_m3: float) -> float:
         got = pit.dig(want_m3, blasted_only=True)
@@ -578,11 +597,13 @@ class MineSim:
             "dump_loose_m3": round(dump_loose, 1),
             "bucket_t": round(self.bucket_t, 2),
             "trucks": self.active_trucks,
+            "drillholes": len(self.mine_layout.drillholes),
+            "cutoff_grade_gt": round(self.cutoff_grade_gt, 3),
         }
 
     def layout(self) -> dict:
-        """Built geometry (pits, dumps, roads) for the browser."""
-        data = self.mine_layout.to_dict()
+        """Built geometry (pits, dumps, roads, drillholes) for the browser."""
+        data = self.mine_layout.to_dict(cutoff_gt=self.cutoff_grade_gt)
         # Kept for Phase 1 compatibility (e.g. test_http_endpoints).
         data["route"] = self.route.to_list() if self.route is not None else []
         return data

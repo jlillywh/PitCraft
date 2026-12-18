@@ -286,7 +286,10 @@ def test_gemini_schema_conversion_converts_all_tools_and_strips_additional_prope
         assert _find_keys(dumped_snake, forbidden) == []
         assert _find_keys(dumped_camel, forbidden) == []
         # Ensure zero-argument tools omit empty OBJECT parameters.
-        if decl.name in {"confirm_build", "cancel_build", "start", "pause", "status", "describe_mine"}:
+        if decl.name in {
+            "confirm_build", "cancel_build", "start", "pause", "status",
+            "describe_mine", "exploration_summary",
+        }:
             assert decl.parameters is None
         else:
             assert decl.parameters is not None

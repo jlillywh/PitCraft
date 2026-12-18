@@ -34,6 +34,61 @@ class OreZone:
     peak_grade_gt: float
 
 
+@dataclass
+class Drillhole:
+    """One vertical exploration drillhole with downhole gold assay intervals."""
+    id: int
+    x: float
+    y: float
+    collar_z: float
+    depth_m: float
+    intervals: list[dict]
+
+    @property
+    def max_grade_gt(self) -> float:
+        if not self.intervals:
+            return 0.0
+        return max(float(iv["grade_gt"]) for iv in self.intervals)
+
+    @property
+    def avg_grade_gt(self) -> float:
+        total_len = sum(float(iv["to_m"]) - float(iv["from_m"]) for iv in self.intervals)
+        if total_len <= EPS:
+            return 0.0
+        weighted = sum(
+            (float(iv["to_m"]) - float(iv["from_m"])) * float(iv["grade_gt"])
+            for iv in self.intervals
+        )
+        return weighted / total_len
+
+    @property
+    def best_interval(self) -> dict | None:
+        if not self.intervals:
+            return None
+        return max(self.intervals, key=lambda iv: float(iv["grade_gt"]))
+
+    def ore_metres(self, cutoff_gt: float) -> float:
+        c = float(cutoff_gt)
+        return sum(
+            float(iv["to_m"]) - float(iv["from_m"])
+            for iv in self.intervals
+            if float(iv["grade_gt"]) >= c - EPS
+        )
+
+    def to_dict(self, cutoff_gt: float = 0.8) -> dict:
+        return {
+            "id": self.id,
+            "x": round(self.x, 2),
+            "y": round(self.y, 2),
+            "collar_z": round(self.collar_z, 2),
+            "depth_m": round(self.depth_m, 2),
+            "max_grade_gt": round(self.max_grade_gt, 3),
+            "avg_grade_gt": round(self.avg_grade_gt, 3),
+            "ore_metres": round(self.ore_metres(cutoff_gt), 2),
+            "intervals": [dict(iv) for iv in self.intervals],
+        }
+
+
 class BlockModel:
     """Seeded 3D gold grade block model (`grades_gt[kz, jy, ix]`, g/t Au)."""
 

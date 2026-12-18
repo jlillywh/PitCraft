@@ -768,6 +768,152 @@ def set_auto_blast(world: World, on: bool) -> dict:
     }
 
 
+# --- exploration drilling tools (immediate, no proposal step) ---------------
+def _format_hole_line(dh, cutoff: float) -> str:
+    ore_m = dh.ore_metres(cutoff)
+    best = dh.best_interval
+    if ore_m > EPS and best is not None:
+        return (
+            f"DH{dh.id} at ({dh.x:g}, {dh.y:g}) to {dh.depth_m:g} m: "
+            f"peak {dh.max_grade_gt:.2f} g/t ({best['from_m']:g}-{best['to_m']:g} m), "
+            f"{ore_m:g} m ore (>= {cutoff:g} g/t)"
+        )
+    return (
+        f"DH{dh.id} at ({dh.x:g}, {dh.y:g}) to {dh.depth_m:g} m: "
+        f"barren (max {dh.max_grade_gt:.2f} g/t, < {cutoff:g} g/t cutoff)"
+    )
+
+
+def drill(world: World, x: float, y: float, depth_m: float | None = None) -> dict:
+    """Immediately drill one vertical exploration hole at (x, y) and return gold assays."""
+    try:
+        px = _to_float(x, "x")
+        py = _to_float(y, "y")
+        depth = None if depth_m is None else _to_float(depth_m, "depth_m")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+
+    with world.lock:
+        try:
+            dh = world.sim.drill_hole(px, py, depth)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        cutoff = world.sim.cutoff_grade_gt
+        data = dh.to_dict(cutoff_gt=cutoff)
+
+    return {
+        "ok": True,
+        "message": _format_hole_line(dh, cutoff) + ".",
+        "drillhole": data,
+    }
+
+
+def drill_grid(
+    world: World,
+    x: float,
+    y: float,
+    width: float,
+    length: float,
+    spacing_m: float | None = None,
+    depth_m: float | None = None,
+) -> dict:
+    """Immediately drill a regular grid of vertical exploration holes inside a rectangle."""
+    dr = world.cfg.get("drilling", {})
+    default_spacing = float(dr.get("default_grid_spacing_m", 40.0))
+    max_holes = int(dr.get("max_grid_holes", 25))
+    try:
+        x0 = _to_float(x, "x")
+        y0 = _to_float(y, "y")
+        w = _to_float(width, "width")
+        l = _to_float(length, "length")
+        spacing = default_spacing if spacing_m is None else _to_float(spacing_m, "spacing_m")
+        depth = None if depth_m is None else _to_float(depth_m, "depth_m")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+
+    if w < 0.0 or l < 0.0:
+        return {"ok": False, "message": "Grid width and length must be non-negative."}
+    if spacing <= 0.0:
+        return {"ok": False, "message": "Grid spacing must be positive."}
+    map_w, map_l = _map_bounds(world)
+    if x0 < 0.0 or y0 < 0.0 or x0 + w > map_w + EPS or y0 + l > map_l + EPS:
+        return {
+            "ok": False,
+            "message": f"Drill grid runs off the {map_w:g} x {map_l:g} m map.",
+        }
+
+    nx = int(math.floor(w / spacing + EPS)) + 1 if w > EPS else 1
+    ny = int(math.floor(l / spacing + EPS)) + 1 if l > EPS else 1
+    total = nx * ny
+    if total > max_holes:
+        return {
+            "ok": False,
+            "message": (
+                f"Grid would drill {total} holes (max {max_holes} per call). "
+                "Increase spacing or shrink the area."
+            ),
+        }
+
+    if depth is not None and (depth <= 0.0 or depth > world.sim.max_drill_depth_m + EPS):
+        return {
+            "ok": False,
+            "message": f"Drill depth must be between 0 and {world.sim.max_drill_depth_m:g} m.",
+        }
+
+    holes = []
+    with world.lock:
+        cutoff = world.sim.cutoff_grade_gt
+        for j in range(ny):
+            py = min(y0 + j * spacing, map_l)
+            for i in range(nx):
+                px = min(x0 + i * spacing, map_w)
+                holes.append(world.sim.drill_hole(px, py, depth))
+        hits = [h for h in holes if h.ore_metres(cutoff) > EPS]
+        best = max(holes, key=lambda h: h.max_grade_gt) if holes else None
+        serialized = [h.to_dict(cutoff_gt=cutoff) for h in holes]
+
+    msg = f"Drilled {len(holes)} holes on {spacing:g} m spacing: {len(hits)} hit ore (>= {cutoff:g} g/t)."
+    if best is not None and best.ore_metres(cutoff) > EPS:
+        msg += f" Best: {_format_hole_line(best, cutoff)}."
+    elif best is not None:
+        msg += f" Highest grade seen: {best.max_grade_gt:.2f} g/t in DH{best.id}."
+    return {
+        "ok": True,
+        "message": msg,
+        "count": len(holes),
+        "hits": len(hits),
+        "drillholes": serialized,
+    }
+
+
+def exploration_summary(world: World) -> dict:
+    """Summarize all drillholes drilled so far (never exposes un-drilled blocks)."""
+    with world.lock:
+        holes = list(world.layout.drillholes.values())
+        cutoff = world.sim.cutoff_grade_gt
+        if not holes:
+            return {
+                "ok": True,
+                "message": f"No drillholes drilled yet (cutoff {cutoff:g} g/t). Drill points on the map to explore.",
+                "count": 0,
+                "hits": 0,
+                "drillholes": [],
+            }
+        ranked = sorted(holes, key=lambda h: h.max_grade_gt, reverse=True)
+        hits = [h for h in ranked if h.ore_metres(cutoff) > EPS]
+        top_lines = [_format_hole_line(h, cutoff) for h in ranked[:5]]
+        serialized = [h.to_dict(cutoff_gt=cutoff) for h in ranked]
+
+    header = f"Exploration: {len(holes)} drillholes, {len(hits)} mineralized (>= {cutoff:g} g/t cutoff)."
+    return {
+        "ok": True,
+        "message": header + " Top results: " + "; ".join(top_lines) + ".",
+        "count": len(holes),
+        "hits": len(hits),
+        "drillholes": serialized,
+    }
+
+
 def describe_mine(world: World) -> dict:
     """Return a short text summary of the mine (ids, sizes, positions, what is running)."""
     with world.lock:
@@ -820,6 +966,18 @@ def describe_mine(world: World) -> dict:
         else:
             lines.append("Roads: none")
 
+        if layout.drillholes:
+            cutoff = sim.cutoff_grade_gt
+            ranked = sorted(layout.drillholes.values(), key=lambda h: h.max_grade_gt, reverse=True)
+            hits = [h for h in ranked if h.ore_metres(cutoff) > EPS]
+            top = ranked[0]
+            lines.append(
+                f"Drillholes: {len(ranked)} drilled ({len(hits)} hit ore >= {cutoff:g} g/t; "
+                f"best DH{top.id} at ({top.x:g}, {top.y:g}) max {top.max_grade_gt:.2f} g/t)"
+            )
+        else:
+            lines.append("Drillholes: none")
+
         if sim.ready:
             lines.append(
                 f"Excavator: pit {sim.active_pit_id} -> dump {sim.active_dump_id} "
@@ -860,6 +1018,9 @@ TOOLS: dict[str, Callable] = {
     "blast": blast,
     "blast_strip": blast_strip,
     "set_auto_blast": set_auto_blast,
+    "drill": drill,
+    "drill_grid": drill_grid,
+    "exploration_summary": exploration_summary,
 }
 
 TOOL_SPECS: list[dict] = [
@@ -1076,6 +1237,54 @@ TOOL_SPECS: list[dict] = [
                 },
             },
             "required": ["on"],
+        },
+    },
+    {
+        "name": "drill",
+        "description": (
+            "Immediately drill one vertical exploration hole at (x, y) to reveal gold grades "
+            "(g/t Au) at depth. No confirmation step is required."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "description": "Drill collar easting (m)."},
+                "y": {"type": "number", "description": "Drill collar northing (m)."},
+                "depth_m": {
+                    "type": "number",
+                    "description": "Optional hole depth in metres (defaults to 50 m, max 100 m).",
+                },
+            },
+            "required": ["x", "y"],
+        },
+    },
+    {
+        "name": "drill_grid",
+        "description": (
+            "Immediately drill a regular grid of vertical exploration holes inside a rectangle "
+            "given by its south-west corner (x, y), east-west width, and north-south length "
+            "(capped at 25 holes per call)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "description": "South-west corner easting (m)."},
+                "y": {"type": "number", "description": "South-west corner northing (m)."},
+                "width": {"type": "number", "description": "East-west grid width in metres."},
+                "length": {"type": "number", "description": "North-south grid length in metres."},
+                "spacing_m": {"type": "number", "description": "Optional hole spacing in metres (default 40 m)."},
+                "depth_m": {"type": "number", "description": "Optional hole depth in metres (default 50 m)."},
+            },
+            "required": ["x", "y", "width", "length"],
+        },
+    },
+    {
+        "name": "exploration_summary",
+        "description": "Summarize all exploration drillholes drilled so far and their top gold intercepts.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
         },
     },
 ]

@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from typing import Sequence
 
+from .geology import Drillhole
 from .roads import RoadNetwork
 from .route import Route
 from .terrain import Dump, Pit, Terrain
 
 
 class MineLayout:
-    """Holds everything built on the terrain: pits, dumps, roads and access points."""
+    """Holds everything built on the terrain: pits, dumps, roads, drillholes and access points."""
 
     def __init__(self, roads: RoadNetwork | None = None):
         self.pits: dict[int, Pit] = {}
@@ -17,8 +18,10 @@ class MineLayout:
         self.roads: RoadNetwork = roads if roads is not None else RoadNetwork()
         self.loading_points: dict[int, tuple[float, float]] = {}
         self.tip_points: dict[int, tuple[float, float]] = {}
+        self.drillholes: dict[int, Drillhole] = {}
         self._next_pit_id = 1
         self._next_dump_id = 1
+        self._next_drillhole_id = 1
 
     @classmethod
     def from_config(cls, cfg: dict) -> "MineLayout":
@@ -91,6 +94,29 @@ class MineLayout:
     def add_road(self, points: Sequence[Sequence[float]]) -> int:
         return self.roads.add_road(points)
 
+    def add_drillhole(
+        self,
+        x: float,
+        y: float,
+        collar_z: float,
+        depth_m: float,
+        intervals: list[dict],
+        hole_id: int | None = None,
+    ) -> Drillhole:
+        if hole_id is None:
+            hole_id = self._next_drillhole_id
+        self._next_drillhole_id = max(self._next_drillhole_id, hole_id + 1)
+        dh = Drillhole(
+            id=hole_id,
+            x=float(x),
+            y=float(y),
+            collar_z=float(collar_z),
+            depth_m=float(depth_m),
+            intervals=[dict(iv) for iv in intervals],
+        )
+        self.drillholes[hole_id] = dh
+        return dh
+
     def set_loading_point(self, pit_id: int, point: Sequence[float]) -> None:
         if pit_id not in self.pits:
             raise KeyError(f"Unknown pit id {pit_id}")
@@ -120,7 +146,7 @@ class MineLayout:
             return None
         return self.roads.shortest_path(lp, tp, max_dist=max_dist)
 
-    def to_dict(self) -> dict:
+    def to_dict(self, cutoff_gt: float = 0.8) -> dict:
         """Serializable layout lists for the browser."""
         return {
             "pits": [
@@ -152,4 +178,7 @@ class MineLayout:
                 for did, dump in self.dumps.items()
             ],
             "roads": self.roads.to_list(),
+            "drillholes": [
+                dh.to_dict(cutoff_gt=cutoff_gt) for _, dh in sorted(self.drillholes.items())
+            ],
         }
