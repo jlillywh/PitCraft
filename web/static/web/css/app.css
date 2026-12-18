@@ -48,6 +48,9 @@ button:hover { background: #36404d; }
   padding: 2px 4px 6px; }
 #log .you { color: var(--accent); }
 #log .sys { color: var(--muted); }
+#log .agent { color: #7dd3fc; }
+#log .thinking { color: #7dd3fc; opacity: 0.7; font-style: italic; }
+#log .usage { color: var(--muted); font-size: 11px; opacity: 0.8; }
 #pending-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin-bottom: 6px;
   background: rgba(242, 182, 50, 0.14); border: 1px solid rgba(242, 182, 50, 0.45); border-radius: 5px; }
 #pending-bar[hidden] { display: none; }

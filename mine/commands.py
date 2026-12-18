@@ -17,6 +17,7 @@ HELP = """Commands:
   trucks N                      set the fleet size
   add truck [N] | remove truck [N]
   pit here W L [D]              propose a pit centred on the last clicked point
+  dump here W L [LIFT]          propose a waste dump centred on the last clicked point
   road                          propose a haul road through all clicked points
   confirm | cancel              build or discard the pending proposal
   assign PIT DUMP               assign excavator to pit and dump IDs (e.g. assign 1 1)
@@ -24,7 +25,9 @@ HELP = """Commands:
   depth D                       change pit depth (m); resets
   reset                         start the scenario again
   status                        show the numbers
-  help                          this list"""
+  help                          this list
+
+Or type plain English to ask the AI agent (e.g. "build a pit here, 100 by 80 m, 20 m deep")."""
 
 
 # --- tool functions (Phase 2 agent will call these) ------------------------
@@ -118,6 +121,14 @@ def _num(tok: str) -> float:
     return float(tok.rstrip("mx"))
 
 
+def _is_num(tok: str) -> bool:
+    try:
+        _num(tok)
+        return True
+    except ValueError:
+        return False
+
+
 def _click_xy(pt) -> tuple[float, float]:
     if isinstance(pt, dict):
         return float(pt["x"]), float(pt["y"])
@@ -130,7 +141,7 @@ def run_command(world: World, text: str) -> str:
     try:
         toks = shlex.split(text.strip().lower())
     except ValueError:
-        return "Could not parse that command."
+        return f"Unknown command '{text.strip()}'. Type help."
     if not toks:
         return ""
     cmd, args = toks[0], toks[1:]
@@ -151,13 +162,32 @@ def run_command(world: World, text: str) -> str:
             return add_trucks(world, int(_num(args[1])) if len(args) > 1 else 1)
         if cmd == "remove" and args and args[0].startswith("truck"):
             return remove_trucks(world, int(_num(args[1])) if len(args) > 1 else 1)
-        if cmd == "pit" and args and args[0] == "here" and len(args) >= 3:
+        if (
+            cmd == "pit"
+            and args
+            and args[0] == "here"
+            and len(args) in (3, 4)
+            and all(_is_num(a) for a in args[1:])
+        ):
             if not world.clicks:
                 return "No clicked point yet. Click on the map first."
             cx, cy = _click_xy(world.clicks[-1])
             w, l = _num(args[1]), _num(args[2])
             d = _num(args[3]) if len(args) > 3 else float(world.cfg["pit"]["depth_m"])
             return tools.propose_pit(world, cx=cx, cy=cy, width=w, length=l, depth=d)["message"]
+        if (
+            cmd == "dump"
+            and args
+            and args[0] == "here"
+            and len(args) in (3, 4)
+            and all(_is_num(a) for a in args[1:])
+        ):
+            if not world.clicks:
+                return "No clicked point yet. Click on the map first."
+            cx, cy = _click_xy(world.clicks[-1])
+            w, l = _num(args[1]), _num(args[2])
+            lh = _num(args[3]) if len(args) > 3 else None
+            return tools.propose_dump(world, cx=cx, cy=cy, width=w, length=l, lift_height=lh)["message"]
         if cmd == "pit" and len(args) >= 2 and args[0] != "here":
             return resize_pit(world, _num(args[0]), _num(args[1]), _num(args[2]) if len(args) > 2 else None)
         if cmd == "road" and not args:

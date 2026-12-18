@@ -6,6 +6,7 @@ from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
+from mine import agent
 from mine.commands import run_command
 from mine.world import get_world
 
@@ -42,6 +43,39 @@ def api_command(request):
     before = world.scenario
     reply = run_command(world, text)
     return JsonResponse({"reply": reply, "reset": world.scenario != before})
+
+
+@require_POST
+def api_say(request):
+    """Try run_command first; send unknown text to mine.agent.run_agent."""
+    try:
+        body = json.loads(request.body or b"{}")
+        if not isinstance(body, dict):
+            return HttpResponseBadRequest("bad JSON")
+        text = str(body.get("text", ""))
+    except ValueError:
+        return HttpResponseBadRequest("bad JSON")
+    world = get_world()
+    before = world.scenario
+    reply = run_command(world, text)
+    if reply.startswith("Unknown command"):
+        res = agent.run_agent(world, text)
+        return JsonResponse(
+            {
+                "reply": res.get("reply", ""),
+                "source": "agent",
+                "reset": world.scenario != before,
+                "tool_calls": res.get("tool_calls", []),
+                "usage": res.get("usage"),
+            }
+        )
+    return JsonResponse(
+        {
+            "reply": reply,
+            "source": "command",
+            "reset": world.scenario != before,
+        }
+    )
 
 
 @require_POST

@@ -511,6 +511,16 @@ function log(text, cls = 'sys') {
   el.textContent = text;
   $('log').appendChild(el);
   $('log').scrollTop = $('log').scrollHeight;
+  return el;
+}
+
+function formatUsage(usage) {
+  if (!usage) return '';
+  const inp = Number(usage.input_tokens || 0);
+  const out = Number(usage.output_tokens || 0);
+  const total = Number(usage.total_tokens ?? (inp + out));
+  if (total <= 0 && inp <= 0 && out <= 0) return '';
+  return `Tokens: ${fmt(inp)} in / ${fmt(out)} out (${fmt(total)} total)`;
 }
 
 async function command(text) {
@@ -524,10 +534,29 @@ async function command(text) {
   }
 }
 
+async function say(text) {
+  log(`> ${text}`, 'you');
+  const thinking = log('thinking…', 'thinking');
+  try {
+    const r = await post('/api/say', { text });
+    thinking.remove();
+    const isAgent = r.source === 'agent';
+    if (r.reply) log(r.reply, isAgent ? 'agent' : 'sys');
+    if (isAgent) {
+      const usageLine = formatUsage(r.usage);
+      if (usageLine) log(usageLine, 'usage');
+    }
+    if (r.reset) await loadFull();
+  } catch (e) {
+    thinking.remove();
+    log(`Error: ${e.message}`);
+  }
+}
+
 $('cmd-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = $('cmd').value.trim();
-  if (text) command(text);
+  if (text) say(text);
   $('cmd').value = '';
 });
 $('btn-play').addEventListener('click', () => command($('btn-play').textContent === 'Start' ? 'start' : 'pause'));
@@ -665,7 +694,7 @@ function animate() {
   requestAnimationFrame(animate);
 }
 
-log('Welcome to PitCraft (Phase 2). Click the map to place points, or type help.');
+log('Welcome to PitCraft (Phase 2). Click the map to place points, type a command (help), or ask the AI in plain English.');
 await loadFull();
 lastPoll = performance.now();
 poll();
