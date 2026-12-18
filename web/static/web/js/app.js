@@ -63,6 +63,7 @@ const S = {
   scenario: null, zRef: 0, zMaxOrig: 0, nx: 0, ny: 0, cell: 1,
   heights: null, original: null, blasted: null, noise: null,
   terrain: null, layout: null, layoutKey: '', lastLayout: null,
+  drillholesGroup: null, drillholesKey: '', showDrillholes: true,
   orePadRects: [], tsfRects: [], cutoffGrade: 0.8,
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
@@ -311,12 +312,12 @@ function buildLayout(layout) {
     const batter = pit.batter_angle_deg != null ? `, ${Number(pit.batter_angle_deg)}° batter` : '';
     const berm = pit.berm_width_m != null ? `, ${Number(pit.berm_width_m)} m berm` : '';
     const pitLabel = label(`${name} (${pw}×${pl} m, ${pit.depth} m deep${batter}${berm})`);
-    pitLabel.position.copy(toV(px + pw / 2, py + pl + 6, S.original[0] + 2));
+    pitLabel.position.copy(toV(px + pw / 2, py + pl + 6, heightAt(px + pw / 2, py + pl) + 2));
     g.add(pitLabel);
     if (pit.loading_point) {
       const [lx, ly] = pit.loading_point;
       const loadLabel = label(pits.length > 1 ? `Loading ${pit.id}` : 'Loading point');
-      loadLabel.position.copy(toV(lx + 8, ly - 10, S.original[0] + 2));
+      loadLabel.position.copy(toV(lx + 8, ly - 10, heightAt(lx, ly) + 2));
       g.add(loadLabel);
     }
   }
@@ -338,7 +339,7 @@ function buildLayout(layout) {
       text = wasteCount > 1 ? `Waste dump ${dump.id}` : 'Waste dump';
     }
     const dumpLabel = label(text);
-    dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, S.original[0] + 2));
+    dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, heightAt(dx + dw / 2, dy) + 2));
     g.add(dumpLabel);
   }
 
@@ -414,21 +415,54 @@ function buildLayout(layout) {
     g.add(tsfLabel);
   }
 
-  // Render exploration drillholes as vertical colour-coded assay sticks at the collar.
-  const drillholes = layout.drillholes || [];
+  scene.add(g);
+  S.layout = g;
+  if (S.terrain && S.orePadRects.length) {
+    const col = S.terrain.geometry.attributes.color.array;
+    let touched = false;
+    for (const [x, y, w, l] of S.orePadRects) {
+      const i0 = Math.max(0, Math.floor(x / S.cell));
+      const i1 = Math.min(S.nx - 1, Math.ceil((x + w) / S.cell));
+      const j0 = Math.max(0, Math.floor(y / S.cell));
+      const j1 = Math.min(S.ny - 1, Math.ceil((y + l) / S.cell));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const k = j * S.nx + i;
+          if (S.heights[k] - S.original[k] > 0.05) {
+            colourVertex(k, col);
+            touched = true;
+          }
+        }
+      }
+    }
+    if (touched) S.terrain.geometry.attributes.color.needsUpdate = true;
+  }
+}
+
+function updateDrillholes(drillholes) {
+  const list = Array.isArray(drillholes) ? drillholes : [];
+  const key = S.showDrillholes ? `${S.cutoffGrade}:${JSON.stringify(list)}` : 'hidden';
+  if (key === S.drillholesKey) return;
+  S.drillholesKey = key;
+  removeGroup(S.drillholesGroup);
+  S.drillholesGroup = null;
+  if (!S.showDrillholes || !list.length || !S.heights) return;
+
+  const g = new THREE.Group();
   const cutoff = S.cutoffGrade;
-  for (const dh of drillholes) {
+  for (const dh of list) {
     const z0 = heightAt(dh.x, dh.y);
-    const intervals = Array.isArray(dh.intervals) && dh.intervals.length ? dh.intervals : [{ from_m: 0, to_m: dh.depth_m || 50, grade_gt: dh.max_grade_gt || 0 }];
+    const intervals = Array.isArray(dh.intervals) && dh.intervals.length
+      ? dh.intervals
+      : [{ from_m: 0, to_m: dh.depth_m || 50, grade_gt: dh.max_grade_gt || 0 }];
     const stickH = Math.min(22, Math.max(10, (dh.depth_m || 50) * 0.3));
     const totalDepth = dh.depth_m || intervals[intervals.length - 1].to_m || 50;
     for (const iv of intervals) {
       const len = Math.max(0.1, iv.to_m - iv.from_m);
       const segH = (len / totalDepth) * stickH;
-      // Top of stick = surface (from_m = 0), base = bottom of hole (depth_m)
       const yMid = z0 + stickH * (1 - (iv.from_m + len / 2) / totalDepth);
       const gr = Number(iv.grade_gt || 0);
-      let hex = 0x6b7c74; // barren
+      let hex = 0x6b7c74;
       if (gr >= 3.0) hex = 0xff8f00;
       else if (gr >= 2.0) hex = 0xffd700;
       else if (gr >= cutoff) hex = 0xf59e0b;
@@ -456,35 +490,17 @@ function buildLayout(layout) {
     g.add(tag);
   }
   scene.add(g);
-  S.layout = g;
-  if (S.terrain && S.orePadRects.length) {
-    const col = S.terrain.geometry.attributes.color.array;
-    let touched = false;
-    for (const [x, y, w, l] of S.orePadRects) {
-      const i0 = Math.max(0, Math.floor(x / S.cell));
-      const i1 = Math.min(S.nx - 1, Math.ceil((x + w) / S.cell));
-      const j0 = Math.max(0, Math.floor(y / S.cell));
-      const j1 = Math.min(S.ny - 1, Math.ceil((y + l) / S.cell));
-      for (let j = j0; j <= j1; j++) {
-        for (let i = i0; i <= i1; i++) {
-          const k = j * S.nx + i;
-          if (S.heights[k] - S.original[k] > 0.05) {
-            colourVertex(k, col);
-            touched = true;
-          }
-        }
-      }
-    }
-    if (touched) S.terrain.geometry.attributes.color.needsUpdate = true;
-  }
+  S.drillholesGroup = g;
 }
 
 function updateLayout(layout) {
   if (!layout) return;
-  const key = JSON.stringify(layout);
+  S.lastLayout = layout;
+  updateDrillholes(layout.drillholes);
+  const { drillholes: _dh, ...rest } = layout;
+  const key = JSON.stringify(rest);
   if (key === S.layoutKey) return;
   S.layoutKey = key;
-  S.lastLayout = layout;
   buildLayout(layout);
   refreshAssignOptions();
 }
@@ -883,6 +899,11 @@ $('btn-play').addEventListener('click', () => command($('btn-play').textContent 
 $('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
 $('sel-terrain')?.addEventListener('change', (e) => command(e.target.value === 'sample' ? 'dem sample' : 'dem flat'));
 $('btn-drill').addEventListener('click', () => command('drill'));
+$('chk-drillholes')?.addEventListener('change', (e) => {
+  S.showDrillholes = Boolean(e.target.checked);
+  S.drillholesKey = '';
+  updateDrillholes(S.lastLayout?.drillholes || []);
+});
 $('btn-blast').addEventListener('click', () => command('blast'));
 $('chk-autoblast').addEventListener('change', async (e) => {
   autoBlastPending = true;
@@ -989,6 +1010,60 @@ function drawDragRect(p0, p1) {
   S.dragGroup = g;
 }
 
+function snapOutsidePitRim(x, y) {
+  const pits = S.lastLayout?.pits || [];
+  const margin = 4.0;
+  const maxX = S.nx * S.cell, maxY = S.ny * S.cell;
+  let px = x, py = y;
+  for (const pit of pits) {
+    const [rx, ry, rw, rl] = pit.rect;
+    if (px >= rx - 0.5 && px <= rx + rw + 0.5 && py >= ry - 0.5 && py <= ry + rl + 0.5) {
+      const dists = [
+        [Math.abs(px - rx), [Math.max(0, rx - margin), py]],
+        [Math.abs(rx + rw - px), [Math.min(maxX, rx + rw + margin), py]],
+        [Math.abs(py - ry), [px, Math.max(0, ry - margin)]],
+        [Math.abs(ry + rl - py), [px, Math.min(maxY, ry + rl + margin)]],
+      ];
+      dists.sort((a, b) => a[0] - b[0]);
+      [px, py] = dists[0][1];
+    }
+  }
+  return [Number(px.toFixed(1)), Number(py.toFixed(1))];
+}
+
+function segmentCrossesRect(a, b, rect) {
+  const [rx0, ry0, rw, rl] = rect;
+  const rx1 = rx0 + rw, ry1 = ry0 + rl;
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const eps = 1e-6;
+  let t0 = 0, t1 = 1;
+  if (Math.abs(dx) <= eps) {
+    if (!(rx0 + eps < a[0] && a[0] < rx1 - eps)) return false;
+  } else {
+    const tx1 = (rx0 - a[0]) / dx, tx2 = (rx1 - a[0]) / dx;
+    t0 = Math.max(t0, Math.min(tx1, tx2));
+    t1 = Math.min(t1, Math.max(tx1, tx2));
+  }
+  if (Math.abs(dy) <= eps) {
+    if (!(ry0 + eps < a[1] && a[1] < ry1 - eps)) return false;
+  } else {
+    const ty1 = (ry0 - a[1]) / dy, ty2 = (ry1 - a[1]) / dy;
+    t0 = Math.max(t0, Math.min(ty1, ty2));
+    t1 = Math.min(t1, Math.max(ty1, ty2));
+  }
+  return t1 - t0 > eps;
+}
+
+function findCrossedPit(pts) {
+  const pits = S.lastLayout?.pits || [];
+  for (const pit of pits) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (segmentCrossesRect(pts[i], pts[i + 1], pit.rect)) return pit.id;
+    }
+  }
+  return null;
+}
+
 function drawRoadDraft() {
   removeGroup(S.roadGroup);
   S.roadGroup = null;
@@ -997,10 +1072,13 @@ function drawRoadDraft() {
   if (!S.roadDraft.length || !S.heights) return;
   const g = new THREE.Group();
   const lift = 1.0;
-  const allPts = S.hoverPt ? [...S.roadDraft, [S.hoverPt.x, S.hoverPt.y]] : S.roadDraft;
+  const hoverSnapped = S.hoverPt ? snapOutsidePitRim(S.hoverPt.x, S.hoverPt.y) : null;
+  const allPts = hoverSnapped ? [...S.roadDraft, hoverSnapped] : S.roadDraft;
+  const crossedPit = allPts.length >= 2 ? findCrossedPit(allPts) : null;
+  const lineColour = crossedPit != null ? 0xf87171 : TOOL_COLORS.road;
   if (allPts.length >= 2) {
     const vecs = allPts.map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
-    g.add(dashedLine(vecs, TOOL_COLORS.road));
+    g.add(dashedLine(vecs, lineColour));
   }
   let totalLen = 0;
   for (let i = 0; i < S.roadDraft.length; i++) {
@@ -1008,13 +1086,16 @@ function drawRoadDraft() {
     if (i > 0) totalLen += Math.hypot(px - S.roadDraft[i - 1][0], py - S.roadDraft[i - 1][1]);
     const dot = new THREE.Mesh(
       new THREE.SphereGeometry(1.4, 10, 10),
-      new THREE.MeshLambertMaterial({ color: 0xffe082 })
+      new THREE.MeshLambertMaterial({ color: lineColour })
     );
     dot.position.copy(toV(px, py, heightAt(px, py) + 1.4));
     g.add(dot);
   }
   const last = S.roadDraft[S.roadDraft.length - 1];
-  const tag = label(`Road: ${S.roadDraft.length} pts (${totalLen.toFixed(0)} m)`, 'label label-click');
+  const caption = crossedPit != null
+    ? `Crosses Pit ${crossedPit} — add a waypoint around the pit rim`
+    : `Road: ${S.roadDraft.length} pts (${totalLen.toFixed(0)} m) — Finish / Enter / dbl-click`;
+  const tag = label(caption, 'label label-click');
   tag.position.copy(toV(last[0], last[1], heightAt(last[0], last[1]) + 5));
   g.add(tag);
   scene.add(g);
@@ -1081,8 +1162,8 @@ async function finishRoadDraft() {
     return;
   }
   const pts = S.roadDraft.map(([x, y]) => [Number(x.toFixed(1)), Number(y.toFixed(1))]);
-  clearRoadDraft();
-  await callTool('propose_haul_road', { points: pts });
+  const r = await callTool('propose_haul_road', { points: pts });
+  if (r.ok) clearRoadDraft();
 }
 
 function findPitForRect(x, y, w, l) {
@@ -1298,9 +1379,10 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
   }
 
   if (S.tool === 'road') {
+    const [rx, ry] = snapOutsidePitRim(p.x, p.y);
     const prev = S.roadDraft[S.roadDraft.length - 1];
-    if (!prev || Math.hypot(p.x - prev[0], p.y - prev[1]) > 1.5) {
-      S.roadDraft.push([Number(p.x.toFixed(1)), Number(p.y.toFixed(1))]);
+    if (!prev || Math.hypot(rx - prev[0], ry - prev[1]) > 1.5) {
+      S.roadDraft.push([rx, ry]);
       drawRoadDraft();
     }
     return;
@@ -1327,6 +1409,7 @@ async function loadFull() {
   S.scenario = full.scenario;
   buildTerrain(full.terrain);
   S.layoutKey = '';
+  S.drillholesKey = '';
   S.clicksKey = '';
   S.pendingKey = '';
   if (full.stats && typeof full.stats.cutoff_grade_gt === 'number') {

@@ -33,6 +33,7 @@ def test_index_has_phase4_controls_and_geology_stats(bare_client):
     html = resp.content.decode("utf-8")
 
     assert 'id="btn-drill"' in html
+    assert 'id="chk-drillholes"' in html
     for elem_id in (
         "s-cutoff",
         "s-ore-dumped",
