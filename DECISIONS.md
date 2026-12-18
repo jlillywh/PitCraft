@@ -26,3 +26,6 @@ Choices made without asking, with the simpler option picked. Newest at the botto
 19. **Codespaces and CI use Python 3.13** (Django 6.1 needs 3.12+). Local development is on 3.14.
 20. **Codespaces hosts are allowed only when `CODESPACES=true`**, adding `.app.github.dev` to `ALLOWED_HOSTS` and CSRF trusted origins.
 21. **Phase 2 agent model defaults to `claude-sonnet-5-5`** (in config): good tool use at lower cost than Opus.
+
+## Phase 2 (2026-12-17)
+22. **Road snapping and shortest-path lookup.** Every vertex of an added road is a node in `RoadNetwork`; only the end points of a new road snap to existing nodes within `snap_m` (checked before inserting the new road's vertices so short roads cannot collapse onto themselves). `shortest_path(a, b)` accepts either node IDs or `(x, y)` coordinates (resolved via `nearest_node` with `snap_m` by default) and returns a `Route` along network nodes.

@@ -57,6 +57,11 @@ Keep the two in step.
 |---|---|---|
 | haul_route.points_m | 6-point polyline, 433 m | Long enough for a few minutes of haul each way; flat in Phase 1. |
 
+## Roads
+| Key | Value | Reason |
+|---|---|---|
+| roads.snap_m | 15 m | End points within 15 m of an existing node or road vertex snap to it so clicked roads join cleanly. |
+
 ## Simulation
 | Key | Value | Reason |
 |---|---|---|
