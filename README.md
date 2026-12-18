@@ -108,6 +108,7 @@ Start from a fresh bare map (`reset`) to discover the hidden gold deposit (defau
 6. **Add a Tailings Storage Facility (Phase 6):** Click `(70, 310)` and type `tsf here 100 80 15` → `confirm` (or drag a box with the **TSF (Tailings)** toolbar button) before advancing, then type `water`:
    tracks tailings beach settling, supernatant pond level & freeboard, reclaim water back to the plant, pit dewatering (`dewater on|off`), river discharge, and closed `0 m³` water / `0 t` solids balance errors.
 7. **Try real terrain and voice (Phase 7):** Switch **Terrain** in the top bar from `Flat` to `Valley DEM` (or type `dem sample`, or `dem path/to/site.asc` / `.tif` with optional `rasterio`) to explore and mine across a rolling ~40 m valley/ridge landscape, and click **Voice** in the console (Chrome/Edge) to speak commands or plain-English requests.
+8. **Switch mineral presets, processing routes & PAF/ARD (Phase 8):** Pick **Deposit** in the top bar (`Gold`, `Gold-Copper`, `Copper`, `Iron`, or type `deposit copper`), select a **Plant** processing route (`CIL Gold Mill`, `Heap Leach`, `Flotation`, or `Iron Beneficiation`, or type `plant here flotation`), and draw an engineered **PAF Dump** (`paf dump here 80 80`, assigned via `assign PIT DUMP SP PAF` or the **Assign & Cutoff** panel) to segregate Potentially Acid Forming sulfide waste and cut ARD lime treatment costs by 90%. Click **Save / Load** (`save NAME` / `load NAME`) anytime to save and resume your mine.
 
 *(To load the pre-placed Phase 1 starter mine instead of bare ground, set `start = "demo"` under
 `[scenario]` in `pitcraft.toml`.)*
@@ -132,13 +133,13 @@ Antigravity through `.agent/rules/`). Each phase has a step-by-step plan in `doc
 - Drag to orbit (in Orbit mode), right-drag to pan, scroll to zoom.
 - Left-click the ground to drop numbered markers (`P1`–`P10`); use **Clear points** in the console to remove them.
 - Pending build proposals appear as dashed outlines/lines with **Confirm** and **Cancel** buttons in the console.
-- **Start / Pause**, **Speed**, **Drill**, **Blast**, **Auto-blast**, **Terrain** (`Flat` / `Valley DEM`), and **Reset** are in the top bar; click **Voice** in the console to speak commands.
+- **Start / Pause**, **Speed**, **Drill**, **Drillholes** visibility, **Blast**, **Auto-blast**, **Deposit** (`Gold` / `Gold-Copper` / `Copper` / `Iron`), **Terrain** (`Flat` / `Valley DEM`), **Save / Load**, and **Reset** are in the top bar; click **Voice** in the console to speak commands.
 - Type commands or plain English in the console at the bottom left (`help` lists all commands):
-  - Simulation & terrain: `start`, `pause`, `speed 300`, `advance 1 h`, `dem flat|sample|PATH`, `reset`, `status`, `help`
+  - Simulation, terrain & projects: `start`, `pause`, `speed 300`, `advance 1 h`, `deposit gold|gold_copper|copper|iron`, `dem flat|sample|PATH`, `save [NAME]`, `load NAME`, `saves`, `reset`, `status`, `help`
   - Fleet: `trucks 5`, `add truck [N]`, `remove truck [N]`
   - Exploration: `drill [DEPTH]`, `drill all [DEPTH]`, `drill grid [SPACING] [DEPTH]`
-  - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `stockpile here W L [LIFT]`, `plant here [W L]`, `tsf here [W L [H]]`, `road`, `confirm`, `cancel`, `assign PIT DUMP [STOCKPILE]`, `cutoff GRADE`
-  - Plant, economics & water: `plant rate TPD`, `economics`, `dewater on|off`, `water`
+  - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `paf dump here W L [LIFT]`, `stockpile here W L [LIFT]`, `plant here [W L] [ROUTE]`, `tsf here [W L [H]]`, `road`, `confirm`, `cancel`, `assign PIT DUMP [SP] [PAF]`, `cutoff GRADE`
+  - Plant, economics & water/ARD: `plant rate TPD`, `economics`, `dewater on|off`, `ard treat on|off`, `water`
   - Blasting: `blast [VOLUME]`, `blast strip`, `autoblast on|off`
   - Demo pit tweaks (resets scenario): `pit W L [D]`, `depth D`
 

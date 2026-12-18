@@ -88,3 +88,15 @@ Done (2026-12-18):
 - Real DEM loader (`mine/dem.py`, `[terrain] dem_path`): loads Esri ASCII Grid (`.asc`) and NumPy (`.npy`/`.npz`) natively, GeoTIFF (`.tif`/`.tiff`) via optional `rasterio`, fills nodata, bilinearly resamples onto the grid, and bundles a sample valley/ridge DEM (`data/sample_valley.asc`, ~40 m relief).
 - Non-flat terrain support across the stack (`mine/terrain.py`, `mine/world.py`, `mine/haulage.py`, `web/`): exports `original_b64` for exact cut/fill shading on hills, adjusts `BlockModel` datum to cover ridges, raycasts clicks/draws directly against the 3D terrain mesh, drapes outlines over slopes, and adds `load_dem` / `dem flat|sample|PATH` plus a top-bar **Terrain** switcher.
 - Browser voice input (`web/`): **Voice** button in the console using `SpeechRecognition` / `webkitSpeechRecognition`, feeding spoken commands and plain-English agent requests directly to `/api/say` with graceful fallback when unsupported.
+
+## ✅ Phase 8 – Mineral presets, ore domains, processing routes & PAF/ARD
+Step-by-step plan: `docs/phase8-plan.md`.
+Multi-commodity deposit presets (`gold`, `gold_copper`, `copper`, `iron`), weathering/lithology
+domains (`overburden`, `oxide`, `transition`, `sulfide`), processing routes (`cil`, `heap_leach`,
+`flotation`, `beneficiation`), and PAF vs. NAF waste rock segregation with ARD lime neutralization.
+
+Done (2026-12-18):
+- Mineral presets & ore domains (`mine/geology.py`, `[geology]`): `BlockModel` supports `gold`, `gold_copper`, `copper`, and `iron` presets with multi-element grids (`Au`, `Cu`, `Fe`), undulating weathering domains, PAF sulfide flags, and `set_deposit` / `deposit` command.
+- Processing routes & multi-metal ledger (`mine/plant.py`, `mine/terrain.py`, `mine/haulage.py`): `cil` (CIL/CIP gold mill), `heap_leach` (oxide heap leach, zero slurry tailings), `flotation` (sulfide concentrator), and `beneficiation` (iron crush-screen, 25% tailings reject) with domain-weighted recoveries, route-specific unit opex, multi-metal revenue, and exact per-element metal balances (`Au`, `Cu`, `Fe`).
+- PAF/ARD waste rock & lime neutralization (`mine/water.py`, `mine/haulage.py`, `mine/tools.py`, `[water]`): engineered `PAF Dump` (`propose_paf_dump` / `paf dump here`), 4-destination `assign PIT DUMP [SP] [PAF]` routing, 90% ARD reduction on encapsulated PAF dumps vs. unsegregated waste dumps, hydrated-lime neutralization (`0.74 kg/kg` CaCO3 eq, `$0.25/kg`), `ard treat on|off`, and closed waste-split + acidity balances.
+- Save/load (`mine/save.py`), blast dust plume VFX, and browser UI (`web/`): top-bar **Deposit** selector, **Plant** route selector with distinct 3D industrial silhouettes per route, **PAF Dump** toolbar tool & purple containment visuals, multi-commodity & PAF/ARD HUD stats, and lossless save/load round-trip across all Phase 8 state.

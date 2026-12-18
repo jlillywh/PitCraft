@@ -76,12 +76,16 @@ Keep the two in step.
 ## Geology
 | Key | Value | Reason |
 |---|---|---|
+| geology.deposit | `"gold"` | Default mineral preset (`"gold"`, `"gold_copper"`, `"copper"`, or `"iron"`). |
 | geology.seed | 42 | Deterministic random seed so the default hidden ore body is reproducible across runs and tests. |
 | geology.block_size_xy_m | 5 m | Selective mining unit (SMU) horizontal block size; 100 × 80 blocks keeps the 3D grid fast in NumPy. |
 | geology.block_size_z_m | 5 m | Vertical block height matching the 5 m bench height. |
 | geology.max_depth_m | 100 m | Maximum modelled depth below original ground (matches the 100 m pit depth limit). |
-| geology.cutoff_grade_gt | 0.8 g/t Au | Typical open-pit gold cutoff grade separating ore sent to the stockpile from waste. |
+| geology.cutoff_grade_gt | 0.8 | Primary cutoff grade (Au g/t, AuEq g/t, Cu %, or Fe % depending on deposit preset). |
 | geology.background_grade_gt | 0.05 g/t Au | Trace background gold in barren host rock outside mineralized zones. |
+| geology.overburden_depth_m | 4 m | Average weathered overburden/alluvium thickness (NAF). |
+| geology.oxide_depth_m | 18 m | Average base of oxidized rock zone (NAF, amenable to heap leaching / CIL). |
+| geology.transition_depth_m | 26 m | Average base of transition zone; deeper fresh sulfide rock is PAF in Au/Cu deposits. |
 | *constant* troy ounce | 31.1034768 g/oz | Exact international troy ounce conversion for reporting contained gold in oz. |
 
 ## Drilling
@@ -105,6 +109,9 @@ Keep the two in step.
 | Key | Value | Reason |
 |---|---|---|
 | economics.gold_price_usd_oz | $2,600 /oz | Broad recent realized gold price assumption. |
+| economics.copper_price_usd_t | $9,000 /t | Realized copper price for copper and gold-copper porphyry presets. |
+| economics.iron_price_usd_t | $110 /t | Realized iron ore product price for the iron preset. |
+| economics.lime_cost_usd_kg | $0.25 /kg | Hydrated lime `Ca(OH)2` reagent cost for ARD acidity neutralization. |
 | economics.mining_cost_usd_t | $3.20 /t | Open-pit excavation & pit operations unit cost per total tonne mined. |
 | economics.haul_cost_usd_tkm | $0.35 /t-km | Rigid haul truck fuel, tyres, and maintenance per tonne-km (including ramp legs). |
 | economics.explosives_cost_usd_kg | $1.50 /kg | Bulk ANFO/emulsion and accessories cost per kg of explosive. |
@@ -131,6 +138,10 @@ Keep the two in step.
 | water.pit_inflow_m3_day_per_m | 25 m³/day/m | Groundwater seepage into excavated pits per metre of depth below original ground. |
 | water.dewatering_capacity_m3_day | 2,000 m³/day | Pit sump dewatering pump capacity (pumps to TSF if built, else treated river discharge). |
 | water.dewatering_on | `true` | Dewater pits automatically by default; toggle off to watch pit water accumulate. |
+| water.ard_rate_kg_t_day | 0.004 kg/t/day | Baseline Acid Rock Drainage load (`kg CaCO3 eq` per tonne exposed unsegregated PAF waste per day at 2.5 mm/day rain). |
+| water.paf_cover_efficiency | 0.90 (90%) | ARD load reduction achieved by encapsulating PAF waste in an engineered lined/capped PAF dump. |
+| water.lime_stoich_ratio | 0.74 kg/kg | Stoichiometric hydrated lime `Ca(OH)2` per kg `CaCO3`-equivalent acidity neutralized (`74.09 / 100.09`). |
+| water.ard_treatment_on | `true` | Automatically neutralize generated ARD acidity with lime (toggle off to observe untreated discharge load). |
 | water.step_s | 300 s | Continuous water balance integration step (flushed exactly at the end of every `run_for`). |
 
 ## Dump
@@ -183,3 +194,4 @@ Keep the two in step.
 - Contained gold: 100,000 t of ore at 1.50 g/t = 150,000 g = **4,822.6 troy oz** (`÷ 31.1034768`).
 - Plant feed: 4,000 t/day at 1.50 g/t and 92% recovery pours **177.5 oz/day** ($461k/day revenue at $2,600/oz) and generates 4,000 t/day of tailings solids.
 - Tailings water: 4,000 t/day at 45% solids requires **4,889 m³/day** slurry water, settles into **2,857 m³/day** beach trapping **1,376 m³/day** interstitial pore water, and releases **3,513 m³/day** supernatant for reclaim.
+- ARD & PAF segregation: 100,000 t of exposed unsegregated PAF waste generates **400 kg/day** CaCO3-eq acidity requiring **296 kg/day** hydrated lime ($74/day at $0.25/kg); segregating into an engineered PAF dump (90% cover efficiency) cuts this to **40 kg/day** ($7.40/day).
