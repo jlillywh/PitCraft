@@ -87,6 +87,24 @@ processing_cost_usd_t = 18.00 # milling & leaching cost (USD per tonne ore mille
 ga_cost_usd_day = 15000.0   # site G&A overhead (USD per simulated day)
 drilling_cost_usd_m = 120.0 # exploration drilling cost (USD per metre drilled)
 
+[tailings]
+default_width_m = 120.0     # default TSF basin east-west width
+default_length_m = 100.0    # default TSF basin north-south length
+dam_height_m = 15.0         # perimeter embankment crest height above base
+min_freeboard_m = 2.0       # minimum operating freeboard below dam crest
+slurry_solids_pct = 45.0    # tailings slurry solids concentration (% w/w)
+dry_density_t_m3 = 1.40     # settled tailings beach dry bulk density
+reclaim_pump_m3_day = 6000.0 # max reclaim water pumping rate back to plant
+
+[water]
+rainfall_mm_day = 2.5       # average daily rainfall onto pits and TSF
+evaporation_mm_day = 4.5    # average daily evaporation from open water surfaces
+tsf_seepage_m3_day = 30.0   # basal seepage rate from wet TSF pond
+pit_inflow_m3_day_per_m = 25.0 # groundwater inflow per metre of pit depth
+dewatering_capacity_m3_day = 2000.0 # pit sump dewatering pump capacity
+dewatering_on = true        # automatically pump pit water when excavated
+step_s = 300.0              # continuous water balance step interval (seconds)
+
 [dump]
 x_m = 330.0
 y_m = 100.0

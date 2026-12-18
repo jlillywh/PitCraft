@@ -15,6 +15,7 @@ from . import commands
 from .plant import ProcessingPlant
 from .roads import RoadNetwork
 from .terrain import Dump, Pit
+from .water import TailingsFacility
 from .world import World
 
 MIN_SIDE_M = 10.0
@@ -119,6 +120,9 @@ def _check_footprint_free(world: World, rect: tuple[float, float, float, float],
     for plid, plant in layout.plants.items():
         if _rects_overlap(rect, plant.rect):
             return f"Proposed {kind} overlaps existing plant {plid}."
+    for tid, tsf in layout.tsfs.items():
+        if _rects_overlap(rect, tsf.rect):
+            return f"Proposed {kind} overlaps existing TSF {tid}."
     return None
 
 
@@ -489,6 +493,58 @@ def propose_plant(
     }
 
 
+def propose_tsf(
+    world: World,
+    width: float | None = None,
+    length: float | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+    dam_height_m: float | None = None,
+) -> dict:
+    """Propose a rectangular Tailings Storage Facility (TSF) for confirmation."""
+    tl = world.cfg.get("tailings", {})
+    try:
+        w = float(tl.get("default_width_m", 120.0)) if width is None else _to_float(width, "width")
+        l = float(tl.get("default_length_m", 100.0)) if length is None else _to_float(length, "length")
+        dh = float(tl.get("dam_height_m", 15.0)) if dam_height_m is None else _to_float(dam_height_m, "dam_height_m")
+        fb = float(tl.get("min_freeboard_m", 2.0))
+        rect = _resolve_rect(x, y, cx, cy, w, l)
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+
+    if not (MIN_SIDE_M <= w <= MAX_SIDE_M and MIN_SIDE_M <= l <= MAX_SIDE_M):
+        return {"ok": False, "message": f"TSF width and length must be between {MIN_SIDE_M:g} and {MAX_SIDE_M:g} m."}
+    if not (3.0 <= dh <= 60.0):
+        return {"ok": False, "message": "TSF dam height must be between 3 and 60 m."}
+    if fb >= dh:
+        fb = max(0.5, dh * 0.15)
+
+    with world.lock:
+        err = _check_footprint_free(world, rect, "tailings facility")
+        if err:
+            return {"ok": False, "message": err}
+        x0, y0, w, l = rect
+        proposal = {
+            "type": "tsf",
+            "rect": [x0, y0, w, l],
+            "dam_height_m": dh,
+            "min_freeboard_m": fb,
+        }
+        world.pending = proposal
+
+    cap_m3 = w * l * (dh - fb)
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed TSF {w:g} x {l:g} m, {dh:g} m dam at SW ({x0:g}, {y0:g}) "
+            f"({cap_m3:,.0f} m3 storage below {fb:g} m freeboard). Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
 def propose_haul_road(world: World, points: Sequence[Sequence[float]]) -> dict:
     """Propose a haul road polyline (does not build until confirm_build is called)."""
     if not isinstance(points, Sequence) or isinstance(points, (str, bytes)) or len(points) < 2:
@@ -631,6 +687,29 @@ def confirm_build(world: World) -> dict:
                 ),
                 "id": plant_id,
                 "type": "plant",
+            }
+
+        if kind == "tsf":
+            rect = tuple(proposal["rect"])
+            err = _check_footprint_free(world, rect, "tailings facility")
+            if err:
+                world.pending = None
+                return {"ok": False, "message": err}
+            x0, y0, w, l = rect
+            tsf = TailingsFacility(
+                world.sim.terrain,
+                x0, y0, w, l,
+                dam_height_m=proposal["dam_height_m"],
+                min_freeboard_m=proposal["min_freeboard_m"],
+            )
+            tsf_id = layout.add_tsf(tsf)
+            world.sim.ensure_water_process()
+            world.pending = None
+            return {
+                "ok": True,
+                "message": f"Built TSF {tsf_id} ({w:g} x {l:g} m, {tsf.dam_height_m:g} m embankment).",
+                "id": tsf_id,
+                "type": "tsf",
             }
 
         if kind == "road":
@@ -827,6 +906,38 @@ def economics_summary(world: World) -> dict:
         f"net ${econ['net_cashflow_usd']:,.0f} | unit cost {cpo} | milled {s['ore_processed_t']:,.0f} t."
     )
     return {"ok": True, "message": msg, "economics": econ}
+
+
+def set_dewatering(world: World, on: bool) -> dict:
+    """Enable or disable pit dewatering pumps."""
+    if not isinstance(on, bool):
+        return {"ok": False, "message": "on must be a boolean."}
+    with world.lock:
+        enabled = world.sim.set_dewatering(on)
+    return {
+        "ok": True,
+        "message": f"Pit dewatering {'enabled' if enabled else 'disabled'}.",
+        "dewatering_on": enabled,
+    }
+
+
+def water_balance_summary(world: World) -> dict:
+    """Return site-wide water and tailings solids balance."""
+    with world.lock:
+        wb = world.sim.water_balance()
+        tsf = world.sim._primary_tsf()
+        fb_str = f"freeboard {tsf.freeboard_m:.2f} m" if tsf is not None else "no TSF"
+    msg = (
+        f"Water balance: inflows {wb['inflows_m3']:,.0f} m3 "
+        f"(makeup {wb['makeup_m3']:,.0f}, rain {wb['rainfall_m3']:,.0f}, gw {wb['groundwater_m3']:,.0f}) | "
+        f"outflows {wb['outflows_m3']:,.0f} m3 "
+        f"(evap {wb['evaporation_m3']:,.0f}, seep {wb['seepage_m3']:,.0f}, "
+        f"entrained {wb['entrained_m3']:,.0f}, river {wb['river_discharge_m3']:,.0f}) | "
+        f"storage: TSF pond {wb['tsf_pond_m3']:,.0f} m3 ({fb_str}), pit {wb['pit_water_m3']:,.0f} m3 | "
+        f"reclaim {wb['reclaim_m3']:,.0f} m3 | TSF solids {wb['tsf_solids_t']:,.0f} t | "
+        f"err {wb['water_balance_error_m3']:.1e} m3."
+    )
+    return {"ok": True, "message": msg, "water_balance": wb}
 
 
 def set_fleet(world: World, count: int) -> dict:
@@ -1176,6 +1287,14 @@ def describe_mine(world: World) -> dict:
             ]
             lines.append("Plants: " + "; ".join(pl_parts))
 
+        if layout.tsfs:
+            tsf_parts = [
+                f"TSF {tid}: {t.rect[2]:g}x{t.rect[3]:g} m at ({t.rect[0]:g}, {t.rect[1]:g}) "
+                f"({t.solids_t:,.0f} t solids, pond {t.pond_volume_m3:,.0f} m3, freeboard {t.freeboard_m:.1f} m)"
+                for tid, t in sorted(layout.tsfs.items())
+            ]
+            lines.append("TSFs: " + "; ".join(tsf_parts))
+
         if layout.roads.roads:
             road_parts = []
             for rid, rnodes in sorted(layout.roads.roads.items()):
@@ -1232,6 +1351,9 @@ def describe_mine(world: World) -> dict:
             elif p["type"] == "plant":
                 x, y, w, l = p["rect"]
                 lines.append(f"Pending: processing plant {w:g}x{l:g} m at ({x:g}, {y:g})")
+            elif p["type"] == "tsf":
+                x, y, w, l = p["rect"]
+                lines.append(f"Pending: TSF {w:g}x{l:g} m ({p['dam_height_m']:g} m dam) at ({x:g}, {y:g})")
             elif p["type"] == "road":
                 lines.append(f"Pending: road with {len(p['points'])} points")
 
@@ -1244,6 +1366,7 @@ TOOLS: dict[str, Callable] = {
     "propose_dump": propose_dump,
     "propose_stockpile": propose_stockpile,
     "propose_plant": propose_plant,
+    "propose_tsf": propose_tsf,
     "propose_haul_road": propose_haul_road,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -1251,6 +1374,8 @@ TOOLS: dict[str, Callable] = {
     "set_cutoff": set_cutoff,
     "set_plant_rate": set_plant_rate,
     "economics_summary": economics_summary,
+    "set_dewatering": set_dewatering,
+    "water_balance_summary": water_balance_summary,
     "set_fleet": set_fleet,
     "start": start,
     "pause": pause,
@@ -1600,6 +1725,46 @@ TOOL_SPECS: list[dict] = [
     {
         "name": "economics_summary",
         "description": "Return cumulative gold poured, revenue, operating costs, net cashflow, and cost per ounce.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "propose_tsf",
+        "description": (
+            "Propose a rectangular Tailings Storage Facility (TSF) for user confirmation. "
+            "Provide either south-west corner (x, y) or centre (cx, cy); width, length, and dam_height_m are optional."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "description": "South-west corner easting (m). Use with y."},
+                "y": {"type": "number", "description": "South-west corner northing (m). Use with x."},
+                "cx": {"type": "number", "description": "TSF centre easting (m). Use with cy."},
+                "cy": {"type": "number", "description": "TSF centre northing (m). Use with cx."},
+                "width": {"type": "number", "description": "Optional east-west width in metres (default 120)."},
+                "length": {"type": "number", "description": "Optional north-south length in metres (default 100)."},
+                "dam_height_m": {"type": "number", "description": "Optional perimeter embankment height in metres (default 15)."},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "set_dewatering",
+        "description": "Enable or disable pit dewatering pumps.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "on": {"type": "boolean", "description": "True to pump pit water out, False to let it accumulate."},
+            },
+            "required": ["on"],
+        },
+    },
+    {
+        "name": "water_balance_summary",
+        "description": "Return the site-wide water balance (inflows, outflows, reclaim, pond/pit storage, river discharge) and tailings solids balance.",
         "input_schema": {
             "type": "object",
             "properties": {},

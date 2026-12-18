@@ -20,6 +20,7 @@ from .layout import MineLayout
 from .plant import ProcessingPlant, compute_economics
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
+from .water import TailingsFacility, WaterBalance
 
 
 @dataclass
@@ -146,8 +147,27 @@ class MineSim:
         self.plant_step_s = float(pl.get("step_s", 300.0))
         self._last_plant_t = 0.0
         self._plant_process_started = False
+
+        tl = cfg.get("tailings", {})
+        self.slurry_solids_pct = float(tl.get("slurry_solids_pct", 45.0))
+        self.tsf_dry_density = float(tl.get("dry_density_t_m3", 1.40))
+        self.reclaim_pump_m3_day = float(tl.get("reclaim_pump_m3_day", 6000.0))
+        wt = cfg.get("water", {})
+        self.rainfall_mm_day = float(wt.get("rainfall_mm_day", 2.5))
+        self.evaporation_mm_day = float(wt.get("evaporation_mm_day", 4.5))
+        self.tsf_seepage_m3_day = float(wt.get("tsf_seepage_m3_day", 30.0))
+        self.pit_inflow_m3_day_per_m = float(wt.get("pit_inflow_m3_day_per_m", 25.0))
+        self.dewatering_capacity_m3_day = float(wt.get("dewatering_capacity_m3_day", 2000.0))
+        self.dewatering_on = bool(wt.get("dewatering_on", True))
+        self.water_step_s = float(wt.get("step_s", 300.0))
+        self.water = WaterBalance()
+        self._last_water_t = 0.0
+        self._water_process_started = False
+
         if self.mine_layout.plants:
             self.ensure_plant_process()
+        if self.mine_layout.tsfs:
+            self.ensure_water_process()
 
         self.terrain.pop_dirty()  # the initial surface is sent whole, not as a diff
         self.terrain.pop_blasted_dirty()
@@ -240,9 +260,119 @@ class MineSim:
             taken_g += g_got
         return taken_t, taken_g
 
+    def _primary_tsf(self) -> TailingsFacility | None:
+        if not self.mine_layout.tsfs:
+            return None
+        return self.mine_layout.tsfs[min(self.mine_layout.tsfs)]
+
+    def ensure_water_process(self) -> None:
+        """Start the continuous SimPy water balance loop once needed."""
+        if not self._water_process_started:
+            self._water_process_started = True
+            self._last_water_t = self.env.now
+            self.env.process(self._water_loop())
+
+    def set_dewatering(self, on: bool) -> bool:
+        self.dewatering_on = bool(on)
+        return self.dewatering_on
+
     def _on_tailings_generated(self, tailings_t: float, dt_s: float) -> None:
-        """Hook for Phase 6 tailings/water balance."""
-        return None
+        """Route plant tailings slurry into the TSF (solids beach + supernatant + reclaim)."""
+        if tailings_t <= EPS:
+            return
+        c_s = self.slurry_solids_pct / 100.0
+        slurry_water_m3 = tailings_t * (1.0 - c_s) / c_s
+        tsf = self._primary_tsf()
+        if tsf is None:
+            self.water.makeup_m3 += slurry_water_m3
+            self.water.entrained_m3 += slurry_water_m3
+            self.water.uncontained_tailings_t += tailings_t
+            return
+
+        dt_days = max(0.0, dt_s) / 86400.0
+        reclaim_cap = self.reclaim_pump_m3_day * dt_days if dt_days > 0 else slurry_water_m3
+        reclaim = min(slurry_water_m3, tsf.pond_volume_m3, reclaim_cap)
+        tsf.pond_volume_m3 -= reclaim
+        self.water.reclaim_m3 += reclaim
+
+        makeup = slurry_water_m3 - reclaim
+        self.water.makeup_m3 += makeup
+
+        beach_vol = tsf.deposit_solids(tailings_t, self.tsf_dry_density)
+        porosity = max(0.0, 1.0 - self.tsf_dry_density / self.density)
+        entrained = min(slurry_water_m3, beach_vol * porosity)
+        supernatant = slurry_water_m3 - entrained
+        self.water.entrained_m3 += entrained
+        tsf.pond_volume_m3 += supernatant
+
+    def _advance_water(self, dt: float) -> None:
+        if dt <= EPS:
+            return
+        has_tsf = bool(self.mine_layout.tsfs)
+        excavated_pits = [p for p in self.mine_layout.pits.values() if p.removed_bank_m3 > EPS]
+        if not has_tsf and not excavated_pits:
+            return
+
+        dt_days = dt / 86400.0
+        rain_m = (self.rainfall_mm_day / 1000.0) * dt_days
+        evap_m = (self.evaporation_mm_day / 1000.0) * dt_days
+
+        for _, tsf in sorted(self.mine_layout.tsfs.items()):
+            rain = rain_m * tsf.area_m2
+            tsf.pond_volume_m3 += rain
+            self.water.rainfall_m3 += rain
+
+            evap = min(tsf.pond_volume_m3, evap_m * tsf.area_m2)
+            tsf.pond_volume_m3 -= evap
+            self.water.evaporation_m3 += evap
+
+            seep = min(tsf.pond_volume_m3, self.tsf_seepage_m3_day * dt_days)
+            tsf.pond_volume_m3 -= seep
+            self.water.seepage_m3 += seep
+
+        for pit in excavated_pits:
+            pit_area = float(pit.cells.size * self.terrain.cell_area)
+            pit_depth = max(0.0, float(pit.surface.mean()) - pit.floor_elevation())
+            gw = self.pit_inflow_m3_day_per_m * pit_depth * dt_days
+            self.water.pit_water_m3 += gw
+            self.water.groundwater_m3 += gw
+
+            rain_p = rain_m * pit_area
+            self.water.pit_water_m3 += rain_p
+            self.water.rainfall_m3 += rain_p
+
+            evap_p = min(self.water.pit_water_m3, evap_m * pit_area)
+            self.water.pit_water_m3 -= evap_p
+            self.water.evaporation_m3 += evap_p
+
+        if self.dewatering_on and self.water.pit_water_m3 > EPS:
+            pumped = min(self.water.pit_water_m3, self.dewatering_capacity_m3_day * dt_days)
+            self.water.pit_water_m3 -= pumped
+            tsf = self._primary_tsf()
+            if tsf is not None:
+                tsf.pond_volume_m3 += pumped
+                self.water.dewater_to_tsf_m3 += pumped
+            else:
+                self.water.river_discharge_m3 += pumped
+
+        for _, tsf in sorted(self.mine_layout.tsfs.items()):
+            excess = tsf.pond_volume_m3 - tsf.max_pond_volume_m3
+            if excess > EPS:
+                tsf.pond_volume_m3 -= excess
+                self.water.river_discharge_m3 += excess
+
+    def _water_loop(self):
+        step = max(1.0, self.water_step_s)
+        while True:
+            yield self.env.timeout(step)
+            dt = self.env.now - self._last_water_t
+            self._last_water_t = self.env.now
+            self._advance_water(dt)
+
+    def water_balance(self) -> dict:
+        tsf_pond = sum(t.pond_volume_m3 for t in self.mine_layout.tsfs.values())
+        tsf_solids = sum(t.solids_t for t in self.mine_layout.tsfs.values())
+        return self.water.check(tsf_pond, tsf_solids, self.tailings_solids_t)
 
     def _advance_plant(self, dt: float) -> None:
         if dt <= EPS or not self.mine_layout.plants:
@@ -597,12 +727,19 @@ class MineSim:
     # --- running ----------------------------------------------------------
     def run_for(self, seconds: float) -> None:
         if seconds > 0:
+            if (self.mine_layout.tsfs or self.mine_layout.pits) and not self._water_process_started:
+                self.ensure_water_process()
             self.env.run(until=self.env.now + seconds)
             if self._plant_process_started:
                 dt = self.env.now - self._last_plant_t
                 if dt > EPS:
                     self._last_plant_t = self.env.now
                     self._advance_plant(dt)
+            if self._water_process_started:
+                dt_w = self.env.now - self._last_water_t
+                if dt_w > EPS:
+                    self._last_water_t = self.env.now
+                    self._advance_water(dt_w)
 
     @property
     def now(self) -> float:
@@ -772,6 +909,8 @@ class MineSim:
             pit_benches = 0
             pit_complete = False
         econ = self.economics()
+        wb = self.water_balance()
+        primary_tsf = self._primary_tsf()
         plant_list = list(self.mine_layout.plants.values())
         plant_state = (
             "running" if any(p.state == "running" for p in plant_list)
@@ -827,6 +966,16 @@ class MineSim:
             "total_cost_usd": econ["total_cost_usd"],
             "net_cashflow_usd": econ["net_cashflow_usd"],
             "cost_per_oz_usd": econ["cost_per_oz_usd"],
+            "tsf_solids_t": round(wb["tsf_solids_t"], 1),
+            "tsf_pond_m3": round(wb["tsf_pond_m3"], 1),
+            "tsf_freeboard_m": round(primary_tsf.freeboard_m, 2) if primary_tsf is not None else None,
+            "reclaim_water_m3": round(wb["reclaim_m3"], 1),
+            "makeup_water_m3": round(wb["makeup_m3"], 1),
+            "pit_water_m3": round(wb["pit_water_m3"], 1),
+            "river_discharge_m3": round(wb["river_discharge_m3"], 1),
+            "dewatering_on": self.dewatering_on,
+            "water_balance_error_m3": wb["water_balance_error_m3"],
+            "solids_balance_error_t": wb["solids_balance_error_t"],
         }
 
     def layout(self) -> dict:

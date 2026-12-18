@@ -21,6 +21,9 @@ HELP = """Commands:
   stockpile here W L [LIFT]     propose an ore stockpile centred on the last clicked point
   plant here [W L]              propose a gold processing plant centred on the last clicked point
   plant rate TPD                set processing plant throughput (tonnes/day)
+  tsf here [W L [H]]            propose a Tailings Storage Facility centred on the last clicked point
+  dewater on|off                toggle pit dewatering pumps
+  water                         show site-wide water and tailings balance
   road                          propose a haul road through all clicked points
   confirm | cancel              build or discard the pending proposal
   assign PIT DUMP [STOCKPILE]   assign excavator to pit, waste dump, and optional ore stockpile
@@ -251,6 +254,20 @@ def run_command(world: World, text: str) -> str:
             return tools.set_plant_rate(world, _num(args[1]))["message"]
         if cmd in ("economics", "econ") and not args:
             return tools.economics_summary(world)["message"]
+        if cmd == "tsf" and args and args[0] == "here" and len(args) in (1, 3, 4) and all(_is_num(a) for a in args[1:]):
+            if not world.clicks:
+                return "No clicked point yet. Click on the map first."
+            cx, cy = _click_xy(world.clicks[-1])
+            w = _num(args[1]) if len(args) >= 3 else None
+            l = _num(args[2]) if len(args) >= 3 else None
+            dh = _num(args[3]) if len(args) == 4 else None
+            return tools.propose_tsf(world, cx=cx, cy=cy, width=w, length=l, dam_height_m=dh)["message"]
+        if cmd == "dewater":
+            if len(args) == 1 and args[0] in ("on", "off"):
+                return tools.set_dewatering(world, args[0] == "on")["message"]
+            return "Bad arguments for 'dewater'. Use: dewater on|off."
+        if cmd == "water" and not args:
+            return tools.water_balance_summary(world)["message"]
         if cmd == "pit" and len(args) >= 2 and args[0] != "here":
             return resize_pit(world, _num(args[0]), _num(args[1]), _num(args[2]) if len(args) > 2 else None)
         if cmd == "road" and not args:

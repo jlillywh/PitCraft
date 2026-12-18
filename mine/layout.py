@@ -8,15 +8,17 @@ from .plant import ProcessingPlant
 from .roads import RoadNetwork
 from .route import Route
 from .terrain import Dump, Pit, Terrain
+from .water import TailingsFacility
 
 
 class MineLayout:
-    """Holds everything built on the terrain: pits, dumps, plants, roads, drillholes and access points."""
+    """Holds everything built on the terrain: pits, dumps, plants, TSFs, roads, drillholes."""
 
     def __init__(self, roads: RoadNetwork | None = None):
         self.pits: dict[int, Pit] = {}
         self.dumps: dict[int, Dump] = {}
         self.plants: dict[int, ProcessingPlant] = {}
+        self.tsfs: dict[int, TailingsFacility] = {}
         self.roads: RoadNetwork = roads if roads is not None else RoadNetwork()
         self.loading_points: dict[int, tuple[float, float]] = {}
         self.tip_points: dict[int, tuple[float, float]] = {}
@@ -24,6 +26,7 @@ class MineLayout:
         self._next_pit_id = 1
         self._next_dump_id = 1
         self._next_plant_id = 1
+        self._next_tsf_id = 1
         self._next_drillhole_id = 1
 
     @classmethod
@@ -103,6 +106,13 @@ class MineLayout:
         self._next_plant_id = max(self._next_plant_id, plant_id + 1)
         self.plants[plant_id] = plant
         return plant_id
+
+    def add_tsf(self, tsf: TailingsFacility, tsf_id: int | None = None) -> int:
+        if tsf_id is None:
+            tsf_id = self._next_tsf_id
+        self._next_tsf_id = max(self._next_tsf_id, tsf_id + 1)
+        self.tsfs[tsf_id] = tsf
+        return tsf_id
 
     def add_drillhole(
         self,
@@ -193,6 +203,9 @@ class MineLayout:
             ],
             "plants": [
                 plant.to_dict(pid) for pid, plant in sorted(self.plants.items())
+            ],
+            "tsfs": [
+                tsf.to_dict(tid) for tid, tsf in sorted(self.tsfs.items())
             ],
             "roads": self.roads.to_list(),
             "drillholes": [
