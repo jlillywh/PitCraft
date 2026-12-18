@@ -103,6 +103,8 @@ Start from a fresh bare map (`reset`) to discover the hidden gold deposit (defau
    to dump 1 (strip ratio **0.40 : 1**, 0 t mass balance error, 0 g gold balance error). Adjust cutoff anytime with `cutoff 1.2`.
 5. **Add a processing plant (Phase 5):** Click `(280, 330)` and type `plant here` → `confirm` (or drag a box with the **Plant** toolbar button) before advancing 48 h, then type `economics`:
    mills **8,000 t** at 4,000 t/day (92% recovery), pouring **284.4 oz Au** (**$739,454** revenue vs. **$522,786** opex = **+$216,668** net cashflow, **$1,838/oz**).
+6. **Add a Tailings Storage Facility (Phase 6):** Click `(70, 310)` and type `tsf here 100 80 15` → `confirm` (or drag a box with the **TSF (Tailings)** toolbar button) before advancing, then type `water`:
+   tracks tailings beach settling, supernatant pond level & freeboard, reclaim water back to the plant, pit dewatering (`dewater on|off`), river discharge, and closed `0 m³` water / `0 t` solids balance errors.
 
 *(To load the pre-placed Phase 1 starter mine instead of bare ground, set `start = "demo"` under
 `[scenario]` in `pitcraft.toml`.)*
@@ -132,8 +134,8 @@ Antigravity through `.agent/rules/`). Each phase has a step-by-step plan in `doc
   - Simulation: `start`, `pause`, `speed 300`, `advance 1 h`, `reset`, `status`, `help`
   - Fleet: `trucks 5`, `add truck [N]`, `remove truck [N]`
   - Exploration: `drill [DEPTH]`, `drill all [DEPTH]`, `drill grid [SPACING] [DEPTH]`
-  - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `stockpile here W L [LIFT]`, `plant here [W L]`, `road`, `confirm`, `cancel`, `assign PIT DUMP [STOCKPILE]`, `cutoff GRADE`
-  - Plant & economics: `plant rate TPD`, `economics`
+  - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `stockpile here W L [LIFT]`, `plant here [W L]`, `tsf here [W L [H]]`, `road`, `confirm`, `cancel`, `assign PIT DUMP [STOCKPILE]`, `cutoff GRADE`
+  - Plant, economics & water: `plant rate TPD`, `economics`, `dewater on|off`, `water`
   - Blasting: `blast [VOLUME]`, `blast strip`, `autoblast on|off`
   - Demo pit tweaks (resets scenario): `pit W L [D]`, `depth D`
 

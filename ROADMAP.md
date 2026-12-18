@@ -70,9 +70,15 @@ Done (2026-12-18):
 - Tools & commands: `propose_plant` / `plant here [W L]`, `set_plant_rate` / `plant rate TPD`, `economics_summary` / `economics`.
 - Browser UI (`web/`): 3D processing plant complex (mill hall + 4 CIL leach tanks), **Plant** graphical map toolbar tool, and live **Plant & Economics** HUD panel.
 
-## 🔜 Phase 6 – Water and tailings
+## ✅ Phase 6 – Water and tailings
+Step-by-step plan: `docs/phase6-plan.md`.
 Slurry to the tailings facility, solids settling into a beach, pond level, reclaim to the plant,
 pit dewatering, discharge to the river. Full water and solids balance checks.
 
-## ⬜ Phase 7 – Real terrain and voice
+Done (2026-12-18):
+- Tailings Storage Facility & site-wide water/solids balance (`mine/water.py`, `[tailings]`, `[water]`): `TailingsFacility` basin with perimeter embankments, slurry settling (`45%` solids, `1.40 t/m³` dry density, interstitial pore water `1/1.40 - 1/2.70 = 0.344 m³/t`), supernatant pond level & freeboard, TSF reclaim pumping back to the plant, rainfall/evaporation/seepage, pit groundwater inflow + pit dewatering, controlled river discharge at minimum freeboard, and exact closed water (`0.0 m³` error) and solids (`0.0 t` error) balances.
+- Tools & commands: `propose_tsf` / `tsf here [W L [H]]`, `set_dewatering` / `dewater on|off`, `water_balance_summary` / `water`.
+- Browser UI (`web/`): 3D TSF embankments + translucent supernatant pond plane + tailings beach tint, **TSF** map toolbar tool, and **Water & Tailings** HUD panel with pit dewatering checkbox.
+
+## 🔜 Phase 7 – Real terrain and voice
 Load a real DEM (rasterio). Voice input with browser speech recognition.

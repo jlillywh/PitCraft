@@ -111,6 +111,27 @@ Keep the two in step.
 | economics.ga_cost_usd_day | $15,000 /day | Site general & administrative overhead (~$5.5 M/yr) once active. |
 | economics.drilling_cost_usd_m | $120 /m | Typical exploration RC/diamond drilling + assaying cost per metre drilled. |
 
+## Tailings
+| Key | Value | Reason |
+|---|---|---|
+| tailings.default_width_m × length_m | 120 × 100 m | Starter tailings basin footprint (~156,000 m³ storage below 2 m freeboard at 15 m dam height). |
+| tailings.dam_height_m | 15 m | Perimeter embankment crest height above original ground. |
+| tailings.min_freeboard_m | 2.0 m | Operating freeboard below dam crest before controlled river discharge activates. |
+| tailings.slurry_solids_pct | 45 % w/w | Conventional thickened gold tailings slurry (1.222 m³ water per tonne solids). |
+| tailings.dry_density_t_m3 | 1.40 t/m³ | Settled tailings beach dry bulk density (porosity `1 - 1.40/2.70 = 0.481`, entrained pore water `0.344 m³/t`). |
+| tailings.reclaim_pump_m3_day | 6,000 m³/day | Max decant reclaim pumping capacity back to the processing plant. |
+
+## Water balance
+| Key | Value | Reason |
+|---|---|---|
+| water.rainfall_mm_day | 2.5 mm/day | Constant average daily precipitation (~912 mm/yr) onto pits and TSF. |
+| water.evaporation_mm_day | 4.5 mm/day | Constant average daily open-water evaporation (~1,642 mm/yr). |
+| water.tsf_seepage_m3_day | 30 m³/day | Basal liner seepage loss when the TSF pond holds water. |
+| water.pit_inflow_m3_day_per_m | 25 m³/day/m | Groundwater seepage into excavated pits per metre of depth below original ground. |
+| water.dewatering_capacity_m3_day | 2,000 m³/day | Pit sump dewatering pump capacity (pumps to TSF if built, else treated river discharge). |
+| water.dewatering_on | `true` | Dewater pits automatically by default; toggle off to watch pit water accumulate. |
+| water.step_s | 300 s | Continuous water balance integration step (flushed exactly at the end of every `run_for`). |
+
 ## Dump
 | Key | Value | Reason |
 |---|---|---|
@@ -160,3 +181,4 @@ Keep the two in step.
 - Blasting 5,000 bank m³: 13,500 t of rock, **6,500 loose m³** of rubble (× 1.30 swell), **3,375 kg** of explosives (× 0.25 kg/t).
 - Contained gold: 100,000 t of ore at 1.50 g/t = 150,000 g = **4,822.6 troy oz** (`÷ 31.1034768`).
 - Plant feed: 4,000 t/day at 1.50 g/t and 92% recovery pours **177.5 oz/day** ($461k/day revenue at $2,600/oz) and generates 4,000 t/day of tailings solids.
+- Tailings water: 4,000 t/day at 45% solids requires **4,889 m³/day** slurry water, settles into **2,857 m³/day** beach trapping **1,376 m³/day** interstitial pore water, and releases **3,513 m³/day** supernatant for reclaim.
