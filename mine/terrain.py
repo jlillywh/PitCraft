@@ -28,7 +28,15 @@ class Terrain:
     @classmethod
     def from_config(cls, cfg: dict) -> "Terrain":
         t = cfg["terrain"]
-        return cls(t["width_m"], t["length_m"], t["cell_size_m"], t["ground_elevation_m"])
+        obj = cls(t["width_m"], t["length_m"], t["cell_size_m"], t["ground_elevation_m"])
+        dem_path = str(t.get("dem_path", "") or "").strip()
+        if dem_path:
+            from .dem import load_dem
+
+            heights = load_dem(dem_path, obj.nx, obj.ny)
+            obj.heights = heights
+            obj.original = heights.copy()
+        return obj
 
     # --- geometry helpers -------------------------------------------------
     @property

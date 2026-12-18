@@ -109,7 +109,18 @@ class MineSim:
         self._blast_event: simpy.Event = self.env.event()
 
         geo = cfg.get("geology", {})
-        self.block_model = BlockModel.from_config(cfg)
+        top_z = float(terrain.original.max())
+        base_z = float(cfg["terrain"]["ground_elevation_m"])
+        if top_z > base_z + EPS:
+            extra_d = top_z - float(terrain.original.min())
+            bm_cfg = {
+                **cfg,
+                "terrain": {**cfg["terrain"], "ground_elevation_m": top_z},
+                "geology": {**geo, "max_depth_m": float(geo.get("max_depth_m", 100.0)) + extra_d},
+            }
+            self.block_model = BlockModel.from_config(bm_cfg)
+        else:
+            self.block_model = BlockModel.from_config(cfg)
         self.cutoff_grade_gt = float(geo.get("cutoff_grade_gt", 0.8))
         dr = cfg.get("drilling", {})
         self.default_drill_depth_m = float(dr.get("default_depth_m", 50.0))

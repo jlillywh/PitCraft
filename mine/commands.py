@@ -24,6 +24,7 @@ HELP = """Commands:
   tsf here [W L [H]]            propose a Tailings Storage Facility centred on the last clicked point
   dewater on|off                toggle pit dewatering pumps
   water                         show site-wide water and tailings balance
+  dem flat|sample|PATH          load flat terrain, sample valley DEM, or a DEM file; resets
   road                          propose a haul road through all clicked points
   confirm | cancel              build or discard the pending proposal
   assign PIT DUMP [STOCKPILE]   assign excavator to pit, waste dump, and optional ore stockpile
@@ -268,6 +269,8 @@ def run_command(world: World, text: str) -> str:
             return "Bad arguments for 'dewater'. Use: dewater on|off."
         if cmd == "water" and not args:
             return tools.water_balance_summary(world)["message"]
+        if cmd == "dem" and len(args) == 1:
+            return tools.load_dem(world, args[0])["message"]
         if cmd == "pit" and len(args) >= 2 and args[0] != "here":
             return resize_pit(world, _num(args[0]), _num(args[1]), _num(args[2]) if len(args) > 2 else None)
         if cmd == "road" and not args:

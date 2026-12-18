@@ -114,8 +114,10 @@ class World:
                 "terrain": {
                     "nx": t.nx, "ny": t.ny, "cell": t.cell,
                     "z_ref": float(t.original.min()),
+                    "dem_path": str(self.cfg["terrain"].get("dem_path", "") or ""),
                     # little-endian float32, row-major heights[j, i], base64 encoded
                     "heights_b64": base64.b64encode(t.flat.astype("<f4").tobytes()).decode("ascii"),
+                    "original_b64": base64.b64encode(t.original.reshape(-1).astype("<f4").tobytes()).decode("ascii"),
                     "blasted": t.blasted_cells(),
                 },
                 "layout": self.sim.layout(),

@@ -940,6 +940,41 @@ def water_balance_summary(world: World) -> dict:
     return {"ok": True, "message": msg, "water_balance": wb}
 
 
+def load_dem(world: World, path: str) -> dict:
+    """Load a real DEM ('flat', 'sample', or path to .asc/.npy/.npz/.tif) and reset the scenario."""
+    spec = str(path or "").strip()
+    if not spec:
+        return {"ok": False, "message": "Provide 'flat', 'sample', or a DEM file path (.asc, .npy, .npz, .tif)."}
+    if spec.lower() == "flat":
+        world.reset({"terrain": {"dem_path": ""}})
+        z0 = float(world.cfg["terrain"]["ground_elevation_m"])
+        return {
+            "ok": True,
+            "message": f"Loaded flat terrain at {z0:g} m elevation. Scenario reset.",
+            "dem_path": "",
+        }
+    from . import dem as dem_mod
+
+    t = world.cfg["terrain"]
+    nx = int(round(t["width_m"] / t["cell_size_m"]))
+    ny = int(round(t["length_m"] / t["cell_size_m"]))
+    try:
+        arr = dem_mod.load_dem(spec, nx, ny)
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    world.reset({"terrain": {"dem_path": spec}})
+    return {
+        "ok": True,
+        "message": (
+            f"Loaded DEM '{spec}' ({nx} x {ny} grid, elevation {arr.min():.1f}–{arr.max():.1f} m). "
+            "Scenario reset."
+        ),
+        "dem_path": spec,
+        "min_z": round(float(arr.min()), 2),
+        "max_z": round(float(arr.max()), 2),
+    }
+
+
 def set_fleet(world: World, count: int) -> dict:
     """Set the truck fleet size (0-50), reusing commands.set_fleet."""
     try:
@@ -1388,6 +1423,7 @@ TOOLS: dict[str, Callable] = {
     "drill": drill,
     "drill_grid": drill_grid,
     "exploration_summary": exploration_summary,
+    "load_dem": load_dem,
 }
 
 TOOL_SPECS: list[dict] = [
@@ -1769,6 +1805,20 @@ TOOL_SPECS: list[dict] = [
             "type": "object",
             "properties": {},
             "required": [],
+        },
+    },
+    {
+        "name": "load_dem",
+        "description": (
+            "Load a terrain Digital Elevation Model ('flat', 'sample' for the bundled valley/ridge DEM, "
+            "or a file path to .asc, .npy, .npz, or .tif/.tiff) and reset the scenario."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "'flat', 'sample', or path to a DEM file."},
+            },
+            "required": ["path"],
         },
     },
 ]

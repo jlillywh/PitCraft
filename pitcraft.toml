@@ -8,6 +8,7 @@ width_m = 500            # east-west extent
 length_m = 400           # north-south extent
 cell_size_m = 1.0        # grid resolution
 ground_elevation_m = 100.0
+dem_path = ""            # "" for flat ground, "sample" for bundled valley DEM, or .asc/.npy/.tif path
 
 [material]
 bank_density_t_m3 = 2.7  # in-situ (in-place) rock density
