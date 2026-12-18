@@ -80,5 +80,11 @@ Done (2026-12-18):
 - Tools & commands: `propose_tsf` / `tsf here [W L [H]]`, `set_dewatering` / `dewater on|off`, `water_balance_summary` / `water`.
 - Browser UI (`web/`): 3D TSF embankments + translucent supernatant pond plane + tailings beach tint, **TSF** map toolbar tool, and **Water & Tailings** HUD panel with pit dewatering checkbox.
 
-## 🔜 Phase 7 – Real terrain and voice
+## ✅ Phase 7 – Real terrain and voice
+Step-by-step plan: `docs/phase7-plan.md`.
 Load a real DEM (rasterio). Voice input with browser speech recognition.
+
+Done (2026-12-18):
+- Real DEM loader (`mine/dem.py`, `[terrain] dem_path`): loads Esri ASCII Grid (`.asc`) and NumPy (`.npy`/`.npz`) natively, GeoTIFF (`.tif`/`.tiff`) via optional `rasterio`, fills nodata, bilinearly resamples onto the grid, and bundles a sample valley/ridge DEM (`data/sample_valley.asc`, ~40 m relief).
+- Non-flat terrain support across the stack (`mine/terrain.py`, `mine/world.py`, `mine/haulage.py`, `web/`): exports `original_b64` for exact cut/fill shading on hills, adjusts `BlockModel` datum to cover ridges, raycasts clicks/draws directly against the 3D terrain mesh, drapes outlines over slopes, and adds `load_dem` / `dem flat|sample|PATH` plus a top-bar **Terrain** switcher.
+- Browser voice input (`web/`): **Voice** button in the console using `SpeechRecognition` / `webkitSpeechRecognition`, feeding spoken commands and plain-English agent requests directly to `/api/say` with graceful fallback when unsupported.

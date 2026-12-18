@@ -2,10 +2,12 @@
 
 [![tests](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml/badge.svg)](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml)
 
-A 3D gold mine simulator in the browser. Phase 4: explore a hidden 3D gold deposit by drilling
-holes, build stepped-wall pits, waste dumps, ore stockpiles and haul roads with typed commands or
-an AI agent, blast rock, and route ore vs. waste by cutoff grade up in-pit ramps.
-See `ROADMAP.md` for where it is going and `ASSUMPTIONS.md` for the numbers.
+A 3D gold mine simulator in the browser (Phases 1–7 complete): load flat ground or a real DEM,
+explore a hidden 3D gold deposit by drilling, draw pits, waste dumps, ore stockpiles, processing
+plants, tailings facilities and haul roads graphically on the map (or by typed commands, voice,
+or an AI agent), blast rock, haul up in-pit ramps, mill ore, and track live economics and
+site-wide water & tailings balances.
+See `ROADMAP.md` for what was built and `ASSUMPTIONS.md` for all engineering numbers.
 
 ## Run
 ```bash
@@ -105,6 +107,7 @@ Start from a fresh bare map (`reset`) to discover the hidden gold deposit (defau
    mills **8,000 t** at 4,000 t/day (92% recovery), pouring **284.4 oz Au** (**$739,454** revenue vs. **$522,786** opex = **+$216,668** net cashflow, **$1,838/oz**).
 6. **Add a Tailings Storage Facility (Phase 6):** Click `(70, 310)` and type `tsf here 100 80 15` → `confirm` (or drag a box with the **TSF (Tailings)** toolbar button) before advancing, then type `water`:
    tracks tailings beach settling, supernatant pond level & freeboard, reclaim water back to the plant, pit dewatering (`dewater on|off`), river discharge, and closed `0 m³` water / `0 t` solids balance errors.
+7. **Try real terrain and voice (Phase 7):** Switch **Terrain** in the top bar from `Flat` to `Valley DEM` (or type `dem sample`, or `dem path/to/site.asc` / `.tif` with optional `rasterio`) to explore and mine across a rolling ~40 m valley/ridge landscape, and click **Voice** in the console (Chrome/Edge) to speak commands or plain-English requests.
 
 *(To load the pre-placed Phase 1 starter mine instead of bare ground, set `start = "demo"` under
 `[scenario]` in `pitcraft.toml`.)*
@@ -129,9 +132,9 @@ Antigravity through `.agent/rules/`). Each phase has a step-by-step plan in `doc
 - Drag to orbit (in Orbit mode), right-drag to pan, scroll to zoom.
 - Left-click the ground to drop numbered markers (`P1`–`P10`); use **Clear points** in the console to remove them.
 - Pending build proposals appear as dashed outlines/lines with **Confirm** and **Cancel** buttons in the console.
-- **Start / Pause**, **Speed**, **Drill**, **Blast**, **Auto-blast**, and **Reset** are in the top bar.
+- **Start / Pause**, **Speed**, **Drill**, **Blast**, **Auto-blast**, **Terrain** (`Flat` / `Valley DEM`), and **Reset** are in the top bar; click **Voice** in the console to speak commands.
 - Type commands or plain English in the console at the bottom left (`help` lists all commands):
-  - Simulation: `start`, `pause`, `speed 300`, `advance 1 h`, `reset`, `status`, `help`
+  - Simulation & terrain: `start`, `pause`, `speed 300`, `advance 1 h`, `dem flat|sample|PATH`, `reset`, `status`, `help`
   - Fleet: `trucks 5`, `add truck [N]`, `remove truck [N]`
   - Exploration: `drill [DEPTH]`, `drill all [DEPTH]`, `drill grid [SPACING] [DEPTH]`
   - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `stockpile here W L [LIFT]`, `plant here [W L]`, `tsf here [W L [H]]`, `road`, `confirm`, `cancel`, `assign PIT DUMP [STOCKPILE]`, `cutoff GRADE`

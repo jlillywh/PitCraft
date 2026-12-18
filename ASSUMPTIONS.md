@@ -8,7 +8,8 @@ Keep the two in step.
 |---|---|---|
 | terrain.width_m × length_m | 500 × 400 m | Big enough for a starter pit, road and dump; 200k cells stays fast in the browser. |
 | terrain.cell_size_m | 1 m | Matches the brief; fine enough to see benches and dump lifts. |
-| terrain.ground_elevation_m | 100 m | Arbitrary datum (RL) until real DEMs arrive in Phase 7. |
+| terrain.ground_elevation_m | 100 m | Arbitrary datum (RL) when `terrain.dem_path = ""` (flat mode). |
+| terrain.dem_path | `""` | Empty = flat ground; `"sample"` loads bundled `data/sample_valley.asc` (~40 m relief); or path to `.asc`, `.npy`, `.npz`, or `.tif`/`.tiff` (via optional `rasterio`). |
 
 ## Material
 | Key | Value | Reason |
@@ -95,7 +96,7 @@ Keep the two in step.
 ## Processing plant
 | Key | Value | Reason |
 |---|---|---|
-| plant.default_width_m × length_m | 60 × 40 m | Compact mill/CIL complex footprint that fits easily alongside stockpiles. |
+| plant.default_width_m × default_length_m | 60 × 40 m | Compact mill/CIL complex footprint that fits easily alongside stockpiles. |
 | plant.throughput_tpd | 4,000 t/day | Typical mid-tier open-pit CIL gold plant (~1.46 Mt/year). |
 | plant.recovery | 0.92 (92%) | Standard CIL/CIP metallurgical gold recovery for free-milling hard-rock ore. |
 | plant.step_s | 300 s | Continuous SimPy integration cadence (plus exact flush at the end of every `run_for`). |
@@ -114,7 +115,7 @@ Keep the two in step.
 ## Tailings
 | Key | Value | Reason |
 |---|---|---|
-| tailings.default_width_m × length_m | 120 × 100 m | Starter tailings basin footprint (~156,000 m³ storage below 2 m freeboard at 15 m dam height). |
+| tailings.default_width_m × default_length_m | 120 × 100 m | Starter tailings basin footprint (~156,000 m³ storage below 2 m freeboard at 15 m dam height). |
 | tailings.dam_height_m | 15 m | Perimeter embankment crest height above original ground. |
 | tailings.min_freeboard_m | 2.0 m | Operating freeboard below dam crest before controlled river discharge activates. |
 | tailings.slurry_solids_pct | 45 % w/w | Conventional thickened gold tailings slurry (1.222 m³ water per tonne solids). |
