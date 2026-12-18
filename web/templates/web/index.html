@@ -31,6 +31,8 @@
         <option value="3600">3600x</option>
       </select>
     </label>
+    <button id="btn-blast" type="button" title="Blast the next shot of in-situ rock">Blast</button>
+    <label class="toggle"><input id="chk-autoblast" type="checkbox" checked> Auto-blast</label>
     <button id="btn-reset" type="button">Reset</button>
     <span id="clock">Day 1 00:00:00</span>
     <span id="cursor" class="muted">x –, y –</span>
@@ -53,6 +55,9 @@
       <dt>Progress</dt><dd id="s-pit">0%</dd>
       <dt>Bench</dt><dd id="s-bench">1 / 1</dd>
       <dt>Removed (bank)</dt><dd id="s-bank">0 m³</dd>
+      <dt>Blasted (bank)</dt><dd id="s-blasted-bank">0 m³</dd>
+      <dt>Blasted (loose)</dt><dd id="s-blasted-loose">0 m³</dd>
+      <dt>Explosives</dt><dd id="s-explosives">0 kg</dd>
       <dt>Dump (loose)</dt><dd id="s-dump">0 m³</dd>
       <dt>Mass balance error</dt><dd id="s-mb">0 t</dd>
     </dl>

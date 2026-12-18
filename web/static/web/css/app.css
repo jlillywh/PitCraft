@@ -24,8 +24,12 @@ button, select, input { font: inherit; color: var(--text); background: #2a323d;
 button { cursor: pointer; }
 button:hover { background: #36404d; }
 #btn-play.running { background: #6b4f12; border-color: var(--accent); }
+#btn-blast { background: #5a3418; border-color: #c97a3a; }
+#btn-blast:hover { background: #73421e; }
+#topbar .toggle { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
+#topbar .toggle input[type="checkbox"] { margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 
-#stats { top: 64px; right: 10px; width: 250px; padding: 10px 14px; max-height: calc(100% - 290px);
+#stats { top: 64px; right: 10px; width: 265px; padding: 10px 14px; max-height: calc(100% - 290px);
   overflow-y: auto; }
 #stats h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);
   margin: 10px 0 4px; }
@@ -42,6 +46,8 @@ button:hover { background: #36404d; }
 .st-queue { background: #7a2e2e; } .st-spot, .st-load { background: #7a6420; }
 .st-haul { background: #2e6a3d; } .st-dump { background: #5a4a8a; }
 .st-return { background: #2d5577; } .st-parked { background: #444; }
+.st-ramp_down { background: #26657c; } .st-ramp_up { background: #4b7a2c; }
+.st-waiting_for_blast { background: #9a4b14; }
 
 #console { left: 10px; bottom: 10px; width: min(640px, calc(100% - 20px)); padding: 8px; }
 #log { height: 150px; overflow-y: auto; white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace;

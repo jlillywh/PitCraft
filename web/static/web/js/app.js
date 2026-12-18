@@ -61,7 +61,7 @@ resize();
 // ---------------------------------------------------------------- state
 const S = {
   scenario: null, zRef: 0, nx: 0, ny: 0, cell: 1,
-  heights: null, original: null, noise: null,
+  heights: null, original: null, blasted: null, noise: null,
   terrain: null, layout: null, layoutKey: '',
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
@@ -78,24 +78,30 @@ function heightAt(x, y) {
 
 // ---------------------------------------------------------------- terrain
 const GROUND = [0.47, 0.55, 0.31], ROCK_TOP = [0.66, 0.55, 0.42], ROCK_DEEP = [0.40, 0.38, 0.37];
+const BLASTED = [0.84, 0.62, 0.36];
 const WASTE = [0.58, 0.52, 0.46];
 
 function colourVertex(k, colours) {
-  const dz = S.heights[k] - S.original[k];
+  const isBlasted = Boolean(S.blasted && S.blasted[k]);
   let c;
-  if (dz < -0.05) {
-    const f = Math.min(-dz / 30, 1);
-    c = [0, 1, 2].map((n) => ROCK_TOP[n] + (ROCK_DEEP[n] - ROCK_TOP[n]) * f);
-  } else if (dz > 0.05) {
-    const f = Math.min(dz / 20, 1) * 0.12;
-    c = WASTE.map((v) => v + f);
+  if (isBlasted) {
+    c = BLASTED;
   } else {
-    c = GROUND;
+    const dz = S.heights[k] - S.original[k];
+    if (dz < -0.05) {
+      const f = Math.min(-dz / 30, 1);
+      c = [0, 1, 2].map((n) => ROCK_TOP[n] + (ROCK_DEEP[n] - ROCK_TOP[n]) * f);
+    } else if (dz > 0.05) {
+      const f = Math.min(dz / 20, 1) * 0.12;
+      c = WASTE.map((v) => v + f);
+    } else {
+      c = GROUND;
+    }
   }
-  const n = 0.9 + 0.2 * S.noise[k];
-  colours[3 * k] = c[0] * n;
-  colours[3 * k + 1] = c[1] * n;
-  colours[3 * k + 2] = c[2] * n;
+  const n = isBlasted ? (0.85 + 0.30 * S.noise[k]) : (0.9 + 0.2 * S.noise[k]);
+  colours[3 * k] = Math.min(1, c[0] * n);
+  colours[3 * k + 1] = Math.min(1, c[1] * n);
+  colours[3 * k + 2] = Math.min(1, c[2] * n);
 }
 
 function buildTerrain(t) {
@@ -105,8 +111,14 @@ function buildTerrain(t) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   Object.assign(S, { nx: t.nx, ny: t.ny, cell: t.cell, zRef: t.z_ref });
   S.heights = new Float32Array(bytes.buffer);
-  S.original = S.heights.slice();
   const n = S.nx * S.ny;
+  S.original = new Float32Array(n).fill(S.zRef);
+  S.blasted = new Uint8Array(n);
+  if (Array.isArray(t.blasted)) {
+    for (const k of t.blasted) {
+      if (k >= 0 && k < n) S.blasted[k] = 1;
+    }
+  }
   S.noise = new Float32Array(n);
   let seed = 12345;
   for (let k = 0; k < n; k++) { seed = (seed * 1664525 + 1013904223) >>> 0; S.noise[k] = seed / 4294967296; }
@@ -141,19 +153,38 @@ function buildTerrain(t) {
 }
 
 function applyTerrainDiff(diff) {
-  if (!diff || !diff.idx.length || !S.terrain) return;
+  if (!diff || !S.terrain) return;
+  const idx = diff.idx || [];
+  const blasted = diff.blasted || [];
+  const unblasted = diff.unblasted || [];
+  if (!idx.length && !blasted.length && !unblasted.length) return;
   const geo = S.terrain.geometry;
   const pos = geo.attributes.position.array;
   const col = geo.attributes.color.array;
-  for (let n = 0; n < diff.idx.length; n++) {
-    const k = diff.idx[n];
+  const nCells = S.nx * S.ny;
+  for (const k of blasted) {
+    if (k >= 0 && k < nCells) S.blasted[k] = 1;
+  }
+  for (const k of unblasted) {
+    if (k >= 0 && k < nCells) S.blasted[k] = 0;
+  }
+  for (let n = 0; n < idx.length; n++) {
+    const k = idx[n];
     S.heights[k] = diff.z[n];
     pos[3 * k + 1] = diff.z[n] - S.zRef;
     colourVertex(k, col);
   }
-  geo.attributes.position.needsUpdate = true;
+  for (const k of blasted) {
+    if (k >= 0 && k < nCells) colourVertex(k, col);
+  }
+  for (const k of unblasted) {
+    if (k >= 0 && k < nCells) colourVertex(k, col);
+  }
+  if (idx.length) {
+    geo.attributes.position.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
   geo.attributes.color.needsUpdate = true;
-  geo.computeVertexNormals();
 }
 
 // ---------------------------------------------------------------- layout
@@ -225,7 +256,9 @@ function buildLayout(layout) {
     g.add(outline(pit.rect, 0xf2b632));
     const [px, py, pw, pl] = pit.rect;
     const name = pits.length > 1 ? `Pit ${pit.id}` : 'Pit';
-    const pitLabel = label(`${name} (${pw}×${pl} m, ${pit.depth} m deep)`);
+    const batter = pit.batter_angle_deg != null ? `, ${Number(pit.batter_angle_deg)}° batter` : '';
+    const berm = pit.berm_width_m != null ? `, ${Number(pit.berm_width_m)} m berm` : '';
+    const pitLabel = label(`${name} (${pw}×${pl} m, ${pit.depth} m deep${batter}${berm})`);
     pitLabel.position.copy(toV(px + pw / 2, py + pl + 6, S.original[0] + 2));
     g.add(pitLabel);
     if (pit.loading_point) {
@@ -292,7 +325,9 @@ function pendingSummary(pending) {
   if (!pending) return '';
   if (pending.type === 'pit') {
     const [, , w, l] = pending.rect;
-    return `Pending pit (${w}×${l} m, ${pending.depth} m deep)`;
+    const batter = pending.batter_angle_deg != null ? `, ${Number(pending.batter_angle_deg)}° batter` : '';
+    const berm = pending.berm_width_m != null ? `, ${Number(pending.berm_width_m)} m berm` : '';
+    return `Pending pit (${w}×${l} m, ${pending.depth} m deep${batter}${berm})`;
   }
   if (pending.type === 'dump') {
     const [, , w, l] = pending.rect;
@@ -470,6 +505,12 @@ function clock(t) {
   return `Day ${day} ${hh}:${mm}:${ss}`;
 }
 
+let autoBlastPending = false;
+
+function stateLabel(st) {
+  return String(st || '').replace(/_/g, ' ');
+}
+
 function updateHud(state) {
   const s = state.stats;
   $('clock').textContent = clock(state.time);
@@ -484,6 +525,9 @@ function updateHud(state) {
   $('s-pitbar').style.width = `${Math.min(100, s.pit_progress * 100)}%`;
   $('s-bench').textContent = s.pit_benches ? `${s.pit_bench} / ${s.pit_benches}` : '–';
   $('s-bank').textContent = `${fmt(s.pit_removed_bank_m3)} m³`;
+  $('s-blasted-bank').textContent = `${fmt(s.blasted_in_place_m3 ?? 0)} m³`;
+  $('s-blasted-loose').textContent = `${fmt(s.blasted_in_place_loose_m3 ?? 0)} m³`;
+  $('s-explosives').textContent = `${fmt(s.explosives_kg ?? 0)} kg`;
   $('s-dump').textContent = `${fmt(s.dump_loose_m3)} m³`;
   $('s-mb').textContent = `${Math.abs(s.mass_balance_error_t) < 1e-6 ? '0' : s.mass_balance_error_t.toExponential(1)} t`;
 
@@ -494,12 +538,18 @@ function updateHud(state) {
   if (document.activeElement !== sel && [...sel.options].some((o) => Number(o.value) === state.speed)) {
     sel.value = String(state.speed);
   }
+  const chkAutoBlast = $('chk-autoblast');
+  if (chkAutoBlast && !autoBlastPending && typeof s.auto_blast === 'boolean') {
+    chkAutoBlast.checked = s.auto_blast;
+  }
 
   const items = state.trucks.map((t) =>
     `<li><span>T${t.id}${t.retiring ? ' (leaving)' : ''}</span>` +
-    `<span>${fmt(t.payload_t)} t · ${t.loads} loads <span class="state st-${t.state}">${t.state}</span></span></li>`);
+    `<span>${fmt(t.payload_t)} t · ${t.loads} loads <span class="state st-${t.state}">${stateLabel(t.state)}</span></span></li>`);
   if (state.excavator) {
-    items.push(`<li><span>EX1</span><span class="state st-${state.excavator.state === 'loading' ? 'load' : 'parked'}">${state.excavator.state}</span></li>`);
+    const exState = state.excavator.state;
+    const exClass = exState === 'loading' ? 'load' : (exState === 'waiting_for_blast' ? 'waiting_for_blast' : 'parked');
+    items.push(`<li><span>EX1</span><span class="state st-${exClass}">${stateLabel(exState)}</span></li>`);
   }
   $('fleet').innerHTML = items.join('');
 }
@@ -561,6 +611,15 @@ $('cmd-form').addEventListener('submit', (e) => {
 });
 $('btn-play').addEventListener('click', () => command($('btn-play').textContent === 'Start' ? 'start' : 'pause'));
 $('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
+$('btn-blast').addEventListener('click', () => command('blast'));
+$('chk-autoblast').addEventListener('change', async (e) => {
+  autoBlastPending = true;
+  try {
+    await command(e.target.checked ? 'autoblast on' : 'autoblast off');
+  } finally {
+    autoBlastPending = false;
+  }
+});
 $('btn-reset').addEventListener('click', () => command('reset'));
 $('btn-confirm').addEventListener('click', () => command('confirm'));
 $('btn-cancel').addEventListener('click', () => command('cancel'));
@@ -694,7 +753,7 @@ function animate() {
   requestAnimationFrame(animate);
 }
 
-log('Welcome to PitCraft (Phase 2). Click the map to place points, type a command (help), or ask the AI in plain English.');
+log('Welcome to PitCraft (Phase 3). Click the map to place points, build a pit, blast rock, or ask the AI in plain English.');
 await loadFull();
 lastPoll = performance.now();
 poll();
