@@ -4,23 +4,26 @@ from __future__ import annotations
 from typing import Sequence
 
 from .geology import Drillhole
+from .plant import ProcessingPlant
 from .roads import RoadNetwork
 from .route import Route
 from .terrain import Dump, Pit, Terrain
 
 
 class MineLayout:
-    """Holds everything built on the terrain: pits, dumps, roads, drillholes and access points."""
+    """Holds everything built on the terrain: pits, dumps, plants, roads, drillholes and access points."""
 
     def __init__(self, roads: RoadNetwork | None = None):
         self.pits: dict[int, Pit] = {}
         self.dumps: dict[int, Dump] = {}
+        self.plants: dict[int, ProcessingPlant] = {}
         self.roads: RoadNetwork = roads if roads is not None else RoadNetwork()
         self.loading_points: dict[int, tuple[float, float]] = {}
         self.tip_points: dict[int, tuple[float, float]] = {}
         self.drillholes: dict[int, Drillhole] = {}
         self._next_pit_id = 1
         self._next_dump_id = 1
+        self._next_plant_id = 1
         self._next_drillhole_id = 1
 
     @classmethod
@@ -93,6 +96,13 @@ class MineLayout:
 
     def add_road(self, points: Sequence[Sequence[float]]) -> int:
         return self.roads.add_road(points)
+
+    def add_plant(self, plant: ProcessingPlant, plant_id: int | None = None) -> int:
+        if plant_id is None:
+            plant_id = self._next_plant_id
+        self._next_plant_id = max(self._next_plant_id, plant_id + 1)
+        self.plants[plant_id] = plant
+        return plant_id
 
     def add_drillhole(
         self,
@@ -180,6 +190,9 @@ class MineLayout:
                     ),
                 }
                 for did, dump in self.dumps.items()
+            ],
+            "plants": [
+                plant.to_dict(pid) for pid, plant in sorted(self.plants.items())
             ],
             "roads": self.roads.to_list(),
             "drillholes": [

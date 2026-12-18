@@ -288,7 +288,7 @@ def test_gemini_schema_conversion_converts_all_tools_and_strips_additional_prope
         # Ensure zero-argument tools omit empty OBJECT parameters.
         if decl.name in {
             "confirm_build", "cancel_build", "start", "pause", "status",
-            "describe_mine", "exploration_summary",
+            "describe_mine", "exploration_summary", "economics_summary",
         }:
             assert decl.parameters is None
         else:

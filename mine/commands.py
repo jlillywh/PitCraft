@@ -19,10 +19,13 @@ HELP = """Commands:
   pit here W L [D]              propose a pit centred on the last clicked point
   dump here W L [LIFT]          propose a waste dump centred on the last clicked point
   stockpile here W L [LIFT]     propose an ore stockpile centred on the last clicked point
+  plant here [W L]              propose a gold processing plant centred on the last clicked point
+  plant rate TPD                set processing plant throughput (tonnes/day)
   road                          propose a haul road through all clicked points
   confirm | cancel              build or discard the pending proposal
   assign PIT DUMP [STOCKPILE]   assign excavator to pit, waste dump, and optional ore stockpile
   cutoff GRADE                  set gold cutoff grade in g/t Au (e.g. cutoff 0.8)
+  economics                     show gold revenue, operating costs and net cashflow
   blast [VOLUME]                blast next in-situ rock (bank m3; default 20,000)
   blast strip                   blast current-bench cells between the last two clicked points
   autoblast on|off              toggle automatic blasting when blasted rock runs out
@@ -237,6 +240,17 @@ def run_command(world: World, text: str) -> str:
             w, l = _num(args[1]), _num(args[2])
             lh = _num(args[3]) if len(args) > 3 else None
             return tools.propose_stockpile(world, cx=cx, cy=cy, width=w, length=l, lift_height=lh)["message"]
+        if cmd == "plant" and args and args[0] == "here" and len(args) in (1, 3) and all(_is_num(a) for a in args[1:]):
+            if not world.clicks:
+                return "No clicked point yet. Click on the map first."
+            cx, cy = _click_xy(world.clicks[-1])
+            w = _num(args[1]) if len(args) == 3 else None
+            l = _num(args[2]) if len(args) == 3 else None
+            return tools.propose_plant(world, cx=cx, cy=cy, width=w, length=l)["message"]
+        if cmd == "plant" and len(args) == 2 and args[0] == "rate" and _is_num(args[1]):
+            return tools.set_plant_rate(world, _num(args[1]))["message"]
+        if cmd in ("economics", "econ") and not args:
+            return tools.economics_summary(world)["message"]
         if cmd == "pit" and len(args) >= 2 and args[0] != "here":
             return resize_pit(world, _num(args[0]), _num(args[1]), _num(args[2]) if len(args) > 2 else None)
         if cmd == "road" and not args:

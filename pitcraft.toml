@@ -71,6 +71,22 @@ max_depth_m = 100.0         # maximum allowed exploration hole depth
 default_grid_spacing_m = 40.0 # default hole spacing for drill_grid
 max_grid_holes = 25         # maximum holes drilled in a single drill_grid call
 
+[plant]
+default_width_m = 60.0      # default processing plant east-west footprint
+default_length_m = 40.0     # default processing plant north-south footprint
+throughput_tpd = 4000.0     # nameplate ore milling rate (tonnes per 24 h day)
+recovery = 0.92             # metallurgical gold recovery fraction (CIL/CIP)
+step_s = 300.0              # plant feed simulation step interval (seconds)
+
+[economics]
+gold_price_usd_oz = 2600.0  # realized gold price (USD per troy ounce)
+mining_cost_usd_t = 3.20    # excavation & pit ops cost (USD per tonne mined)
+haul_cost_usd_tkm = 0.35    # truck haulage cost (USD per tonne-km)
+explosives_cost_usd_kg = 1.50 # blasting consumables cost (USD per kg explosive)
+processing_cost_usd_t = 18.00 # milling & leaching cost (USD per tonne ore milled)
+ga_cost_usd_day = 15000.0   # site G&A overhead (USD per simulated day)
+drilling_cost_usd_m = 120.0 # exploration drilling cost (USD per metre drilled)
+
 [dump]
 x_m = 330.0
 y_m = 100.0

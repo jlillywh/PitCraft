@@ -12,6 +12,7 @@ import math
 from typing import Callable, Sequence
 
 from . import commands
+from .plant import ProcessingPlant
 from .roads import RoadNetwork
 from .terrain import Dump, Pit
 from .world import World
@@ -115,6 +116,9 @@ def _check_footprint_free(world: World, rect: tuple[float, float, float, float],
     for did, dump in layout.dumps.items():
         if _rects_overlap(rect, dump.rect):
             return f"Proposed {kind} overlaps existing dump {did}."
+    for plid, plant in layout.plants.items():
+        if _rects_overlap(rect, plant.rect):
+            return f"Proposed {kind} overlaps existing plant {plid}."
     return None
 
 
@@ -433,6 +437,58 @@ def propose_stockpile(
     return _propose_pad(world, width, length, lift_height, x, y, cx, cy, "stockpile", "ore", "ore stockpile")
 
 
+def propose_plant(
+    world: World,
+    width: float | None = None,
+    length: float | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+    throughput_tpd: float | None = None,
+    recovery: float | None = None,
+) -> dict:
+    """Propose a gold processing plant footprint for confirmation."""
+    pl = world.cfg.get("plant", {})
+    try:
+        w = float(pl.get("default_width_m", 60.0)) if width is None else _to_float(width, "width")
+        l = float(pl.get("default_length_m", 40.0)) if length is None else _to_float(length, "length")
+        tpd = float(pl.get("throughput_tpd", 4000.0)) if throughput_tpd is None else _to_float(throughput_tpd, "throughput_tpd")
+        rec = float(pl.get("recovery", 0.92)) if recovery is None else _to_float(recovery, "recovery")
+        rect = _resolve_rect(x, y, cx, cy, w, l)
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+
+    if not (MIN_SIDE_M <= w <= MAX_SIDE_M and MIN_SIDE_M <= l <= MAX_SIDE_M):
+        return {"ok": False, "message": f"Plant width and length must be between {MIN_SIDE_M:g} and {MAX_SIDE_M:g} m."}
+    if tpd <= 0.0:
+        return {"ok": False, "message": "Plant throughput_tpd must be positive."}
+    if not (0.0 < rec <= 1.0):
+        return {"ok": False, "message": "Plant recovery must be between 0 and 1."}
+
+    with world.lock:
+        err = _check_footprint_free(world, rect, "processing plant")
+        if err:
+            return {"ok": False, "message": err}
+        x0, y0, w, l = rect
+        proposal = {
+            "type": "plant",
+            "rect": [x0, y0, w, l],
+            "throughput_tpd": tpd,
+            "recovery": rec,
+        }
+        world.pending = proposal
+
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed processing plant {w:g} x {l:g} m at SW ({x0:g}, {y0:g}) "
+            f"({tpd:,.0f} t/day, {rec:.0%} recovery). Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
 def propose_haul_road(world: World, points: Sequence[Sequence[float]]) -> dict:
     """Propose a haul road polyline (does not build until confirm_build is called)."""
     if not isinstance(points, Sequence) or isinstance(points, (str, bytes)) or len(points) < 2:
@@ -550,6 +606,31 @@ def confirm_build(world: World) -> dict:
                 "id": dump_id,
                 "type": kind,
                 "kind": pad_kind,
+            }
+
+        if kind == "plant":
+            rect = tuple(proposal["rect"])
+            err = _check_footprint_free(world, rect, "processing plant")
+            if err:
+                world.pending = None
+                return {"ok": False, "message": err}
+            x0, y0, w, l = rect
+            plant = ProcessingPlant(
+                rect=rect,
+                throughput_tpd=proposal["throughput_tpd"],
+                recovery=proposal["recovery"],
+            )
+            plant_id = layout.add_plant(plant)
+            world.sim.ensure_plant_process()
+            world.pending = None
+            return {
+                "ok": True,
+                "message": (
+                    f"Built processing plant {plant_id} ({w:g} x {l:g} m, "
+                    f"{plant.throughput_tpd:,.0f} t/day, {plant.recovery:.0%} recovery)."
+                ),
+                "id": plant_id,
+                "type": "plant",
             }
 
         if kind == "road":
@@ -709,6 +790,43 @@ def set_cutoff(world: World, grade_gt: float) -> dict:
         "message": f"Cutoff grade set to {val:g} g/t Au.",
         "cutoff_grade_gt": val,
     }
+
+
+def set_plant_rate(world: World, throughput_tpd: float) -> dict:
+    """Set the milling throughput (tonnes/day) on built processing plants."""
+    try:
+        tpd = _to_float(throughput_tpd, "throughput_tpd")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    if tpd <= 0.0:
+        return {"ok": False, "message": "Plant throughput must be positive."}
+    with world.lock:
+        if not world.layout.plants:
+            return {"ok": False, "message": "No processing plant built yet."}
+        for plant in world.layout.plants.values():
+            plant.throughput_tpd = tpd
+    return {
+        "ok": True,
+        "message": f"Processing plant rate set to {tpd:,.0f} t/day.",
+        "throughput_tpd": tpd,
+    }
+
+
+def economics_summary(world: World) -> dict:
+    """Return cumulative gold production, revenue, operating costs, and net cashflow."""
+    with world.lock:
+        econ = world.sim.economics()
+        s = world.sim.stats()
+    cpo = f"${econ['cost_per_oz_usd']:,.0f}/oz" if econ["cost_per_oz_usd"] is not None else "n/a"
+    msg = (
+        f"Economics: poured {econ['gold_recovered_oz']:,.1f} oz Au @ ${econ['gold_price_usd_oz']:,.0f}/oz = "
+        f"${econ['revenue_usd']:,.0f} revenue | ${econ['total_cost_usd']:,.0f} opex "
+        f"(mining ${econ['mining_cost_usd']:,.0f}, haul ${econ['haul_cost_usd']:,.0f}, "
+        f"blast ${econ['blasting_cost_usd']:,.0f}, mill ${econ['processing_cost_usd']:,.0f}, "
+        f"drill ${econ['drilling_cost_usd']:,.0f}, G&A ${econ['ga_cost_usd']:,.0f}) | "
+        f"net ${econ['net_cashflow_usd']:,.0f} | unit cost {cpo} | milled {s['ore_processed_t']:,.0f} t."
+    )
+    return {"ok": True, "message": msg, "economics": econ}
 
 
 def set_fleet(world: World, count: int) -> dict:
@@ -1050,6 +1168,14 @@ def describe_mine(world: World) -> dict:
         else:
             lines.append("Dumps: none")
 
+        if layout.plants:
+            pl_parts = [
+                f"plant {plid}: {pl.rect[2]:g}x{pl.rect[3]:g} m at ({pl.rect[0]:g}, {pl.rect[1]:g}) "
+                f"({pl.throughput_tpd:,.0f} t/day, {pl.state}, {pl.gold_recovered_oz:,.1f} oz poured)"
+                for plid, pl in sorted(layout.plants.items())
+            ]
+            lines.append("Plants: " + "; ".join(pl_parts))
+
         if layout.roads.roads:
             road_parts = []
             for rid, rnodes in sorted(layout.roads.roads.items()):
@@ -1103,6 +1229,9 @@ def describe_mine(world: World) -> dict:
             elif p["type"] == "stockpile":
                 x, y, w, l = p["rect"]
                 lines.append(f"Pending: ore stockpile {w:g}x{l:g} m at ({x:g}, {y:g})")
+            elif p["type"] == "plant":
+                x, y, w, l = p["rect"]
+                lines.append(f"Pending: processing plant {w:g}x{l:g} m at ({x:g}, {y:g})")
             elif p["type"] == "road":
                 lines.append(f"Pending: road with {len(p['points'])} points")
 
@@ -1114,11 +1243,14 @@ TOOLS: dict[str, Callable] = {
     "propose_pit": propose_pit,
     "propose_dump": propose_dump,
     "propose_stockpile": propose_stockpile,
+    "propose_plant": propose_plant,
     "propose_haul_road": propose_haul_road,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
     "assign_excavator": assign_excavator,
     "set_cutoff": set_cutoff,
+    "set_plant_rate": set_plant_rate,
+    "economics_summary": economics_summary,
     "set_fleet": set_fleet,
     "start": start,
     "pause": pause,
@@ -1427,6 +1559,47 @@ TOOL_SPECS: list[dict] = [
     {
         "name": "exploration_summary",
         "description": "Summarize all exploration drillholes drilled so far and their top gold intercepts.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "propose_plant",
+        "description": (
+            "Propose a gold processing plant footprint for user confirmation. "
+            "Provide either south-west corner (x, y) or centre (cx, cy); width, length, throughput_tpd, and recovery are optional."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "description": "South-west corner easting (m). Use with y."},
+                "y": {"type": "number", "description": "South-west corner northing (m). Use with x."},
+                "cx": {"type": "number", "description": "Plant centre easting (m). Use with cy."},
+                "cy": {"type": "number", "description": "Plant centre northing (m). Use with cx."},
+                "width": {"type": "number", "description": "Optional east-west width in metres (default 60)."},
+                "length": {"type": "number", "description": "Optional north-south length in metres (default 40)."},
+                "throughput_tpd": {"type": "number", "description": "Optional milling rate in tonnes/day (default 4000)."},
+                "recovery": {"type": "number", "description": "Optional metallurgical recovery fraction (0-1, default 0.92)."},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "set_plant_rate",
+        "description": "Set the processing plant milling rate in tonnes per day.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "throughput_tpd": {"type": "number", "description": "Target milling throughput in tonnes per day (> 0)."},
+            },
+            "required": ["throughput_tpd"],
+        },
+    },
+    {
+        "name": "economics_summary",
+        "description": "Return cumulative gold poured, revenue, operating costs, net cashflow, and cost per ounce.",
         "input_schema": {
             "type": "object",
             "properties": {},

@@ -573,3 +573,57 @@ class Dump:
         self.placed_tonnes += float(tonnes)
         self.placed_gold_g += float(gold_g)
         return put
+
+    def reclaim(self, tonnes: float, density: float, swell: float) -> tuple[float, float]:
+        """Reclaim up to ``tonnes`` from the stockpile; return (taken_t, taken_gold_g)."""
+        want_t = float(tonnes)
+        if want_t <= EPS or self.placed_tonnes <= EPS:
+            return 0.0, 0.0
+        take_t = min(want_t, self.placed_tonnes)
+        exhausting = take_t >= self.placed_tonnes - EPS
+        take_gold_g = (
+            self.placed_gold_g
+            if exhausting
+            else (take_t / self.placed_tonnes) * self.placed_gold_g
+        )
+        want_vol = (
+            self.placed_loose_m3
+            if exhausting
+            else min(self.placed_loose_m3, take_t / float(density) * float(swell))
+        )
+
+        area = self.terrain.cell_area
+        flat = self.terrain.flat
+        removed = 0.0
+        while want_vol - removed > EPS:
+            k = self.ptr
+            idx = int(self.order[k])
+            floor = self.base[k] + self.lift * self.lift_height
+            avail = (float(flat[idx]) - floor) * area
+            if avail <= EPS:
+                if self.ptr > 0:
+                    self.ptr -= 1
+                    continue
+                if self.lift > 0:
+                    self.lift -= 1
+                    self.ptr = self.order.size - 1
+                    continue
+                break
+            take_v = min(avail, want_vol - removed)
+            new_z = float(flat[idx]) - take_v / area
+            if new_z - floor <= EPS:
+                take_v = avail
+                new_z = float(floor)
+            self.terrain.set_flat(idx, new_z)
+            removed += take_v
+            if avail - take_v <= EPS:
+                if self.ptr > 0:
+                    self.ptr -= 1
+                elif self.lift > 0:
+                    self.lift -= 1
+                    self.ptr = self.order.size - 1
+
+        self.placed_loose_m3 = 0.0 if exhausting else max(0.0, self.placed_loose_m3 - removed)
+        self.placed_tonnes = 0.0 if exhausting else max(0.0, self.placed_tonnes - take_t)
+        self.placed_gold_g = 0.0 if exhausting else max(0.0, self.placed_gold_g - take_gold_g)
+        return take_t, take_gold_g

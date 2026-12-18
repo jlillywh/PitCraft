@@ -17,6 +17,7 @@ import simpy
 from .config import bucket_payload_t, kmh_to_ms
 from .geology import BlockModel, Drillhole, grams_to_oz
 from .layout import MineLayout
+from .plant import ProcessingPlant, compute_economics
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
 
@@ -121,7 +122,7 @@ class MineSim:
         self.trucks: list[Truck] = []
         self._next_id = 1
 
-        # Mass, gold and blasting ledger
+        # Mass, gold, processing and blasting ledger
         self.dug_t = 0.0
         self.dumped_t = 0.0
         self.ore_dug_t = 0.0
@@ -131,9 +132,22 @@ class MineSim:
         self.gold_dug_g = 0.0
         self.gold_ore_g = 0.0
         self.gold_waste_g = 0.0
+        self.ore_processed_t = 0.0
+        self.gold_processed_g = 0.0
+        self.gold_recovered_g = 0.0
+        self.gold_tailings_g = 0.0
+        self.tailings_solids_t = 0.0
+        self.haul_tkm = 0.0
         self.loads_dumped = 0
         self.blasted_bank_m3 = 0.0
         self.explosives_kg = 0.0
+
+        pl = cfg.get("plant", {})
+        self.plant_step_s = float(pl.get("step_s", 300.0))
+        self._last_plant_t = 0.0
+        self._plant_process_started = False
+        if self.mine_layout.plants:
+            self.ensure_plant_process()
 
         self.terrain.pop_dirty()  # the initial surface is sent whole, not as a diff
         self.terrain.pop_blasted_dirty()
@@ -203,6 +217,69 @@ class MineSim:
             raise ValueError("Cutoff grade must be a non-negative finite number")
         self.cutoff_grade_gt = g
         return self.cutoff_grade_gt
+
+    # --- processing plant -------------------------------------------------
+    def ensure_plant_process(self) -> None:
+        """Start the continuous SimPy plant loop once a processing plant exists."""
+        if not self._plant_process_started:
+            self._plant_process_started = True
+            self._last_plant_t = self.env.now
+            self.env.process(self._plant_loop())
+
+    def _reclaim_ore_for_plant(self, want_t: float) -> tuple[float, float]:
+        taken_t = 0.0
+        taken_g = 0.0
+        for _, dump in sorted(self.mine_layout.dumps.items()):
+            if dump.kind != "ore" or dump.placed_tonnes <= EPS:
+                continue
+            need = want_t - taken_t
+            if need <= EPS:
+                break
+            t_got, g_got = dump.reclaim(need, self.density, self.swell)
+            taken_t += t_got
+            taken_g += g_got
+        return taken_t, taken_g
+
+    def _on_tailings_generated(self, tailings_t: float, dt_s: float) -> None:
+        """Hook for Phase 6 tailings/water balance."""
+        return None
+
+    def _advance_plant(self, dt: float) -> None:
+        if dt <= EPS or not self.mine_layout.plants:
+            return
+        for _, plant in sorted(self.mine_layout.plants.items()):
+            want_t = plant.rate_t_per_s * dt
+            ore_t, gold_g = self._reclaim_ore_for_plant(want_t)
+            res = plant.process(ore_t, gold_g, dt)
+            if res["ore_t"] > EPS:
+                self.ore_processed_t += res["ore_t"]
+                self.gold_processed_g += gold_g
+                self.gold_recovered_g += res["gold_recovered_g"]
+                self.gold_tailings_g += res["gold_tailings_g"]
+                self.tailings_solids_t += res["tailings_t"]
+                self._on_tailings_generated(res["tailings_t"], dt)
+
+    def _plant_loop(self):
+        step = max(1.0, self.plant_step_s)
+        while True:
+            yield self.env.timeout(step)
+            dt = self.env.now - self._last_plant_t
+            self._last_plant_t = self.env.now
+            self._advance_plant(dt)
+
+    def economics(self) -> dict:
+        """Compute live revenue, operating costs, net cashflow, and unit cash cost."""
+        drilled_m = sum(dh.depth_m for dh in self.mine_layout.drillholes.values())
+        return compute_economics(
+            self.cfg,
+            sim_time_s=self.env.now,
+            dug_t=self.dug_t,
+            haul_tkm=self.haul_tkm,
+            explosives_kg=self.explosives_kg,
+            ore_processed_t=self.ore_processed_t,
+            gold_recovered_g=self.gold_recovered_g,
+            drilled_metres=drilled_m,
+        )
 
     # --- blasting ---------------------------------------------------------
     def _notify_blast(self) -> None:
@@ -470,6 +547,7 @@ class MineSim:
             truck.route = haul_route
 
             # Climb the in-pit ramp (loaded, excavator -> rim) for ramp-enabled pits
+            leg_up = 0.0
             if in_pit_load:
                 rim_xyz = self._rim_xyz(haul_route)
                 ex_xyz = truck.ramp_ex or self._excavator_xyz(pit, haul_route)
@@ -491,6 +569,7 @@ class MineSim:
                 tonnes=truck.payload_t,
                 gold_g=truck.gold_g,
             )
+            self.haul_tkm += truck.payload_t * (haul_route.length + leg_up) / 1000.0
             self.dumped_t += truck.payload_t
             if truck.material == "ore":
                 self.ore_dumped_t += truck.payload_t
@@ -519,6 +598,11 @@ class MineSim:
     def run_for(self, seconds: float) -> None:
         if seconds > 0:
             self.env.run(until=self.env.now + seconds)
+            if self._plant_process_started:
+                dt = self.env.now - self._last_plant_t
+                if dt > EPS:
+                    self._last_plant_t = self.env.now
+                    self._advance_plant(dt)
 
     @property
     def now(self) -> float:
@@ -528,6 +612,8 @@ class MineSim:
     def mass_balance(self) -> dict:
         on_trucks = sum(t.payload_t for t in self.trucks)
         gold_on_trucks = sum(t.gold_g for t in self.trucks)
+        ore_stockpiled_t = sum(d.placed_tonnes for d in self.mine_layout.dumps.values() if d.kind == "ore")
+        gold_stockpiled_g = sum(d.placed_gold_g for d in self.mine_layout.dumps.values() if d.kind == "ore")
         pits_ledger: dict[int, dict] = {}
         pit_volume_error_m3 = 0.0
         for pid, p in self.mine_layout.pits.items():
@@ -544,6 +630,15 @@ class MineSim:
                 "dug_bank_m3": dug,
                 "error_m3": err_m3,
             }
+        ore_mass_error_t = self.ore_dumped_t - ore_stockpiled_t - self.ore_processed_t
+        gold_balance_error_g = (
+            self.gold_dug_g
+            - gold_on_trucks
+            - self.gold_waste_g
+            - gold_stockpiled_g
+            - self.gold_recovered_g
+            - self.gold_tailings_g
+        )
         return {
             "dug_t": self.dug_t,
             "on_trucks_t": on_trucks,
@@ -553,11 +648,19 @@ class MineSim:
             "waste_dug_t": self.waste_dug_t,
             "ore_dumped_t": self.ore_dumped_t,
             "waste_dumped_t": self.waste_dumped_t,
+            "ore_stockpiled_t": ore_stockpiled_t,
+            "ore_processed_t": self.ore_processed_t,
+            "ore_mass_error_t": ore_mass_error_t,
+            "tailings_solids_t": self.tailings_solids_t,
             "gold_dug_g": self.gold_dug_g,
             "gold_on_trucks_g": gold_on_trucks,
             "gold_ore_g": self.gold_ore_g,
+            "gold_stockpiled_g": gold_stockpiled_g,
+            "gold_processed_g": self.gold_processed_g,
+            "gold_recovered_g": self.gold_recovered_g,
+            "gold_tailings_g": self.gold_tailings_g,
             "gold_waste_g": self.gold_waste_g,
-            "gold_balance_error_g": self.gold_dug_g - gold_on_trucks - self.gold_ore_g - self.gold_waste_g,
+            "gold_balance_error_g": gold_balance_error_g,
             "blasted_bank_m3": self.blasted_bank_m3,
             "explosives_kg": self.explosives_kg,
             "in_situ_m3": sum(p["in_situ_m3"] for p in pits_ledger.values()),
@@ -668,6 +771,13 @@ class MineSim:
             pit_bench = 0
             pit_benches = 0
             pit_complete = False
+        econ = self.economics()
+        plant_list = list(self.mine_layout.plants.values())
+        plant_state = (
+            "running" if any(p.state == "running" for p in plant_list)
+            else (plant_list[0].state if plant_list else "none")
+        )
+        plant_rate_tpd = sum(p.throughput_tpd for p in plant_list)
         return {
             "sim_time_s": round(self.env.now, 1),
             "tonnes_dug": round(mb["dug_t"], 1),
@@ -699,13 +809,24 @@ class MineSim:
             "waste_dug_t": round(self.waste_dug_t, 1),
             "ore_dumped_t": round(self.ore_dumped_t, 1),
             "waste_dumped_t": round(self.waste_dumped_t, 1),
+            "ore_stockpiled_t": round(mb["ore_stockpiled_t"], 1),
+            "ore_processed_t": round(self.ore_processed_t, 1),
             "strip_ratio": round(self.waste_dumped_t / self.ore_dumped_t, 2) if self.ore_dumped_t > EPS else None,
             "ore_grade_gt": round(self.gold_ore_g / self.ore_dumped_t, 3) if self.ore_dumped_t > EPS else 0.0,
             "ore_gold_g": round(self.gold_ore_g, 1),
             "ore_gold_oz": round(grams_to_oz(self.gold_ore_g), 2),
             "gold_dug_g": round(self.gold_dug_g, 1),
             "gold_waste_g": round(self.gold_waste_g, 1),
+            "gold_recovered_oz": econ["gold_recovered_oz"],
+            "gold_tailings_oz": round(grams_to_oz(self.gold_tailings_g), 2),
             "gold_balance_error_g": mb["gold_balance_error_g"],
+            "plant_state": plant_state,
+            "plant_rate_tpd": round(plant_rate_tpd, 1),
+            "tailings_solids_t": round(self.tailings_solids_t, 1),
+            "revenue_usd": econ["revenue_usd"],
+            "total_cost_usd": econ["total_cost_usd"],
+            "net_cashflow_usd": econ["net_cashflow_usd"],
+            "cost_per_oz_usd": econ["cost_per_oz_usd"],
         }
 
     def layout(self) -> dict:
