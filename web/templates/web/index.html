@@ -1,0 +1,73 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PitCraft</title>
+  <link rel="stylesheet" href="{% static 'web/css/app.css' %}">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="view"></div>
+
+  <header id="topbar">
+    <span class="brand">PitCraft</span>
+    <button id="btn-play" type="button">Start</button>
+    <label>Speed
+      <select id="sel-speed">
+        <option value="1">1x</option>
+        <option value="5">5x</option>
+        <option value="20" selected>20x</option>
+        <option value="60">60x</option>
+        <option value="300">300x</option>
+        <option value="1200">1200x</option>
+        <option value="3600">3600x</option>
+      </select>
+    </label>
+    <button id="btn-reset" type="button">Reset</button>
+    <span id="clock">Day 1 00:00:00</span>
+    <span id="cursor" class="muted">x –, y –</span>
+  </header>
+
+  <aside id="stats" class="panel">
+    <h2>Production</h2>
+    <dl>
+      <dt>Tonnes dug</dt><dd id="s-dug">0</dd>
+      <dt>Tonnes dumped</dt><dd id="s-dumped">0</dd>
+      <dt>On trucks</dt><dd id="s-ontruck">0</dd>
+      <dt>Loads</dt><dd id="s-loads">0</dd>
+      <dt>Productivity</dt><dd id="s-tph">0 t/h</dd>
+      <dt>Excavator utilisation</dt><dd id="s-util">0%</dd>
+      <dt>Queue per load</dt><dd id="s-queue">0 min</dd>
+    </dl>
+    <h2>Pit</h2>
+    <div class="bar"><div id="s-pitbar"></div></div>
+    <dl>
+      <dt>Progress</dt><dd id="s-pit">0%</dd>
+      <dt>Bench</dt><dd id="s-bench">1 / 1</dd>
+      <dt>Removed (bank)</dt><dd id="s-bank">0 m³</dd>
+      <dt>Dump (loose)</dt><dd id="s-dump">0 m³</dd>
+      <dt>Mass balance error</dt><dd id="s-mb">0 t</dd>
+    </dl>
+    <h2>Fleet</h2>
+    <ul id="fleet"></ul>
+  </aside>
+
+  <section id="console" class="panel">
+    <div id="log"></div>
+    <form id="cmd-form" autocomplete="off">
+      <input id="cmd" type="text" placeholder="Type a command, e.g. start, speed 300, trucks 5, pit 100 80 20, help">
+      <button type="submit">Send</button>
+    </form>
+  </section>
+
+  <script type="module" src="{% static 'web/js/app.js' %}"></script>
+</body>
+</html>

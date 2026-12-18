@@ -1,0 +1,69 @@
+# Assumptions
+
+Values live in `pitcraft.toml`; change them there. This file gives each value and a one-line reason.
+Keep the two in step.
+
+## Terrain
+| Key | Value | Reason |
+|---|---|---|
+| terrain.width_m × length_m | 500 × 400 m | Big enough for a starter pit, road and dump; 200k cells stays fast in the browser. |
+| terrain.cell_size_m | 1 m | Matches the brief; fine enough to see benches and dump lifts. |
+| terrain.ground_elevation_m | 100 m | Arbitrary datum (RL) until real DEMs arrive in Phase 7. |
+
+## Material
+| Key | Value | Reason |
+|---|---|---|
+| material.bank_density_t_m3 | 2.7 t/m³ | Typical for fresh hard rock (granite/greenstone hosts). |
+| material.swell_factor | 1.30 | Common loose/bank ratio for blasted hard rock (1.3–1.5). Applied at the bucket and the dump. |
+
+## Excavator (one ~200 t class hydraulic excavator)
+| Key | Value | Reason |
+|---|---|---|
+| excavator.bucket_m3 | 12 m³ | Typical bucket for loading 90 t trucks in 4 passes. |
+| excavator.fill_factor | 0.90 | Usual for well-blasted rock. |
+| excavator.pass_time_s | 30 s | Dig–swing–dump–return cycle for this size class. |
+| *derived* bucket payload | 22.4 t | 12 × 0.9 ÷ 1.30 × 2.7. |
+
+## Trucks (~90 t rigid haul trucks)
+| Key | Value | Reason |
+|---|---|---|
+| trucks.count | 3 | Enough to show queueing at the excavator on the starter route. |
+| trucks.payload_t | 90 t | Common rigid-frame truck class. |
+| *rule* loading stop | within ½ bucket of payload | Loads whole buckets: 4 passes = 89.7 t. Keeps within the usual ±10 % payload policy. |
+| trucks.spot_time_s | 45 s | Turn and reverse under the excavator. |
+| trucks.dump_time_s | 60 s | Manoeuvre, raise and lower the bed. |
+| trucks.speed_loaded_kmh | 20 km/h | Average loaded speed on a flat haul road with bends. |
+| trucks.speed_empty_kmh | 35 km/h | Average empty return speed. |
+| trucks.queue_spacing_m | 18 m | Visual gap between waiting trucks (display only). |
+
+## Pit (Phase 1, pre-placed)
+| Key | Value | Reason |
+|---|---|---|
+| pit.x_m, y_m, width_m, length_m | (80, 160), 80 × 60 m | A starter pit west of the loading point. |
+| pit.depth_m | 15 m | Three benches; about 72,000 bank m³ (194,000 t). |
+| pit.bench_height_m | 5 m | Common bench height for selective gold mining. |
+| *rule* walls | vertical | Batters and berms come with Phase 3. |
+| *rule* dig order | bench by bench, outward from the loading point | Simple face advance away from the trucks. |
+
+## Dump
+| Key | Value | Reason |
+|---|---|---|
+| dump.x_m, y_m, width_m, length_m | (330, 100), 120 × 100 m | East of the pit; one lift holds the whole starter pit. |
+| dump.lift_height_m | 10 m | Typical dump lift. |
+| *rule* placement | fills outward from the tip point, then a new lift on the same footprint | Simple end-tipping advance; no setbacks yet. |
+
+## Haul route
+| Key | Value | Reason |
+|---|---|---|
+| haul_route.points_m | 6-point polyline, 433 m | Long enough for a few minutes of haul each way; flat in Phase 1. |
+
+## Simulation
+| Key | Value | Reason |
+|---|---|---|
+| simulation.default_speed | 20× | Truck movement is easy to follow. |
+| simulation.max_speed | 3600× | One sim hour per real second. |
+| simulation.max_step_s | 3600 s | Bound on one server step so a request stays quick. |
+
+## Sanity check (default config)
+- Excavator-limited rate: 89.7 t ÷ (45 + 4 × 30 s) = **1,957 t/h**.
+- Truck cycle with no queue: 165 + 78 + 60 + 45 ≈ 348 s; one truck ≈ 930 t/h, so 3 trucks (2,790 t/h) are more than the excavator can load: expect queueing and about 1,900 t/h.

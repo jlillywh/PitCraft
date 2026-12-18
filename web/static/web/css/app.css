@@ -1,0 +1,54 @@
+:root {
+  --panel: rgba(18, 22, 28, 0.86);
+  --text: #e8e6e1;
+  --muted: #9aa3ad;
+  --accent: #f2b632;
+  --line: rgba(255, 255, 255, 0.1);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1b2330;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); }
+#view { position: fixed; inset: 0; }
+.panel { position: fixed; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; backdrop-filter: blur(4px); }
+.muted { color: var(--muted); }
+
+#topbar { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; gap: 12px;
+  align-items: center; padding: 8px 12px; background: var(--panel); border-radius: 8px;
+  border: 1px solid var(--line); }
+#topbar .brand { font-weight: 700; color: var(--accent); letter-spacing: 0.5px; font-size: 15px; }
+#topbar #clock { margin-left: auto; font-variant-numeric: tabular-nums; }
+#topbar #cursor { font-variant-numeric: tabular-nums; min-width: 190px; text-align: right; }
+button, select, input { font: inherit; color: var(--text); background: #2a323d;
+  border: 1px solid #3b4552; border-radius: 5px; padding: 4px 10px; }
+button { cursor: pointer; }
+button:hover { background: #36404d; }
+#btn-play.running { background: #6b4f12; border-color: var(--accent); }
+
+#stats { top: 64px; right: 10px; width: 250px; padding: 10px 14px; max-height: calc(100% - 290px);
+  overflow-y: auto; }
+#stats h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);
+  margin: 10px 0 4px; }
+#stats h2:first-child { margin-top: 0; }
+#stats dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 0; }
+#stats dt { color: var(--muted); }
+#stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.bar { height: 6px; background: #2a323d; border-radius: 3px; overflow: hidden; margin: 4px 0 6px; }
+.bar > div { height: 100%; width: 0; background: var(--accent); }
+#fleet { list-style: none; padding: 0; margin: 0; }
+#fleet li { display: flex; justify-content: space-between; padding: 2px 0;
+  font-variant-numeric: tabular-nums; }
+.state { padding: 0 6px; border-radius: 3px; font-size: 11px; }
+.st-queue { background: #7a2e2e; } .st-spot, .st-load { background: #7a6420; }
+.st-haul { background: #2e6a3d; } .st-dump { background: #5a4a8a; }
+.st-return { background: #2d5577; } .st-parked { background: #444; }
+
+#console { left: 10px; bottom: 10px; width: min(640px, calc(100% - 20px)); padding: 8px; }
+#log { height: 150px; overflow-y: auto; white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace;
+  padding: 2px 4px 6px; }
+#log .you { color: var(--accent); }
+#log .sys { color: var(--muted); }
+#cmd-form { display: flex; gap: 6px; }
+#cmd { flex: 1; }
+.label { color: #fff; font-size: 11px; font-weight: 600; text-shadow: 0 0 3px #000, 0 0 2px #000;
+  pointer-events: none; }

@@ -1,0 +1,41 @@
+# PitCraft roadmap
+
+Status key: ✅ done · 🔜 next · ⬜ not started
+
+## ✅ Phase 1 – Flat ground and haulage loop
+Flat terrain, one pre-placed pit area, one excavator, a few trucks, one haul route to a dump.
+SimPy cycle (queue, spot, load pass by pass, haul, dump, return). Three.js view with trucks
+moving, the pit floor lowering bench by bench, and the dump rising. Commands typed in a text box.
+
+Done (2026-12-17):
+- 500 × 400 m flat grid at 1 m cells; pit 80 × 60 × 15 m in 5 m benches; dump 120 × 100 m in 10 m lifts.
+- One excavator (SimPy Resource), 3 trucks by default, queueing, pass-by-pass loading.
+- Mass ledger (dug = on trucks + dumped) and terrain volume checks, covered by tests.
+- Browser: 3D terrain with live diffs, trucks/excavator models, production panel, fleet list,
+  play/pause/speed, command console, cursor coordinates, click-to-log coordinates.
+- Commands: start, pause, speed, advance, trucks, add/remove truck, pit W L [D], depth, reset, status, help.
+
+## 🔜 Phase 2 – Agent and clicking
+Click on the map to get coordinates; the agent turns plain-English requests into tool calls.
+Build a pit, a haul road, or a dump from a click and a sentence.
+- Start from bare ground (no pre-placed pit/route/dump).
+- Tools: create_pit, build_haul_road, create_dump, assign_excavator, set_fleet, start/pause, status.
+- Multiple pits/dumps/routes; a route network instead of one polyline.
+
+## ⬜ Phase 3 – Blasting and swell
+Blast a strip to turn in-place rock into loose (blasted) material using the swell factor, then dig it.
+Bench-style pit walls (batter angle, berm width), ramps so trucks drive into the pit.
+
+## ⬜ Phase 4 – Geology and exploration
+Hidden synthetic ore body (seeded block model, one or two zones, grade decreasing from centre).
+Drilling reveals grades at drill holes. Ore vs waste routing by cutoff grade. Ore stockpile.
+
+## ⬜ Phase 5 – Processing and economics
+Plant throughput and recovery, gold produced, costs and revenue dashboard.
+
+## ⬜ Phase 6 – Water and tailings
+Slurry to the tailings facility, solids settling into a beach, pond level, reclaim to the plant,
+pit dewatering, discharge to the river. Full water and solids balance checks.
+
+## ⬜ Phase 7 – Real terrain and voice
+Load a real DEM (rasterio). Voice input with browser speech recognition.

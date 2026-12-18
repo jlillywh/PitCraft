@@ -1,0 +1,489 @@
+// PitCraft browser client: Three.js view of the mine, polling the Django sim.
+//
+// Coordinates: the simulation uses x = east, y = north, z = up (metres).
+// Three.js is y-up, so we map (x, y, z) -> (X = x, Y = z - zRef, Z = -y).
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+const $ = (id) => document.getElementById(id);
+const POLL_MS = 100;
+
+// ---------------------------------------------------------------- network
+function csrf() {
+  const m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+async function post(url, body) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return r.json();
+}
+
+// ---------------------------------------------------------------- scene
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+view.appendChild(renderer.domElement);
+
+const labelRenderer = new CSS2DRenderer();
+Object.assign(labelRenderer.domElement.style, { position: 'fixed', top: '0', left: '0', pointerEvents: 'none' });
+view.appendChild(labelRenderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xa9c8e2);
+scene.fog = new THREE.Fog(0xa9c8e2, 700, 1800);
+
+const camera = new THREE.PerspectiveCamera(50, 1, 1, 6000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.maxPolarAngle = Math.PI / 2 - 0.03;
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xe6f2ff, 0x6b5a40, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.7);
+sun.position.set(-300, 450, 250);
+scene.add(sun);
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  labelRenderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------------------------------------------------------------- state
+const S = {
+  scenario: null, zRef: 0, nx: 0, ny: 0, cell: 1,
+  heights: null, original: null, noise: null,
+  terrain: null, layout: null,
+  trucks: new Map(), excavator: null,
+  simTime: 0, passTime: 30,
+};
+const toV = (x, y, z) => new THREE.Vector3(x, z - S.zRef, -y);
+
+function heightAt(x, y) {
+  const i = Math.min(Math.max(Math.floor(x / S.cell), 0), S.nx - 1);
+  const j = Math.min(Math.max(Math.floor(y / S.cell), 0), S.ny - 1);
+  return S.heights[j * S.nx + i];
+}
+
+// ---------------------------------------------------------------- terrain
+const GROUND = [0.47, 0.55, 0.31], ROCK_TOP = [0.66, 0.55, 0.42], ROCK_DEEP = [0.40, 0.38, 0.37];
+const WASTE = [0.58, 0.52, 0.46];
+
+function colourVertex(k, colours) {
+  const dz = S.heights[k] - S.original[k];
+  let c;
+  if (dz < -0.05) {
+    const f = Math.min(-dz / 30, 1);
+    c = [0, 1, 2].map((n) => ROCK_TOP[n] + (ROCK_DEEP[n] - ROCK_TOP[n]) * f);
+  } else if (dz > 0.05) {
+    const f = Math.min(dz / 20, 1) * 0.12;
+    c = WASTE.map((v) => v + f);
+  } else {
+    c = GROUND;
+  }
+  const n = 0.9 + 0.2 * S.noise[k];
+  colours[3 * k] = c[0] * n;
+  colours[3 * k + 1] = c[1] * n;
+  colours[3 * k + 2] = c[2] * n;
+}
+
+function buildTerrain(t) {
+  if (S.terrain) { scene.remove(S.terrain); S.terrain.geometry.dispose(); }
+  const bin = atob(t.heights_b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  Object.assign(S, { nx: t.nx, ny: t.ny, cell: t.cell, zRef: t.z_ref });
+  S.heights = new Float32Array(bytes.buffer);
+  S.original = S.heights.slice();
+  const n = S.nx * S.ny;
+  S.noise = new Float32Array(n);
+  let seed = 12345;
+  for (let k = 0; k < n; k++) { seed = (seed * 1664525 + 1013904223) >>> 0; S.noise[k] = seed / 4294967296; }
+
+  const pos = new Float32Array(n * 3);
+  const col = new Float32Array(n * 3);
+  for (let j = 0; j < S.ny; j++) {
+    for (let i = 0; i < S.nx; i++) {
+      const k = j * S.nx + i;
+      pos[3 * k] = (i + 0.5) * S.cell;
+      pos[3 * k + 1] = S.heights[k] - S.zRef;
+      pos[3 * k + 2] = -(j + 0.5) * S.cell;
+      colourVertex(k, col);
+    }
+  }
+  const idx = new Uint32Array((S.nx - 1) * (S.ny - 1) * 6);
+  let p = 0;
+  for (let j = 0; j < S.ny - 1; j++) {
+    for (let i = 0; i < S.nx - 1; i++) {
+      const a = j * S.nx + i, b = a + 1, c = a + S.nx, d = c + 1;
+      idx[p++] = a; idx[p++] = b; idx[p++] = c;
+      idx[p++] = b; idx[p++] = d; idx[p++] = c;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.computeVertexNormals();
+  S.terrain = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  scene.add(S.terrain);
+}
+
+function applyTerrainDiff(diff) {
+  if (!diff || !diff.idx.length || !S.terrain) return;
+  const geo = S.terrain.geometry;
+  const pos = geo.attributes.position.array;
+  const col = geo.attributes.color.array;
+  for (let n = 0; n < diff.idx.length; n++) {
+    const k = diff.idx[n];
+    S.heights[k] = diff.z[n];
+    pos[3 * k + 1] = diff.z[n] - S.zRef;
+    colourVertex(k, col);
+  }
+  geo.attributes.position.needsUpdate = true;
+  geo.attributes.color.needsUpdate = true;
+  geo.computeVertexNormals();
+}
+
+// ---------------------------------------------------------------- layout
+function label(text, cls = 'label') {
+  const el = document.createElement('div');
+  el.className = cls;
+  el.textContent = text;
+  return new CSS2DObject(el);
+}
+
+function outline(rect, colour, lift = 0.4) {
+  const [x, y, w, l] = rect;
+  const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
+    .map(([px, py]) => toV(px, py, S.original[0] + lift));
+  return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+    new THREE.LineBasicMaterial({ color: colour }));
+}
+
+function buildLayout(layout) {
+  if (S.layout) {
+    S.layout.traverse((o) => { if (o.element) o.element.remove(); });
+    scene.remove(S.layout);
+  }
+  const g = new THREE.Group();
+  const road = new THREE.MeshLambertMaterial({ color: 0x5f5a52 });
+  const width = 12;
+  const pts = layout.route;
+  for (let k = 0; k < pts.length - 1; k++) {
+    const [x0, y0] = pts[k], [x1, y1] = pts[k + 1];
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    const seg = new THREE.Mesh(new THREE.PlaneGeometry(len, width), road);
+    seg.rotation.x = -Math.PI / 2;
+    seg.rotation.z = Math.atan2(y1 - y0, x1 - x0);
+    seg.position.copy(toV((x0 + x1) / 2, (y0 + y1) / 2, heightAt((x0 + x1) / 2, (y0 + y1) / 2) + 0.12));
+    g.add(seg);
+  }
+  for (const [x, y] of pts) {
+    const joint = new THREE.Mesh(new THREE.CircleGeometry(width / 2, 24), road);
+    joint.rotation.x = -Math.PI / 2;
+    joint.position.copy(toV(x, y, heightAt(x, y) + 0.11));
+    g.add(joint);
+  }
+  g.add(outline(layout.pit.rect, 0xf2b632));
+  g.add(outline(layout.dump.rect, 0xdddddd));
+
+  const [px, py, pw, pl] = layout.pit.rect;
+  const pitLabel = label(`Pit (${pw}×${pl} m, ${layout.pit.depth} m deep)`);
+  pitLabel.position.copy(toV(px + pw / 2, py + pl + 6, S.original[0] + 2));
+  const [dx, dy, dw, dl] = layout.dump.rect;
+  const dumpLabel = label('Waste dump');
+  dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, S.original[0] + 2));
+  const [lx, ly] = pts[0];
+  const loadLabel = label('Loading point');
+  loadLabel.position.copy(toV(lx + 8, ly - 10, S.original[0] + 2));
+  g.add(pitLabel, dumpLabel, loadLabel);
+  scene.add(g);
+  S.layout = g;
+}
+
+// ---------------------------------------------------------------- equipment
+const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
+const YELLOW = mat(0xf2b632), DARK = mat(0x2b2b2b), GREY = mat(0x7d7d7d), ORE = mat(0x8a6a4a);
+
+function box(w, h, d, m, x, y, z) {
+  const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  b.position.set(x, y, z);
+  return b;
+}
+
+function makeTruck(id) {
+  // Built facing +X (the sim's heading 0 = east). About a 90 t rigid hauler.
+  const g = new THREE.Group();
+  g.add(box(9.5, 1.0, 4.6, DARK, 0, 1.6, 0));
+  for (const [x, z] of [[3.2, 2.4], [3.2, -2.4], [-2.8, 2.4], [-2.8, -2.4]]) {
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 1.0, 16), DARK);
+    w.rotation.x = Math.PI / 2;
+    w.position.set(x, 1.4, z);
+    g.add(w);
+  }
+  g.add(box(6.6, 2.4, 5.4, YELLOW, -1.3, 3.3, 0));
+  g.add(box(2.4, 2.2, 5.2, YELLOW, 3.4, 3.0, 0));
+  g.add(box(1.6, 1.4, 1.8, GREY, 3.6, 4.6, 1.5));
+  const load = box(6.0, 1.6, 4.8, ORE, -1.3, 4.6, 0);
+  load.visible = false;
+  g.add(load);
+  g.userData.load = load;
+  const tag = label(`T${id}`);
+  tag.position.set(0, 8, 0);
+  g.add(tag);
+  scene.add(g);
+  return { obj: g, target: null };
+}
+
+function makeExcavator() {
+  const g = new THREE.Group();
+  g.add(box(7.0, 1.4, 1.6, DARK, 0, 0.7, 2.4));
+  g.add(box(7.0, 1.4, 1.6, DARK, 0, 0.7, -2.4));
+  g.add(box(5.0, 0.8, 3.2, GREY, 0, 1.6, 0));
+  const upper = new THREE.Group();
+  upper.position.y = 2.0;
+  upper.add(box(6.5, 2.8, 4.8, YELLOW, -0.8, 1.4, 0));
+  upper.add(box(2.0, 2.0, 1.8, GREY, 1.6, 3.4, 1.4));
+  const boom = box(9.0, 1.2, 1.2, YELLOW, 6.0, 4.2, 0);
+  boom.rotation.z = 0.45;
+  upper.add(boom);
+  const stick = box(6.0, 0.9, 0.9, YELLOW, 11.0, 3.8, 0);
+  stick.rotation.z = -1.0;
+  upper.add(stick);
+  upper.add(box(2.4, 2.0, 2.6, DARK, 12.6, 1.2, 0));
+  g.add(upper);
+  g.userData.upper = upper;
+  const tag = label('EX1');
+  tag.position.set(0, 10, 0);
+  g.add(tag);
+  scene.add(g);
+  return { obj: g, target: null };
+}
+
+function clearEquipment() {
+  for (const t of S.trucks.values()) { t.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(t.obj); }
+  S.trucks.clear();
+  if (S.excavator) { S.excavator.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(S.excavator.obj); }
+  S.excavator = makeExcavator();
+}
+
+function setTargets(state) {
+  const seen = new Set();
+  for (const t of state.trucks) {
+    seen.add(t.id);
+    if (!S.trucks.has(t.id)) S.trucks.set(t.id, makeTruck(t.id));
+    const tr = S.trucks.get(t.id);
+    tr.target = t;
+    tr.obj.userData.load.visible = t.payload_t > 0;
+    tr.obj.userData.load.scale.y = Math.max(0.15, Math.min(t.payload_t / 90, 1.1));
+  }
+  for (const [id, tr] of S.trucks) {
+    if (!seen.has(id)) {
+      tr.obj.traverse((o) => { if (o.element) o.element.remove(); });
+      scene.remove(tr.obj);
+      S.trucks.delete(id);
+    }
+  }
+  S.excavator.target = state.excavator;
+}
+
+function angleLerp(a, b, f) {
+  const d = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  return a + d * f;
+}
+
+function moveToward(entity, f) {
+  const t = entity.target;
+  if (!t) return;
+  const o = entity.obj;
+  const goal = toV(t.x, t.y, t.z);
+  if (o.position.distanceTo(goal) > 40 || !o.userData.placed) {
+    o.position.copy(goal);
+    o.rotation.y = t.heading;
+    o.userData.placed = true;
+  } else {
+    o.position.lerp(goal, f);
+    o.rotation.y = angleLerp(o.rotation.y, t.heading, f);
+  }
+}
+
+// ---------------------------------------------------------------- HUD
+const fmt = (v, d = 0) => Number(v).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
+
+function clock(t) {
+  const day = Math.floor(t / 86400) + 1;
+  const s = Math.floor(t % 86400);
+  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `Day ${day} ${hh}:${mm}:${ss}`;
+}
+
+function updateHud(state) {
+  const s = state.stats;
+  $('clock').textContent = clock(state.time);
+  $('s-dug').textContent = `${fmt(s.tonnes_dug)} t`;
+  $('s-dumped').textContent = `${fmt(s.tonnes_dumped)} t`;
+  $('s-ontruck').textContent = `${fmt(s.tonnes_on_trucks)} t`;
+  $('s-loads').textContent = fmt(s.loads);
+  $('s-tph').textContent = `${fmt(s.productivity_tph)} t/h`;
+  $('s-util').textContent = `${fmt(s.excavator_utilisation * 100)}%`;
+  $('s-queue').textContent = `${fmt(s.avg_queue_min_per_load, 1)} min`;
+  $('s-pit').textContent = `${fmt(s.pit_progress * 100, 1)}%${s.pit_complete ? ' (done)' : ''}`;
+  $('s-pitbar').style.width = `${Math.min(100, s.pit_progress * 100)}%`;
+  $('s-bench').textContent = `${s.pit_bench} / ${s.pit_benches}`;
+  $('s-bank').textContent = `${fmt(s.pit_removed_bank_m3)} m³`;
+  $('s-dump').textContent = `${fmt(s.dump_loose_m3)} m³`;
+  $('s-mb').textContent = `${Math.abs(s.mass_balance_error_t) < 1e-6 ? '0' : s.mass_balance_error_t.toExponential(1)} t`;
+
+  const btn = $('btn-play');
+  btn.textContent = state.running ? 'Pause' : 'Start';
+  btn.classList.toggle('running', state.running);
+  const sel = $('sel-speed');
+  if (document.activeElement !== sel && [...sel.options].some((o) => Number(o.value) === state.speed)) {
+    sel.value = String(state.speed);
+  }
+
+  const items = state.trucks.map((t) =>
+    `<li><span>T${t.id}${t.retiring ? ' (leaving)' : ''}</span>` +
+    `<span>${fmt(t.payload_t)} t · ${t.loads} loads <span class="state st-${t.state}">${t.state}</span></span></li>`);
+  items.push(`<li><span>EX1</span><span class="state st-${state.excavator.state === 'loading' ? 'load' : 'parked'}">${state.excavator.state}</span></li>`);
+  $('fleet').innerHTML = items.join('');
+}
+
+// ---------------------------------------------------------------- console
+function log(text, cls = 'sys') {
+  const el = document.createElement('div');
+  el.className = cls;
+  el.textContent = text;
+  $('log').appendChild(el);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+async function command(text) {
+  log(`> ${text}`, 'you');
+  try {
+    const r = await post('/api/command', { text });
+    if (r.reply) log(r.reply);
+    if (r.reset) await loadFull();
+  } catch (e) {
+    log(`Error: ${e.message}`);
+  }
+}
+
+$('cmd-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('cmd').value.trim();
+  if (text) command(text);
+  $('cmd').value = '';
+});
+$('btn-play').addEventListener('click', () => command($('btn-play').textContent === 'Start' ? 'start' : 'pause'));
+$('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
+$('btn-reset').addEventListener('click', () => command('reset'));
+
+// Cursor readout and click coordinates (Phase 2 will send clicks to the agent).
+const raycaster = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function pick(ev) {
+  if (!S.heights) return null;
+  const r = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hit = new THREE.Vector3();
+  if (!raycaster.ray.intersectPlane(groundPlane, hit)) return null;
+  const x = hit.x, y = -hit.z;
+  if (x < 0 || y < 0 || x > S.nx * S.cell || y > S.ny * S.cell) return null;
+  return { x, y, z: heightAt(x, y) };
+}
+renderer.domElement.addEventListener('pointermove', (ev) => {
+  const p = pick(ev);
+  $('cursor').textContent = p ? `x ${p.x.toFixed(0)} m, y ${p.y.toFixed(0)} m, z ${p.z.toFixed(1)} m` : 'x –, y –';
+});
+let downAt = null;
+renderer.domElement.addEventListener('pointerdown', (ev) => { downAt = [ev.clientX, ev.clientY]; });
+renderer.domElement.addEventListener('pointerup', (ev) => {
+  if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4) return;
+  const p = pick(ev);
+  if (p) log(`Clicked x ${p.x.toFixed(1)} m, y ${p.y.toFixed(1)} m, z ${p.z.toFixed(1)} m`);
+});
+
+// ---------------------------------------------------------------- loop
+async function loadFull() {
+  const r = await fetch('/api/state');
+  const full = await r.json();
+  const first = S.scenario === null;
+  S.scenario = full.scenario;
+  buildTerrain(full.terrain);
+  buildLayout(full.layout);
+  clearEquipment();
+  setTargets(full);
+  updateHud(full);
+  S.simTime = full.time;
+  if (first) {
+    // Frame the pit and the dump.
+    const [px, py, pw, pl] = full.layout.pit.rect, [dx, dy, dw, dl] = full.layout.dump.rect;
+    const cx = (px + pw / 2 + dx + dw / 2) / 2, cy = (py + pl / 2 + dy + dl / 2) / 2;
+    controls.target.set(cx, 0, -cy);
+    camera.position.set(cx - 60, 190, -cy + 230);
+    controls.update();
+  }
+}
+
+let lastPoll = performance.now();
+async function poll() {
+  const now = performance.now();
+  const realDt = (now - lastPoll) / 1000;
+  lastPoll = now;
+  try {
+    const state = await post('/api/tick', { real_dt: realDt });
+    if (state.scenario !== S.scenario) {
+      await loadFull();
+    } else {
+      applyTerrainDiff(state.terrain_diff);
+      setTargets(state);
+      updateHud(state);
+      S.simTime = state.time;
+    }
+  } catch (e) {
+    console.warn(e);
+  }
+  setTimeout(poll, POLL_MS);
+}
+
+let lastFrame = performance.now();
+function animate() {
+  const now = performance.now();
+  const dt = Math.min((now - lastFrame) / 1000, 0.1);
+  lastFrame = now;
+  const f = 1 - Math.exp(-dt * 8);
+  for (const tr of S.trucks.values()) moveToward(tr, f);
+  if (S.excavator) {
+    moveToward(S.excavator, f);
+    const ex = S.excavator;
+    const upper = ex.obj.userData.upper;
+    const loading = ex.target && ex.target.state === 'loading';
+    // The excavator faces the truck at 0; each pass swings to the dig face (pi) and back.
+    const goal = loading ? (Math.PI / 2) * (1 - Math.cos((2 * Math.PI * S.simTime) / S.passTime)) : 0;
+    upper.rotation.y += (goal - upper.rotation.y) * f;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+log('Welcome to PitCraft (Phase 1). Press Start, or type help.');
+await loadFull();
+lastPoll = performance.now();
+poll();
+animate();

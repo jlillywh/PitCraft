@@ -1,0 +1,150 @@
+"""Typed commands for Phase 1.
+
+Each command maps to a small "tool" function that acts on the World. Phase 2
+will expose the same functions to the Anthropic agent as tool calls, so the
+text parser here is only a thin front end.
+"""
+from __future__ import annotations
+
+import shlex
+
+from .world import World
+
+HELP = """Commands:
+  start | pause                 run or pause the simulation
+  speed N                       simulated seconds per real second (e.g. speed 60)
+  advance N [s|min|h]           jump ahead N units of sim time (default minutes)
+  trucks N                      set the fleet size
+  add truck [N] | remove truck [N]
+  pit W L [D]                   resize the pit (m); keeps its east edge at the loading point; resets
+  depth D                       change pit depth (m); resets
+  reset                         start the scenario again
+  status                        show the numbers
+  help                          this list"""
+
+
+# --- tool functions (Phase 2 agent will call these) ------------------------
+def start(world: World) -> str:
+    world.running = True
+    return "Running."
+
+
+def pause(world: World) -> str:
+    world.running = False
+    return "Paused."
+
+
+def set_speed(world: World, speed: float) -> str:
+    return f"Speed set to {world.set_speed(speed):g}x."
+
+
+def set_fleet(world: World, count: int) -> str:
+    count = int(count)
+    if count < 0 or count > 50:
+        return "Fleet size must be between 0 and 50."
+    with world.lock:
+        sim = world.sim
+        while sim.active_trucks < count:
+            sim.add_truck()
+        while sim.active_trucks > count:
+            sim.remove_truck()
+    return f"Fleet set to {count} trucks (retiring trucks leave after their current cycle)."
+
+
+def add_trucks(world: World, n: int = 1) -> str:
+    return set_fleet(world, world.sim.active_trucks + int(n))
+
+
+def remove_trucks(world: World, n: int = 1) -> str:
+    return set_fleet(world, max(0, world.sim.active_trucks - int(n)))
+
+
+def resize_pit(world: World, width: float, length: float, depth: float | None = None) -> str:
+    """Resize the pit, keeping the middle of its east edge 5 m west of the loading point."""
+    width, length = float(width), float(length)
+    if not (5 <= width <= 400 and 5 <= length <= 400):
+        return "Pit width and length must be between 5 and 400 m."
+    lx, ly = world.cfg["haul_route"]["points_m"][0]
+    pit = {"x_m": lx - 5.0 - width, "y_m": ly - length / 2.0, "width_m": width, "length_m": length}
+    if depth is not None:
+        pit["depth_m"] = float(depth)
+    if pit["x_m"] < 0 or pit["y_m"] < 0 or pit["y_m"] + length > world.cfg["terrain"]["length_m"]:
+        return "That pit would run off the map."
+    world.reset({"pit": pit})
+    return f"New pit {width:g} m x {length:g} m x {world.cfg['pit']['depth_m']:g} m deep. Scenario reset."
+
+
+def set_depth(world: World, depth: float) -> str:
+    depth = float(depth)
+    if not 1 <= depth <= 100:
+        return "Depth must be between 1 and 100 m."
+    world.reset({"pit": {"depth_m": depth}})
+    return f"Pit depth set to {depth:g} m. Scenario reset."
+
+
+def reset(world: World) -> str:
+    world.reset()
+    return "Scenario reset."
+
+
+def advance(world: World, amount: float, unit: str = "min") -> str:
+    mult = {"s": 1, "sec": 1, "min": 60, "m": 60, "h": 3600, "hr": 3600, "hours": 3600}.get(unit)
+    if mult is None:
+        return f"Unknown time unit '{unit}'. Use s, min or h."
+    secs = float(amount) * mult
+    if not 0 < secs <= 30 * 24 * 3600:
+        return "Advance between 1 s and 30 days."
+    world.advance(secs)
+    return f"Advanced {amount:g} {unit}."
+
+
+def status(world: World) -> str:
+    s = world.sim.stats()
+    h = s["sim_time_s"] / 3600
+    return (f"t = {h:.2f} h | dug {s['tonnes_dug']:,.0f} t | dumped {s['tonnes_dumped']:,.0f} t "
+            f"in {s['loads']} loads | {s['productivity_tph']:,.0f} t/h | "
+            f"excavator {s['excavator_utilisation']:.0%} | pit {s['pit_progress']:.1%} "
+            f"(bench {s['pit_bench']}/{s['pit_benches']}) | trucks {s['trucks']}")
+
+
+# --- text parser ------------------------------------------------------------
+def _num(tok: str) -> float:
+    return float(tok.rstrip("mx"))
+
+
+def run_command(world: World, text: str) -> str:
+    try:
+        toks = shlex.split(text.strip().lower())
+    except ValueError:
+        return "Could not parse that command."
+    if not toks:
+        return ""
+    cmd, args = toks[0], toks[1:]
+    try:
+        if cmd in ("help", "?"):
+            return HELP
+        if cmd in ("start", "run", "go", "resume", "play"):
+            return start(world)
+        if cmd in ("pause", "stop"):
+            return pause(world)
+        if cmd == "speed" and args:
+            return set_speed(world, _num(args[0]))
+        if cmd == "advance" and args:
+            return advance(world, _num(args[0]), args[1] if len(args) > 1 else "min")
+        if cmd in ("trucks", "fleet") and args:
+            return set_fleet(world, int(_num(args[0])))
+        if cmd == "add" and args and args[0].startswith("truck"):
+            return add_trucks(world, int(_num(args[1])) if len(args) > 1 else 1)
+        if cmd == "remove" and args and args[0].startswith("truck"):
+            return remove_trucks(world, int(_num(args[1])) if len(args) > 1 else 1)
+        if cmd == "pit" and len(args) >= 2:
+            return resize_pit(world, _num(args[0]), _num(args[1]), _num(args[2]) if len(args) > 2 else None)
+        if cmd == "depth" and args:
+            return set_depth(world, _num(args[0]))
+        if cmd == "reset":
+            return reset(world)
+        if cmd == "status":
+            return status(world)
+    except (ValueError, IndexError):
+        return f"Bad arguments for '{cmd}'. Type help."
+    return f"Unknown command '{text.strip()}'. Type help."

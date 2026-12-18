@@ -1,0 +1,53 @@
+# PitCraft configuration: every tunable assumption lives here.
+# Each value is explained in ASSUMPTIONS.md. Units are in the key names.
+# Coordinates: x = east (m), y = north (m), z = elevation (m). Origin at the
+# south-west corner of the terrain grid.
+
+[terrain]
+width_m = 500            # east-west extent
+length_m = 400           # north-south extent
+cell_size_m = 1.0        # grid resolution
+ground_elevation_m = 100.0
+
+[material]
+bank_density_t_m3 = 2.7  # in-situ (in-place) rock density
+swell_factor = 1.30      # loose volume / bank volume
+
+[excavator]
+bucket_m3 = 12.0         # heaped bucket capacity (loose)
+fill_factor = 0.90       # fraction of heaped capacity actually filled
+pass_time_s = 30.0       # dig, swing, dump, return for one bucket
+
+[trucks]
+count = 3
+payload_t = 90.0         # rated payload
+spot_time_s = 45.0       # reverse into position under the excavator
+dump_time_s = 60.0       # manoeuvre, raise bed, lower bed
+speed_loaded_kmh = 20.0
+speed_empty_kmh = 35.0
+queue_spacing_m = 18.0   # gap between trucks waiting at the excavator
+
+[pit]
+# Phase 1 pre-placed pit: a rectangle by its south-west corner.
+x_m = 80.0
+y_m = 160.0
+width_m = 80.0           # east-west
+length_m = 60.0          # north-south
+depth_m = 15.0
+bench_height_m = 5.0
+
+[dump]
+x_m = 330.0
+y_m = 100.0
+width_m = 120.0
+length_m = 100.0
+lift_height_m = 10.0
+
+[haul_route]
+# Polyline from the loading point at the pit rim to the dump tip point.
+points_m = [[165.0, 190.0], [200.0, 190.0], [240.0, 320.0], [360.0, 340.0], [390.0, 260.0], [390.0, 205.0]]
+
+[simulation]
+default_speed = 20.0     # simulated seconds per real second
+max_speed = 3600.0
+max_step_s = 3600.0      # largest single simulation step the server will take

@@ -1,0 +1,90 @@
+"""The running world: one MineSim plus play/pause and speed, behind a lock.
+
+The browser polls /api/tick with the real seconds elapsed; the world advances
+the simulation by real_dt * speed when running. Commands (typed now, agent
+tool calls in Phase 2) go through mine.commands, which calls the methods here.
+"""
+from __future__ import annotations
+
+import base64
+import threading
+
+
+from .config import load_config, merged
+from .haulage import MineSim
+
+
+class World:
+    def __init__(self, cfg: dict | None = None):
+        self.base_cfg = cfg or load_config()
+        self.lock = threading.RLock()
+        self.overrides: dict = {}
+        self.scenario = 0
+        self.reset()
+
+    def reset(self, overrides: dict | None = None) -> None:
+        with self.lock:
+            if overrides is not None:
+                for section, values in overrides.items():
+                    self.overrides.setdefault(section, {}).update(values)
+            self.cfg = merged(self.base_cfg, self.overrides)
+            self.sim = MineSim(self.cfg)
+            self.running = False
+            self.speed = float(self.cfg["simulation"]["default_speed"])
+            self.scenario += 1
+
+    def set_speed(self, speed: float) -> float:
+        with self.lock:
+            hi = float(self.cfg["simulation"]["max_speed"])
+            self.speed = min(max(float(speed), 0.1), hi)
+            return self.speed
+
+    def tick(self, real_dt: float) -> dict:
+        with self.lock:
+            if self.running:
+                dt = min(max(real_dt, 0.0), 1.0) * self.speed
+                self.sim.run_for(min(dt, self.cfg["simulation"]["max_step_s"]))
+            return self.state()
+
+    def advance(self, sim_seconds: float) -> None:
+        """Jump ahead by sim time regardless of play/pause (the 'advance' command)."""
+        with self.lock:
+            step = self.cfg["simulation"]["max_step_s"]
+            left = sim_seconds
+            while left > 0:
+                self.sim.run_for(min(step, left))
+                left -= step
+
+    def state(self) -> dict:
+        snap = self.sim.snapshot()
+        snap.update(running=self.running, speed=self.speed, scenario=self.scenario)
+        return snap
+
+    def full_state(self) -> dict:
+        """Everything the browser needs to (re)build the scene."""
+        with self.lock:
+            t = self.sim.terrain
+            self.sim.terrain.pop_dirty()  # the whole grid is sent; drop pending diffs
+            return {
+                "scenario": self.scenario,
+                "terrain": {
+                    "nx": t.nx, "ny": t.ny, "cell": t.cell,
+                    "z_ref": float(t.original.min()),
+                    # little-endian float32, row-major heights[j, i], base64 encoded
+                    "heights_b64": base64.b64encode(t.flat.astype("<f4").tobytes()).decode("ascii"),
+                },
+                "layout": self.sim.layout(),
+                **self.state(),
+            }
+
+
+_world: World | None = None
+_world_lock = threading.Lock()
+
+
+def get_world() -> World:
+    global _world
+    with _world_lock:
+        if _world is None:
+            _world = World()
+        return _world
