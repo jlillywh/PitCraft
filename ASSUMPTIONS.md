@@ -54,8 +54,16 @@ Keep the two in step.
 | pit_design.bench_height_m | 5 m | Default vertical bench step for pits built with `propose_pit`. |
 | pit_design.batter_angle_deg | 70° | Typical hard-rock bench face angle from horizontal. |
 | pit_design.berm_width_m | 4 m | Catch berm width between benches for rockfall containment. |
-| pit_design.ramp | `true` | Proposed pits use an in-pit haul ramp (activated in Phase 3 task 3). |
+| pit_design.ramp | `true` | Proposed pits use an in-pit haul ramp between the rim and the excavator. |
 | *derived* bench setback | 5.82 m | `bench_height / tan(batter) + berm` = 5 / tan(70°) + 4; horizontal inset per bench. |
+
+## Ramp (in-pit haul)
+| Key | Value | Reason |
+|---|---|---|
+| ramp.grade | 0.10 (10%) | Standard maximum open-pit haul ramp gradient for rigid haul trucks. |
+| ramp.speed_loaded_kmh | 10 km/h | Uphill loaded speed climbing a 10% in-pit ramp. |
+| ramp.speed_empty_kmh | 20 km/h | Downhill empty speed (retarder-limited) descending a 10% in-pit ramp. |
+| *rule* ramp leg length | `max(horizontal distance, depth / grade)` | Connects rim loading point to the excavator without exceeding the maximum ramp grade. |
 
 ## Blasting
 | Key | Value | Reason |

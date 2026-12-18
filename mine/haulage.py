@@ -33,6 +33,9 @@ class Truck:
     park_slot: int = 0
     history: list = field(default_factory=list)  # (state, t0, t1) for tests and stats
     route: Route | None = field(default=None, repr=False)
+    in_pit: bool = False
+    ramp_rim: tuple[float, float, float] | None = field(default=None, repr=False)
+    ramp_ex: tuple[float, float, float] | None = field(default=None, repr=False)
 
     def set(self, state: str, now: float, duration: float = 0.0) -> None:
         self.state, self.t0, self.t1 = state, now, now + duration
@@ -82,6 +85,13 @@ class MineSim:
         self.payload_t = tk["payload_t"]
         self.v_loaded = kmh_to_ms(tk["speed_loaded_kmh"])
         self.v_empty = kmh_to_ms(tk["speed_empty_kmh"])
+
+        rmp = cfg.get("ramp", {})
+        self.ramp_grade = float(rmp.get("grade", 0.10))
+        if self.ramp_grade <= 0.0:
+            raise ValueError("ramp.grade must be positive")
+        self.v_ramp_loaded = kmh_to_ms(float(rmp.get("speed_loaded_kmh", 10.0)))
+        self.v_ramp_empty = kmh_to_ms(float(rmp.get("speed_empty_kmh", 20.0)))
 
         bl = cfg.get("blasting", {})
         self.powder_factor = float(bl.get("powder_factor_kg_t", 0.25))
@@ -228,6 +238,30 @@ class MineSim:
     def active_trucks(self) -> int:
         return sum(1 for t in self.trucks if not t.retire)
 
+    # --- in-pit ramp geometry ---------------------------------------------
+    def _rim_xyz(self, route: Route) -> tuple[float, float, float]:
+        rx, ry = route.start
+        return rx, ry, self.terrain.height_at(rx, ry)
+
+    def _excavator_xyz(self, pit: Pit, route: Route) -> tuple[float, float, float]:
+        cell = pit.current_cell()
+        if cell is None:
+            lx, ly = route.start
+            x, y = lx - 10.0, ly
+        else:
+            x, y = self.terrain.cell_center(cell)
+        return x, y, pit.floor_elevation()
+
+    def ramp_leg_length(
+        self,
+        rim_xyz: tuple[float, float, float],
+        ex_xyz: tuple[float, float, float],
+    ) -> float:
+        """In-pit ramp length: max(horizontal distance, depth below rim / ramp_grade)."""
+        horiz = math.hypot(ex_xyz[0] - rim_xyz[0], ex_xyz[1] - rim_xyz[1])
+        depth = max(0.0, rim_xyz[2] - ex_xyz[2])
+        return max(horiz, depth / self.ramp_grade)
+
     # --- the cycle --------------------------------------------------------
     def _truck_cycle(self, truck: Truck):
         env = self.env
@@ -242,6 +276,21 @@ class MineSim:
                 return
             self.route = route
             truck.route = route
+
+            # Drive down the in-pit ramp (empty, rim -> excavator) for ramp-enabled pits
+            if pit.ramp:
+                rim_xyz = self._rim_xyz(route)
+                ex_xyz = self._excavator_xyz(pit, route)
+                truck.in_pit = True
+                truck.ramp_rim = rim_xyz
+                truck.ramp_ex = ex_xyz
+                leg_down = self.ramp_leg_length(rim_xyz, ex_xyz)
+                truck.set("ramp_down", env.now, leg_down / self.v_ramp_empty)
+                yield env.timeout(truck.t1 - truck.t0)
+            else:
+                truck.in_pit = False
+                truck.ramp_rim = None
+                truck.ramp_ex = None
 
             # Queue for the excavator
             truck.set("queue", env.now)
@@ -274,6 +323,15 @@ class MineSim:
                 self.route = route
                 truck.route = route
 
+                in_pit_load = pit.ramp
+                truck.in_pit = in_pit_load
+                if in_pit_load:
+                    truck.ramp_rim = self._rim_xyz(route)
+                    truck.ramp_ex = self._excavator_xyz(pit, route)
+                else:
+                    truck.ramp_rim = None
+                    truck.ramp_ex = None
+
                 truck.set("spot", env.now, self.cfg["trucks"]["spot_time_s"])
                 self.excavator_state = "waiting"
                 yield env.timeout(self.cfg["trucks"]["spot_time_s"])
@@ -283,9 +341,17 @@ class MineSim:
                 pass_time = self.cfg["excavator"]["pass_time_s"]
                 # Whole buckets until within half a bucket of rated payload.
                 while truck.payload_t < self.payload_t - 0.5 * self.bucket_t:
+                    if in_pit_load and not pit.complete:
+                        prev_bench = pit.bench
+                        cur_ex = self._excavator_xyz(pit, route)
                     got_m3 = self._dig_bucket_m3(pit, self.bucket_t / self.density)
                     if got_m3 <= 0:
                         break
+                    if in_pit_load:
+                        if not pit.complete and pit.bench == prev_bench:
+                            truck.ramp_ex = self._excavator_xyz(pit, route)
+                        else:
+                            truck.ramp_ex = cur_ex
                     got_t = got_m3 * self.density
                     truck.payload_t += got_t
                     self.dug_t += got_t
@@ -302,6 +368,20 @@ class MineSim:
                     self._park(truck)
                     return
                 continue
+
+            # Climb the in-pit ramp (loaded, excavator -> rim) for ramp-enabled pits
+            route = self._resolve_route() or truck.route
+            self.route = route
+            truck.route = route
+            if in_pit_load:
+                rim_xyz = self._rim_xyz(route)
+                ex_xyz = truck.ramp_ex or self._excavator_xyz(pit, route)
+                truck.ramp_rim = rim_xyz
+                truck.ramp_ex = ex_xyz
+                leg_up = self.ramp_leg_length(rim_xyz, ex_xyz)
+                truck.set("ramp_up", env.now, leg_up / self.v_ramp_loaded)
+                yield env.timeout(truck.t1 - truck.t0)
+                truck.in_pit = False
 
             # Haul, dump, return along the shortest road path
             route = self._resolve_route() or truck.route
@@ -327,6 +407,9 @@ class MineSim:
     def _park(self, truck: Truck) -> None:
         parked = [t for t in self.trucks if t.state == "parked"]
         truck.park_slot = len(parked)
+        truck.in_pit = False
+        truck.ramp_rim = None
+        truck.ramp_ex = None
         truck.set("parked", self.env.now)
 
     # --- running ----------------------------------------------------------
@@ -375,27 +458,66 @@ class MineSim:
         now = self.env.now
         frac = 1.0 if t.t1 <= t.t0 else min(max((now - t.t0) / (t.t1 - t.t0), 0.0), 1.0)
         route = t.route or self.route
-        L = route.length
-        reverse = False
-        if t.state == "haul":
-            s = frac * L
-        elif t.state == "return":
-            s, reverse = (1.0 - frac) * L, True
-        elif t.state == "dump":
-            s = L
-        elif t.state == "queue":
+
+        if t.state == "ramp_down" and t.ramp_rim is not None and t.ramp_ex is not None:
+            rx, ry, rz = t.ramp_rim
+            ex, ey, ez = t.ramp_ex
+            x = rx + frac * (ex - rx)
+            y = ry + frac * (ey - ry)
+            z = rz + frac * (ez - rz)
+            heading = math.atan2(ey - ry, ex - rx)
+        elif t.state == "ramp_up" and t.ramp_rim is not None and t.ramp_ex is not None:
+            rx, ry, rz = t.ramp_rim
+            ex, ey, ez = t.ramp_ex
+            x = ex + frac * (rx - ex)
+            y = ey + frac * (ry - ey)
+            z = ez + frac * (rz - ez)
+            heading = math.atan2(ry - ey, rx - ex)
+        elif t.state in ("spot", "load") and t.in_pit and t.ramp_rim is not None and t.ramp_ex is not None:
+            rx, ry, _ = t.ramp_rim
+            ex, ey, ez = t.ramp_ex
+            x, y, z = ex, ey, ez
+            heading = math.atan2(ry - ey, rx - ex)
+        elif t.state == "queue" and t.in_pit and t.ramp_rim is not None and t.ramp_ex is not None:
             rank = self.load_queue.index(t) if t in self.load_queue else 0
-            s, reverse = (rank + 1) * spacing, True
-        elif t.state == "parked":
-            s, reverse = (t.park_slot + 1) * spacing, True
-        else:  # spot, load
-            s = 0.0
-        x, y, heading = route.point_at(s)
-        if reverse:
-            heading += math.pi
+            back = (rank + 1) * spacing
+            rx, ry, rz = t.ramp_rim
+            ex, ey, ez = t.ramp_ex
+            d_h = math.hypot(ex - rx, ey - ry)
+            if d_h > EPS and back <= d_h:
+                u = back / d_h
+                x = ex + u * (rx - ex)
+                y = ey + u * (ry - ey)
+                z = ez + u * (rz - ez)
+                heading = math.atan2(ey - ry, ex - rx)
+            else:
+                x, y, heading = route.point_at(back - d_h)
+                heading += math.pi
+                z = self.terrain.height_at(x, y)
+        else:
+            L = route.length
+            reverse = False
+            if t.state == "haul":
+                s = frac * L
+            elif t.state == "return":
+                s, reverse = (1.0 - frac) * L, True
+            elif t.state == "dump":
+                s = L
+            elif t.state == "queue":
+                rank = self.load_queue.index(t) if t in self.load_queue else 0
+                s, reverse = (rank + 1) * spacing, True
+            elif t.state == "parked":
+                s, reverse = (t.park_slot + 1) * spacing, True
+            else:  # spot, load
+                s = 0.0
+            x, y, heading = route.point_at(s)
+            if reverse:
+                heading += math.pi
+            z = self.terrain.height_at(x, y)
+
         return {
             "id": t.id, "state": t.state, "x": round(x, 2), "y": round(y, 2),
-            "z": round(self.terrain.height_at(x, y), 2), "heading": round(heading, 4),
+            "z": round(z, 2), "heading": round(heading, 4),
             "payload_t": round(t.payload_t, 1), "loads": t.loads, "retiring": t.retire,
         }
 

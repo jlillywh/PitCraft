@@ -44,7 +44,12 @@ ramp = false
 bench_height_m = 5.0     # vertical bench step
 batter_angle_deg = 70.0  # bench face angle from horizontal
 berm_width_m = 4.0       # catch berm width between batters
-ramp = true              # in-pit ramp haulage (used in Phase 3 task 3)
+ramp = true              # in-pit ramp haulage
+
+[ramp]
+grade = 0.10             # maximum in-pit ramp gradient (rise / run)
+speed_loaded_kmh = 10.0  # uphill loaded speed on the in-pit ramp
+speed_empty_kmh = 20.0   # downhill empty speed on the in-pit ramp
 
 [blasting]
 powder_factor_kg_t = 0.25   # kg of explosive per tonne of rock blasted
