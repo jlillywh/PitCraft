@@ -31,6 +31,7 @@
         <option value="3600">3600x</option>
       </select>
     </label>
+    <button id="btn-drill" type="button" title="Drill an exploration hole at the last clicked point">Drill</button>
     <button id="btn-blast" type="button" title="Blast the next shot of in-situ rock">Blast</button>
     <label class="toggle"><input id="chk-autoblast" type="checkbox" checked> Auto-blast</label>
     <button id="btn-reset" type="button">Reset</button>
@@ -60,6 +61,16 @@
       <dt>Explosives</dt><dd id="s-explosives">0 kg</dd>
       <dt>Dump (loose)</dt><dd id="s-dump">0 m³</dd>
       <dt>Mass balance error</dt><dd id="s-mb">0 t</dd>
+    </dl>
+    <h2>Geology &amp; Ore</h2>
+    <dl>
+      <dt>Cutoff</dt><dd id="s-cutoff">0.8 g/t</dd>
+      <dt>Ore mined</dt><dd id="s-ore-dumped">0 t</dd>
+      <dt>Waste mined</dt><dd id="s-waste-dumped">0 t</dd>
+      <dt>Strip ratio</dt><dd id="s-strip">–</dd>
+      <dt>Ore grade</dt><dd id="s-ore-grade">0.00 g/t</dd>
+      <dt>Contained gold</dt><dd id="s-gold-oz">0.0 oz</dd>
+      <dt>Gold balance error</dt><dd id="s-gold-err">0 g</dd>
     </dl>
     <h2>Fleet</h2>
     <ul id="fleet"></ul>

@@ -24,6 +24,8 @@ button, select, input { font: inherit; color: var(--text); background: #2a323d;
 button { cursor: pointer; }
 button:hover { background: #36404d; }
 #btn-play.running { background: #6b4f12; border-color: var(--accent); }
+#btn-drill { background: #1e4b5a; border-color: #4fc3f7; }
+#btn-drill:hover { background: #266074; }
 #btn-blast { background: #5a3418; border-color: #c97a3a; }
 #btn-blast:hover { background: #73421e; }
 #topbar .toggle { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
@@ -48,6 +50,7 @@ button:hover { background: #36404d; }
 .st-return { background: #2d5577; } .st-parked { background: #444; }
 .st-ramp_down { background: #26657c; } .st-ramp_up { background: #4b7a2c; }
 .st-waiting_for_blast { background: #9a4b14; }
+.st-ore { background: #b58316; color: #fff; }
 
 #console { left: 10px; bottom: 10px; width: min(640px, calc(100% - 20px)); padding: 8px; }
 #log { height: 150px; overflow-y: auto; white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace;
@@ -71,3 +74,7 @@ button:hover { background: #36404d; }
   pointer-events: none; }
 .label-click { background: rgba(18, 22, 28, 0.78); border: 1px solid #4fc3f7; border-radius: 3px;
   padding: 0 4px; font-weight: 700; }
+.label-dh { background: rgba(18, 22, 28, 0.78); border: 1px solid #6b7c74; border-radius: 3px;
+  padding: 0 4px; font-size: 10px; }
+.label-ore { background: rgba(34, 26, 10, 0.86); border: 1px solid #ffd54f; border-radius: 3px;
+  padding: 0 4px; font-size: 10px; color: #ffe082; }

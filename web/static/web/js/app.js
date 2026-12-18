@@ -63,6 +63,7 @@ const S = {
   scenario: null, zRef: 0, nx: 0, ny: 0, cell: 1,
   heights: null, original: null, blasted: null, noise: null,
   terrain: null, layout: null, layoutKey: '',
+  orePadRects: [], cutoffGrade: 0.8,
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
   trucks: new Map(), excavator: null,
@@ -80,6 +81,19 @@ function heightAt(x, y) {
 const GROUND = [0.47, 0.55, 0.31], ROCK_TOP = [0.66, 0.55, 0.42], ROCK_DEEP = [0.40, 0.38, 0.37];
 const BLASTED = [0.84, 0.62, 0.36];
 const WASTE = [0.58, 0.52, 0.46];
+const ORE_PILE = [0.78, 0.65, 0.28];
+
+function isInOrePad(k) {
+  if (!S.orePadRects.length) return false;
+  const i = k % S.nx;
+  const j = Math.floor(k / S.nx);
+  const cx = (i + 0.5) * S.cell;
+  const cy = (j + 0.5) * S.cell;
+  for (const [x, y, w, l] of S.orePadRects) {
+    if (cx >= x && cx <= x + w && cy >= y && cy <= y + l) return true;
+  }
+  return false;
+}
 
 function colourVertex(k, colours) {
   const isBlasted = Boolean(S.blasted && S.blasted[k]);
@@ -93,7 +107,8 @@ function colourVertex(k, colours) {
       c = [0, 1, 2].map((n) => ROCK_TOP[n] + (ROCK_DEEP[n] - ROCK_TOP[n]) * f);
     } else if (dz > 0.05) {
       const f = Math.min(dz / 20, 1) * 0.12;
-      c = WASTE.map((v) => v + f);
+      const base = isInOrePad(k) ? ORE_PILE : WASTE;
+      c = base.map((v) => v + f);
     } else {
       c = GROUND;
     }
@@ -269,15 +284,90 @@ function buildLayout(layout) {
     }
   }
   const dumps = layout.dumps || [];
+  S.orePadRects = dumps.filter((d) => d.kind === 'ore').map((d) => d.rect);
+  const wasteCount = dumps.filter((d) => d.kind !== 'ore').length;
+  const oreCount = dumps.length - wasteCount;
   for (const dump of dumps) {
-    g.add(outline(dump.rect, 0xffffff));
+    const isOre = dump.kind === 'ore';
+    g.add(outline(dump.rect, isOre ? 0xffd54f : 0xffffff));
     const [dx, dy, dw, dl] = dump.rect;
-    const dumpLabel = label(dumps.length > 1 ? `Waste dump ${dump.id}` : 'Waste dump');
+    let text;
+    if (isOre) {
+      const baseName = oreCount > 1 ? `Ore stockpile ${dump.id}` : 'Ore stockpile';
+      text = dump.tonnes > 0
+        ? `${baseName} (${fmt(dump.tonnes)} t @ ${Number(dump.grade_gt || 0).toFixed(2)} g/t)`
+        : baseName;
+    } else {
+      text = wasteCount > 1 ? `Waste dump ${dump.id}` : 'Waste dump';
+    }
+    const dumpLabel = label(text);
     dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, S.original[0] + 2));
     g.add(dumpLabel);
   }
+
+  // Render exploration drillholes as vertical colour-coded assay sticks at the collar.
+  const drillholes = layout.drillholes || [];
+  const cutoff = S.cutoffGrade;
+  for (const dh of drillholes) {
+    const z0 = heightAt(dh.x, dh.y);
+    const intervals = Array.isArray(dh.intervals) && dh.intervals.length ? dh.intervals : [{ from_m: 0, to_m: dh.depth_m || 50, grade_gt: dh.max_grade_gt || 0 }];
+    const stickH = Math.min(22, Math.max(10, (dh.depth_m || 50) * 0.3));
+    const totalDepth = dh.depth_m || intervals[intervals.length - 1].to_m || 50;
+    for (const iv of intervals) {
+      const len = Math.max(0.1, iv.to_m - iv.from_m);
+      const segH = (len / totalDepth) * stickH;
+      // Top of stick = surface (from_m = 0), base = bottom of hole (depth_m)
+      const yMid = z0 + stickH * (1 - (iv.from_m + len / 2) / totalDepth);
+      const gr = Number(iv.grade_gt || 0);
+      let hex = 0x6b7c74; // barren
+      if (gr >= 3.0) hex = 0xff8f00;
+      else if (gr >= 2.0) hex = 0xffd700;
+      else if (gr >= cutoff) hex = 0xf59e0b;
+      const seg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.85, 0.85, Math.max(0.25, segH), 8),
+        new THREE.MeshLambertMaterial({ color: hex })
+      );
+      seg.position.copy(toV(dh.x, dh.y, yMid));
+      g.add(seg);
+    }
+    const isHit = Number(dh.ore_metres || 0) > 0;
+    const capHex = dh.max_grade_gt >= 2.0 ? 0xffd700 : (isHit ? 0xf59e0b : 0x8ea097);
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(1.3, 10, 10),
+      new THREE.MeshLambertMaterial({ color: capHex })
+    );
+    cap.position.copy(toV(dh.x, dh.y, z0 + stickH + 0.8));
+    g.add(cap);
+
+    const txt = isHit
+      ? `DH${dh.id}: ${Number(dh.max_grade_gt).toFixed(1)} g/t (${Number(dh.ore_metres).toFixed(0)} m ore)`
+      : `DH${dh.id}: barren (${Number(dh.max_grade_gt).toFixed(2)} g/t)`;
+    const tag = label(txt, isHit ? 'label label-ore' : 'label label-dh');
+    tag.position.copy(toV(dh.x, dh.y, z0 + stickH + 3.8));
+    g.add(tag);
+  }
   scene.add(g);
   S.layout = g;
+  if (S.terrain && S.orePadRects.length) {
+    const col = S.terrain.geometry.attributes.color.array;
+    let touched = false;
+    for (const [x, y, w, l] of S.orePadRects) {
+      const i0 = Math.max(0, Math.floor(x / S.cell));
+      const i1 = Math.min(S.nx - 1, Math.ceil((x + w) / S.cell));
+      const j0 = Math.max(0, Math.floor(y / S.cell));
+      const j1 = Math.min(S.ny - 1, Math.ceil((y + l) / S.cell));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const k = j * S.nx + i;
+          if (S.heights[k] - S.original[k] > 0.05) {
+            colourVertex(k, col);
+            touched = true;
+          }
+        }
+      }
+    }
+    if (touched) S.terrain.geometry.attributes.color.needsUpdate = true;
+  }
 }
 
 function updateLayout(layout) {
@@ -333,6 +423,10 @@ function pendingSummary(pending) {
     const [, , w, l] = pending.rect;
     return `Pending dump (${w}×${l} m, ${pending.lift_height} m lifts)`;
   }
+  if (pending.type === 'stockpile') {
+    const [, , w, l] = pending.rect;
+    return `Pending ore stockpile (${w}×${l} m, ${pending.lift_height} m lifts)`;
+  }
   if (pending.type === 'road') {
     return `Pending haul road (${pending.points.length} points)`;
   }
@@ -354,9 +448,9 @@ function updatePending(pending) {
 
   const g = new THREE.Group();
   const lift = 0.8;
-  if ((pending.type === 'pit' || pending.type === 'dump') && Array.isArray(pending.rect)) {
+  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile') && Array.isArray(pending.rect)) {
     const [x, y, w, l] = pending.rect;
-    const colour = pending.type === 'pit' ? 0xf2b632 : 0xffffff;
+    const colour = pending.type === 'pit' ? 0xf2b632 : (pending.type === 'stockpile' ? 0xffd54f : 0xffffff);
     const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
       .map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
     g.add(dashedLine(pts, colour));
@@ -377,7 +471,8 @@ function updatePending(pending) {
 
 // ---------------------------------------------------------------- equipment
 const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
-const YELLOW = mat(0xf2b632), DARK = mat(0x2b2b2b), GREY = mat(0x7d7d7d), ORE = mat(0x8a6a4a);
+const YELLOW = mat(0xf2b632), DARK = mat(0x2b2b2b), GREY = mat(0x7d7d7d);
+const WASTE_LOAD = mat(0x8a6a4a), ORE_LOAD = mat(0xf2c94c);
 
 function box(w, h, d, m, x, y, z) {
   const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -398,7 +493,7 @@ function makeTruck(id) {
   g.add(box(6.6, 2.4, 5.4, YELLOW, -1.3, 3.3, 0));
   g.add(box(2.4, 2.2, 5.2, YELLOW, 3.4, 3.0, 0));
   g.add(box(1.6, 1.4, 1.8, GREY, 3.6, 4.6, 1.5));
-  const load = box(6.0, 1.6, 4.8, ORE, -1.3, 4.6, 0);
+  const load = box(6.0, 1.6, 4.8, WASTE_LOAD, -1.3, 4.6, 0);
   load.visible = false;
   g.add(load);
   g.userData.load = load;
@@ -456,6 +551,7 @@ function setTargets(state) {
     const tr = S.trucks.get(t.id);
     tr.target = t;
     tr.obj.userData.load.visible = t.payload_t > 0;
+    tr.obj.userData.load.material = t.material === 'ore' ? ORE_LOAD : WASTE_LOAD;
     tr.obj.userData.load.scale.y = Math.max(0.15, Math.min(t.payload_t / 90, 1.1));
   }
   for (const [id, tr] of S.trucks) {
@@ -530,6 +626,15 @@ function updateHud(state) {
   $('s-explosives').textContent = `${fmt(s.explosives_kg ?? 0)} kg`;
   $('s-dump').textContent = `${fmt(s.dump_loose_m3)} m³`;
   $('s-mb').textContent = `${Math.abs(s.mass_balance_error_t) < 1e-6 ? '0' : s.mass_balance_error_t.toExponential(1)} t`;
+  if (typeof s.cutoff_grade_gt === 'number') S.cutoffGrade = s.cutoff_grade_gt;
+  $('s-cutoff').textContent = `${fmt(s.cutoff_grade_gt ?? 0.8, 2)} g/t`;
+  $('s-ore-dumped').textContent = `${fmt(s.ore_dumped_t ?? 0)} t`;
+  $('s-waste-dumped').textContent = `${fmt(s.waste_dumped_t ?? 0)} t`;
+  $('s-strip').textContent = s.strip_ratio != null ? `${fmt(s.strip_ratio, 2)} : 1` : '–';
+  $('s-ore-grade').textContent = `${fmt(s.ore_grade_gt ?? 0, 2)} g/t`;
+  $('s-gold-oz').textContent = `${fmt(s.ore_gold_oz ?? 0, 1)} oz`;
+  const gErr = s.gold_balance_error_g ?? 0;
+  $('s-gold-err').textContent = `${Math.abs(gErr) < 1e-6 ? '0' : gErr.toExponential(1)} g`;
 
   const btn = $('btn-play');
   btn.textContent = state.running ? 'Pause' : 'Start';
@@ -543,9 +648,11 @@ function updateHud(state) {
     chkAutoBlast.checked = s.auto_blast;
   }
 
-  const items = state.trucks.map((t) =>
-    `<li><span>T${t.id}${t.retiring ? ' (leaving)' : ''}</span>` +
-    `<span>${fmt(t.payload_t)} t · ${t.loads} loads <span class="state st-${t.state}">${stateLabel(t.state)}</span></span></li>`);
+  const items = state.trucks.map((t) => {
+    const oreTag = t.payload_t > 0 && t.material === 'ore' ? ' <span class="state st-ore">ore</span>' : '';
+    return `<li><span>T${t.id}${t.retiring ? ' (leaving)' : ''}</span>` +
+      `<span>${fmt(t.payload_t)} t · ${t.loads} loads${oreTag} <span class="state st-${t.state}">${stateLabel(t.state)}</span></span></li>`;
+  });
   if (state.excavator) {
     const exState = state.excavator.state;
     const exClass = exState === 'loading' ? 'load' : (exState === 'waiting_for_blast' ? 'waiting_for_blast' : 'parked');
@@ -611,6 +718,7 @@ $('cmd-form').addEventListener('submit', (e) => {
 });
 $('btn-play').addEventListener('click', () => command($('btn-play').textContent === 'Start' ? 'start' : 'pause'));
 $('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
+$('btn-drill').addEventListener('click', () => command('drill'));
 $('btn-blast').addEventListener('click', () => command('blast'));
 $('chk-autoblast').addEventListener('change', async (e) => {
   autoBlastPending = true;
@@ -683,6 +791,9 @@ async function loadFull() {
   S.layoutKey = '';
   S.clicksKey = '';
   S.pendingKey = '';
+  if (full.stats && typeof full.stats.cutoff_grade_gt === 'number') {
+    S.cutoffGrade = full.stats.cutoff_grade_gt;
+  }
   updateLayout(full.layout);
   updateClicks(full.clicks);
   updatePending(full.pending);
@@ -717,6 +828,9 @@ async function poll() {
     if (state.scenario !== S.scenario) {
       await loadFull();
     } else {
+      if (state.stats && typeof state.stats.cutoff_grade_gt === 'number') {
+        S.cutoffGrade = state.stats.cutoff_grade_gt;
+      }
       applyTerrainDiff(state.terrain_diff);
       updateLayout(state.layout);
       updateClicks(state.clicks);
@@ -753,7 +867,7 @@ function animate() {
   requestAnimationFrame(animate);
 }
 
-log('Welcome to PitCraft (Phase 3). Click the map to place points, build a pit, blast rock, or ask the AI in plain English.');
+log('Welcome to PitCraft (Phase 4). Click the map to drill for gold, build a pit, waste dump and ore stockpile, or ask the AI in plain English.');
 await loadFull();
 lastPoll = performance.now();
 poll();
