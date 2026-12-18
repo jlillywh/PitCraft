@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import simpy
 
 from .config import bucket_payload_t, kmh_to_ms
-from .geology import BlockModel, Drillhole
+from .geology import BlockModel, Drillhole, grams_to_oz
 from .layout import MineLayout
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
@@ -26,6 +26,8 @@ class Truck:
     id: int
     state: str = "queue"
     payload_t: float = 0.0
+    gold_g: float = 0.0
+    material: str = "waste"
     t0: float = 0.0          # start of current activity (s)
     t1: float = 0.0          # planned end of current activity (s)
     loads: int = 0
@@ -34,6 +36,7 @@ class Truck:
     park_slot: int = 0
     history: list = field(default_factory=list)  # (state, t0, t1) for tests and stats
     route: Route | None = field(default=None, repr=False)
+    dest_dump: Dump | None = field(default=None, repr=False)
     in_pit: bool = False
     ramp_rim: tuple[float, float, float] | None = field(default=None, repr=False)
     ramp_ex: tuple[float, float, float] | None = field(default=None, repr=False)
@@ -75,9 +78,12 @@ class MineSim:
         self.mine_layout = layout
         self.active_pit_id: int | None = None
         self.active_dump_id: int | None = None
+        self.active_stockpile_id: int | None = None
         self.pit: Pit | None = None
         self.dump: Dump | None = None
+        self.stockpile: Dump | None = None
         self.route: Route | None = None
+        self.route_ore: Route | None = None
 
         self.density = cfg["material"]["bank_density_t_m3"]
         self.swell = cfg["material"]["swell_factor"]
@@ -115,9 +121,16 @@ class MineSim:
         self.trucks: list[Truck] = []
         self._next_id = 1
 
-        # Mass and blasting ledger
+        # Mass, gold and blasting ledger
         self.dug_t = 0.0
         self.dumped_t = 0.0
+        self.ore_dug_t = 0.0
+        self.waste_dug_t = 0.0
+        self.ore_dumped_t = 0.0
+        self.waste_dumped_t = 0.0
+        self.gold_dug_g = 0.0
+        self.gold_ore_g = 0.0
+        self.gold_waste_g = 0.0
         self.loads_dumped = 0
         self.blasted_bank_m3 = 0.0
         self.explosives_kg = 0.0
@@ -135,8 +148,19 @@ class MineSim:
             return None
         return self.mine_layout.route_between(self.active_pit_id, self.active_dump_id)
 
-    def assign_excavator(self, pit_id: int, dump_id: int, spawn_trucks: bool = True) -> Route:
-        """Assign the excavator to dig pit_id and haul to dump_id along the road network."""
+    def _resolve_ore_route(self) -> Route | None:
+        if self.active_pit_id is None or self.active_stockpile_id is None:
+            return None
+        return self.mine_layout.route_between(self.active_pit_id, self.active_stockpile_id)
+
+    def assign_excavator(
+        self,
+        pit_id: int,
+        dump_id: int,
+        stockpile_id: int | None = None,
+        spawn_trucks: bool = True,
+    ) -> Route:
+        """Assign the excavator to dig pit_id and haul waste to dump_id (and ore to stockpile_id)."""
         if pit_id not in self.mine_layout.pits:
             raise ValueError(f"Unknown pit id {pit_id}")
         if dump_id not in self.mine_layout.dumps:
@@ -144,16 +168,41 @@ class MineSim:
         route = self.mine_layout.route_between(pit_id, dump_id)
         if route is None:
             raise ValueError(f"No road connects pit {pit_id} to dump {dump_id}")
+
+        stockpile: Dump | None = None
+        route_ore: Route | None = None
+        if stockpile_id is not None:
+            if stockpile_id not in self.mine_layout.dumps:
+                raise ValueError(f"Unknown stockpile id {stockpile_id}")
+            cand = self.mine_layout.dumps[stockpile_id]
+            if cand.kind != "ore":
+                raise ValueError(f"Dump {stockpile_id} is a waste dump, not an ore stockpile")
+            route_ore = self.mine_layout.route_between(pit_id, stockpile_id)
+            if route_ore is None:
+                raise ValueError(f"No road connects pit {pit_id} to ore stockpile {stockpile_id}")
+            stockpile = cand
+
         self.active_pit_id = pit_id
         self.active_dump_id = dump_id
+        self.active_stockpile_id = stockpile_id
         self.pit = self.mine_layout.pits[pit_id]
         self.dump = self.mine_layout.dumps[dump_id]
+        self.stockpile = stockpile
         self.route = route
+        self.route_ore = route_ore
         if spawn_trucks and self.active_trucks == 0:
             for _ in range(int(self.cfg["trucks"]["count"])):
                 self.add_truck()
         self._notify_blast()
         return route
+
+    def set_cutoff(self, grade_gt: float) -> float:
+        """Update the gold cutoff grade (g/t Au) separating ore from waste."""
+        g = float(grade_gt)
+        if g < 0.0 or not math.isfinite(g):
+            raise ValueError("Cutoff grade must be a non-negative finite number")
+        self.cutoff_grade_gt = g
+        return self.cutoff_grade_gt
 
     # --- blasting ---------------------------------------------------------
     def _notify_blast(self) -> None:
@@ -223,15 +272,22 @@ class MineSim:
         collar_z = self.terrain.height_at(float(x), float(y))
         return self.mine_layout.add_drillhole(x, y, collar_z, d, intervals)
 
-    def _dig_bucket_m3(self, pit: Pit, want_m3: float) -> float:
-        got = pit.dig(want_m3, blasted_only=True)
+    def _dig_bucket_m3_and_gold(self, pit: Pit, want_m3: float) -> tuple[float, float]:
+        got, gold_g = pit.dig_with_gold(want_m3, self.block_model, self.density, blasted_only=True)
         while want_m3 - got > EPS and not pit.complete and self.auto_blast:
             if self._auto_blast(pit) <= EPS:
                 break
-            more = pit.dig(want_m3 - got, blasted_only=True)
+            more, more_gold = pit.dig_with_gold(
+                want_m3 - got, self.block_model, self.density, blasted_only=True
+            )
             if more <= EPS:
                 break
             got += more
+            gold_g += more_gold
+        return got, gold_g
+
+    def _dig_bucket_m3(self, pit: Pit, want_m3: float) -> float:
+        got, _ = self._dig_bucket_m3_and_gold(pit, want_m3)
         return got
 
     # --- fleet ------------------------------------------------------------
@@ -363,7 +419,7 @@ class MineSim:
                     if in_pit_load and not pit.complete:
                         prev_bench = pit.bench
                         cur_ex = self._excavator_xyz(pit, route)
-                    got_m3 = self._dig_bucket_m3(pit, self.bucket_t / self.density)
+                    got_m3, got_gold_g = self._dig_bucket_m3_and_gold(pit, self.bucket_t / self.density)
                     if got_m3 <= 0:
                         break
                     if in_pit_load:
@@ -373,7 +429,9 @@ class MineSim:
                             truck.ramp_ex = cur_ex
                     got_t = got_m3 * self.density
                     truck.payload_t += got_t
+                    truck.gold_g += got_gold_g
                     self.dug_t += got_t
+                    self.gold_dug_g += got_gold_g
                     truck.t1 = env.now + pass_time
                     yield env.timeout(pass_time)
                     self.excavator_busy_s += pass_time
@@ -388,13 +446,33 @@ class MineSim:
                     return
                 continue
 
+            # Classify load as ore or waste by cutoff grade and pick destination & haul route
+            route_waste = self._resolve_route() or truck.route
+            self.route = route_waste
+            route_ore = self._resolve_ore_route()
+            self.route_ore = route_ore
+            load_grade_gt = truck.gold_g / truck.payload_t
+            if (
+                self.stockpile is not None
+                and route_ore is not None
+                and load_grade_gt >= self.cutoff_grade_gt - EPS
+            ):
+                truck.material = "ore"
+                dest_dump = self.stockpile
+                haul_route = route_ore
+                self.ore_dug_t += truck.payload_t
+            else:
+                truck.material = "waste"
+                dest_dump = dump
+                haul_route = route_waste
+                self.waste_dug_t += truck.payload_t
+            truck.dest_dump = dest_dump
+            truck.route = haul_route
+
             # Climb the in-pit ramp (loaded, excavator -> rim) for ramp-enabled pits
-            route = self._resolve_route() or truck.route
-            self.route = route
-            truck.route = route
             if in_pit_load:
-                rim_xyz = self._rim_xyz(route)
-                ex_xyz = truck.ramp_ex or self._excavator_xyz(pit, route)
+                rim_xyz = self._rim_xyz(haul_route)
+                ex_xyz = truck.ramp_ex or self._excavator_xyz(pit, haul_route)
                 truck.ramp_rim = rim_xyz
                 truck.ramp_ex = ex_xyz
                 leg_up = self.ramp_leg_length(rim_xyz, ex_xyz)
@@ -402,25 +480,31 @@ class MineSim:
                 yield env.timeout(truck.t1 - truck.t0)
                 truck.in_pit = False
 
-            # Haul, dump, return along the shortest road path
-            route = self._resolve_route() or truck.route
-            self.route = route
-            truck.route = route
-            truck.set("haul", env.now, route.length / self.v_loaded)
+            # Haul, dump, return along the selected destination route
+            truck.set("haul", env.now, haul_route.length / self.v_loaded)
             yield env.timeout(truck.t1 - truck.t0)
 
             truck.set("dump", env.now, self.cfg["trucks"]["dump_time_s"])
             yield env.timeout(truck.t1 - truck.t0)
-            dump.place(truck.payload_t / self.density * self.swell)
+            dest_dump.place(
+                truck.payload_t / self.density * self.swell,
+                tonnes=truck.payload_t,
+                gold_g=truck.gold_g,
+            )
             self.dumped_t += truck.payload_t
+            if truck.material == "ore":
+                self.ore_dumped_t += truck.payload_t
+                self.gold_ore_g += truck.gold_g
+            else:
+                self.waste_dumped_t += truck.payload_t
+                self.gold_waste_g += truck.gold_g
             truck.payload_t = 0.0
+            truck.gold_g = 0.0
+            truck.material = "waste"
             truck.loads += 1
             self.loads_dumped += 1
 
-            route = self._resolve_route() or truck.route
-            self.route = route
-            truck.route = route
-            truck.set("return", env.now, route.length / self.v_empty)
+            truck.set("return", env.now, haul_route.length / self.v_empty)
             yield env.timeout(truck.t1 - truck.t0)
 
     def _park(self, truck: Truck) -> None:
@@ -443,6 +527,7 @@ class MineSim:
     # --- state for the browser and for tests ------------------------------
     def mass_balance(self) -> dict:
         on_trucks = sum(t.payload_t for t in self.trucks)
+        gold_on_trucks = sum(t.gold_g for t in self.trucks)
         pits_ledger: dict[int, dict] = {}
         pit_volume_error_m3 = 0.0
         for pid, p in self.mine_layout.pits.items():
@@ -464,6 +549,15 @@ class MineSim:
             "on_trucks_t": on_trucks,
             "dumped_t": self.dumped_t,
             "error_t": self.dug_t - on_trucks - self.dumped_t,
+            "ore_dug_t": self.ore_dug_t,
+            "waste_dug_t": self.waste_dug_t,
+            "ore_dumped_t": self.ore_dumped_t,
+            "waste_dumped_t": self.waste_dumped_t,
+            "gold_dug_g": self.gold_dug_g,
+            "gold_on_trucks_g": gold_on_trucks,
+            "gold_ore_g": self.gold_ore_g,
+            "gold_waste_g": self.gold_waste_g,
+            "gold_balance_error_g": self.gold_dug_g - gold_on_trucks - self.gold_ore_g - self.gold_waste_g,
             "blasted_bank_m3": self.blasted_bank_m3,
             "explosives_kg": self.explosives_kg,
             "in_situ_m3": sum(p["in_situ_m3"] for p in pits_ledger.values()),
@@ -534,10 +628,12 @@ class MineSim:
                 heading += math.pi
             z = self.terrain.height_at(x, y)
 
+        grade_gt = (t.gold_g / t.payload_t) if t.payload_t > EPS else 0.0
         return {
             "id": t.id, "state": t.state, "x": round(x, 2), "y": round(y, 2),
             "z": round(z, 2), "heading": round(heading, 4),
-            "payload_t": round(t.payload_t, 1), "loads": t.loads, "retiring": t.retire,
+            "payload_t": round(t.payload_t, 1), "material": t.material,
+            "grade_gt": round(grade_gt, 2), "loads": t.loads, "retiring": t.retire,
         }
 
     def excavator_pose(self) -> dict | None:
@@ -599,6 +695,17 @@ class MineSim:
             "trucks": self.active_trucks,
             "drillholes": len(self.mine_layout.drillholes),
             "cutoff_grade_gt": round(self.cutoff_grade_gt, 3),
+            "ore_dug_t": round(self.ore_dug_t, 1),
+            "waste_dug_t": round(self.waste_dug_t, 1),
+            "ore_dumped_t": round(self.ore_dumped_t, 1),
+            "waste_dumped_t": round(self.waste_dumped_t, 1),
+            "strip_ratio": round(self.waste_dumped_t / self.ore_dumped_t, 2) if self.ore_dumped_t > EPS else None,
+            "ore_grade_gt": round(self.gold_ore_g / self.ore_dumped_t, 3) if self.ore_dumped_t > EPS else 0.0,
+            "ore_gold_g": round(self.gold_ore_g, 1),
+            "ore_gold_oz": round(grams_to_oz(self.gold_ore_g), 2),
+            "gold_dug_g": round(self.gold_dug_g, 1),
+            "gold_waste_g": round(self.gold_waste_g, 1),
+            "gold_balance_error_g": mb["gold_balance_error_g"],
         }
 
     def layout(self) -> dict:

@@ -387,16 +387,19 @@ class Pit:
         self.blasted_bank_m3 += blasted_total
         return blasted_total
 
-    def dig(self, volume_m3: float, blasted_only: bool = False) -> float:
-        """Remove up to volume_m3 of bank material; return what was removed.
-
-        When ``blasted_only`` is True (used by the excavator), only blasted
-        bank volume may be excavated.
-        """
+    def _dig_internal(
+        self,
+        volume_m3: float,
+        blasted_only: bool = False,
+        block_model=None,
+        density: float = 0.0,
+    ) -> tuple[float, float]:
+        """Remove up to volume_m3 of bank material; return (bank_m3, gold_g)."""
         area = self.terrain.cell_area
         flat = self.terrain.flat
         want = float(volume_m3)
         got = 0.0
+        gold_g = 0.0
         while want - got > EPS and not self.complete:
             b = self.bench
             b_order = self.bench_orders[b]
@@ -428,20 +431,32 @@ class Pit:
 
             idx = int(b_order[k])
             floor = b_surface[k] - self.bench_floor_offset(b)
-            avail = (flat[idx] - floor) * area
+            z_before = float(flat[idx])
+            avail = (z_before - floor) * area
             blasted_avail = float(b_blasted[k])
             limit = min(avail, blasted_avail) if blasted_only else avail
             take = min(limit, want - got)
             if take > 0:
-                self.terrain.set_flat(idx, flat[idx] - take / area)
+                z_after = z_before - take / area
+                self.terrain.set_flat(idx, z_after)
                 got += take
+                if block_model is not None:
+                    cx, cy = self.terrain.cell_center(idx)
+                    z_mid = 0.5 * (z_before + z_after)
+                    gold_g += take * density * block_model.grade_at(cx, cy, z_mid)
                 if blasted_avail > EPS:
                     used_b = min(blasted_avail, take)
                     b_blasted[k] = max(0.0, blasted_avail - used_b)
             if avail - take <= EPS:
                 if flat[idx] != floor:  # snap round-off so benches finish clean, and count it
-                    got += (flat[idx] - floor) * area
+                    z_cur = float(flat[idx])
+                    snap_vol = (z_cur - floor) * area
+                    got += snap_vol
                     self.terrain.set_flat(idx, floor)
+                    if block_model is not None and snap_vol > 0.0:
+                        cx, cy = self.terrain.cell_center(idx)
+                        z_mid = 0.5 * (z_cur + floor)
+                        gold_g += snap_vol * density * block_model.grade_at(cx, cy, z_mid)
                 if blasted_avail > EPS:
                     b_blasted[k] = 0.0
                     self._mark_cell_unblasted(idx)
@@ -452,7 +467,31 @@ class Pit:
                 b_blasted[k] = 0.0
                 self._mark_cell_unblasted(idx)
         self.removed_bank_m3 += got
+        return got, gold_g
+
+    def dig(self, volume_m3: float, blasted_only: bool = False) -> float:
+        """Remove up to volume_m3 of bank material; return what was removed.
+
+        When ``blasted_only`` is True (used by the excavator), only blasted
+        bank volume may be excavated.
+        """
+        got, _ = self._dig_internal(volume_m3, blasted_only=blasted_only)
         return got
+
+    def dig_with_gold(
+        self,
+        volume_m3: float,
+        block_model,
+        density: float,
+        blasted_only: bool = False,
+    ) -> tuple[float, float]:
+        """Remove up to volume_m3 of bank material and return (bank_m3, gold_g)."""
+        return self._dig_internal(
+            volume_m3,
+            blasted_only=blasted_only,
+            block_model=block_model,
+            density=float(density),
+        )
 
     def _advance(self) -> None:
         if self.bench_remaining_cells[self.bench] <= 0:
@@ -467,13 +506,16 @@ class Pit:
 
 
 class Dump:
-    """A waste dump built in lifts. Material spreads outward from the tip point."""
+    """A waste dump or ore stockpile built in lifts. Material spreads outward from the tip point."""
 
     def __init__(self, terrain: Terrain, x: float, y: float, width: float, length: float,
-                 lift_height: float, tip_xy: tuple[float, float]):
+                 lift_height: float, tip_xy: tuple[float, float], kind: str = "waste"):
+        if kind not in ("waste", "ore"):
+            raise ValueError(f"Unknown dump kind {kind!r}; expected 'waste' or 'ore'")
         self.terrain = terrain
         self.rect = (float(x), float(y), float(width), float(length))
         self.lift_height = float(lift_height)
+        self.kind = kind
         cells = terrain.cells_in_rect(x, y, width, length)
         if cells.size == 0:
             raise ValueError("dump footprint is outside the terrain")
@@ -483,6 +525,12 @@ class Dump:
         self.lift = 0
         self.ptr = 0
         self.placed_loose_m3 = 0.0
+        self.placed_tonnes = 0.0
+        self.placed_gold_g = 0.0
+
+    @property
+    def avg_grade_gt(self) -> float:
+        return self.placed_gold_g / self.placed_tonnes if self.placed_tonnes > EPS else 0.0
 
     def set_tip(self, tip_xy: tuple[float, float]) -> None:
         """Re-order placement cells from a new tip point (only before dumping starts)."""
@@ -498,7 +546,7 @@ class Dump:
     def current_cell(self) -> int:
         return int(self.order[self.ptr])
 
-    def place(self, volume_m3: float) -> float:
+    def place(self, volume_m3: float, tonnes: float = 0.0, gold_g: float = 0.0) -> float:
         """Place loose material; the dump grows a new lift when one is full."""
         area = self.terrain.cell_area
         flat = self.terrain.flat
@@ -522,4 +570,6 @@ class Dump:
                     self.ptr = 0
                     self.lift += 1
         self.placed_loose_m3 += put
+        self.placed_tonnes += float(tonnes)
+        self.placed_gold_g += float(gold_g)
         return put

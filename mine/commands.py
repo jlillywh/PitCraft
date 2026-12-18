@@ -18,9 +18,11 @@ HELP = """Commands:
   add truck [N] | remove truck [N]
   pit here W L [D]              propose a pit centred on the last clicked point
   dump here W L [LIFT]          propose a waste dump centred on the last clicked point
+  stockpile here W L [LIFT]     propose an ore stockpile centred on the last clicked point
   road                          propose a haul road through all clicked points
   confirm | cancel              build or discard the pending proposal
-  assign PIT DUMP               assign excavator to pit and dump IDs (e.g. assign 1 1)
+  assign PIT DUMP [STOCKPILE]   assign excavator to pit, waste dump, and optional ore stockpile
+  cutoff GRADE                  set gold cutoff grade in g/t Au (e.g. cutoff 0.8)
   blast [VOLUME]                blast next in-situ rock (bank m3; default 20,000)
   blast strip                   blast current-bench cells between the last two clicked points
   autoblast on|off              toggle automatic blasting when blasted rock runs out
@@ -116,12 +118,15 @@ def advance(world: World, amount: float, unit: str = "min") -> str:
 def status(world: World) -> str:
     s = world.sim.stats()
     h = s["sim_time_s"] / 3600
+    ore_part = ""
+    if s["ore_dumped_t"] > 0:
+        ore_part = f" | ore {s['ore_dumped_t']:,.0f} t @ {s['ore_grade_gt']:.2f} g/t ({s['ore_gold_oz']:,.1f} oz)"
     return (f"t = {h:.2f} h | dug {s['tonnes_dug']:,.0f} t | dumped {s['tonnes_dumped']:,.0f} t "
             f"in {s['loads']} loads | {s['productivity_tph']:,.0f} t/h | "
             f"excavator {s['excavator_utilisation']:.0%} | pit {s['pit_progress']:.1%} "
             f"(bench {s['pit_bench']}/{s['pit_benches']}) | "
-            f"blasted {s['blasted_in_place_m3']:,.0f} m3 | explosives {s['explosives_kg']:,.0f} kg | "
-            f"trucks {s['trucks']}")
+            f"blasted {s['blasted_in_place_m3']:,.0f} m3 | explosives {s['explosives_kg']:,.0f} kg"
+            f"{ore_part} | trucks {s['trucks']}")
 
 
 # --- text parser ------------------------------------------------------------
@@ -219,6 +224,19 @@ def run_command(world: World, text: str) -> str:
             w, l = _num(args[1]), _num(args[2])
             lh = _num(args[3]) if len(args) > 3 else None
             return tools.propose_dump(world, cx=cx, cy=cy, width=w, length=l, lift_height=lh)["message"]
+        if (
+            cmd == "stockpile"
+            and args
+            and args[0] == "here"
+            and len(args) in (3, 4)
+            and all(_is_num(a) for a in args[1:])
+        ):
+            if not world.clicks:
+                return "No clicked point yet. Click on the map first."
+            cx, cy = _click_xy(world.clicks[-1])
+            w, l = _num(args[1]), _num(args[2])
+            lh = _num(args[3]) if len(args) > 3 else None
+            return tools.propose_stockpile(world, cx=cx, cy=cy, width=w, length=l, lift_height=lh)["message"]
         if cmd == "pit" and len(args) >= 2 and args[0] != "here":
             return resize_pit(world, _num(args[0]), _num(args[1]), _num(args[2]) if len(args) > 2 else None)
         if cmd == "road" and not args:
@@ -228,8 +246,11 @@ def run_command(world: World, text: str) -> str:
             return tools.confirm_build(world)["message"]
         if cmd == "cancel" and not args:
             return tools.cancel_build(world)["message"]
-        if cmd == "assign" and len(args) == 2:
-            return tools.assign_excavator(world, int(_num(args[0])), int(_num(args[1])))["message"]
+        if cmd == "assign" and len(args) in (2, 3) and all(_is_num(a) for a in args):
+            sid = int(_num(args[2])) if len(args) == 3 else None
+            return tools.assign_excavator(world, int(_num(args[0])), int(_num(args[1])), stockpile_id=sid)["message"]
+        if cmd == "cutoff" and len(args) == 1 and _is_num(args[0]):
+            return tools.set_cutoff(world, _num(args[0]))["message"]
         if cmd == "blast" and not args:
             pid, err = _resolve_blast_pit_id(world)
             if err is not None:

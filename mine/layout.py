@@ -168,8 +168,12 @@ class MineLayout:
             "dumps": [
                 {
                     "id": did,
+                    "kind": dump.kind,
                     "rect": list(dump.rect),
                     "lift_height": dump.lift_height,
+                    "tonnes": round(dump.placed_tonnes, 1),
+                    "gold_g": round(dump.placed_gold_g, 2),
+                    "grade_gt": round(dump.avg_grade_gt, 3),
                     "tip_point": (
                         [round(self.tip_points[did][0], 3), round(self.tip_points[did][1], 3)]
                         if did in self.tip_points else None

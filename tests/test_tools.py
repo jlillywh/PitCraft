@@ -285,10 +285,12 @@ def test_tool_specs_match_callable_tools():
     expected_names = {
         "propose_pit",
         "propose_dump",
+        "propose_stockpile",
         "propose_haul_road",
         "confirm_build",
         "cancel_build",
         "assign_excavator",
+        "set_cutoff",
         "set_fleet",
         "start",
         "pause",

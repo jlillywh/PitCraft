@@ -345,17 +345,19 @@ def propose_pit(
     }
 
 
-def propose_dump(
+def _propose_pad(
     world: World,
     width: float,
     length: float,
-    lift_height: float | None = None,
-    x: float | None = None,
-    y: float | None = None,
-    cx: float | None = None,
-    cy: float | None = None,
+    lift_height: float | None,
+    x: float | None,
+    y: float | None,
+    cx: float | None,
+    cy: float | None,
+    pad_type: str,
+    kind: str,
+    label: str,
 ) -> dict:
-    """Propose a rectangular waste dump (does not build until confirm_build is called)."""
     try:
         w = _to_float(width, "width")
         l = _to_float(length, "length")
@@ -371,21 +373,22 @@ def propose_dump(
     if not (MIN_SIDE_M <= w <= MAX_SIDE_M and MIN_SIDE_M <= l <= MAX_SIDE_M):
         return {
             "ok": False,
-            "message": f"Dump width and length must be between {MIN_SIDE_M:g} and {MAX_SIDE_M:g} m.",
+            "message": f"{label.capitalize()} width and length must be between {MIN_SIDE_M:g} and {MAX_SIDE_M:g} m.",
         }
     if not (MIN_LIFT_M <= lh <= MAX_LIFT_M):
         return {
             "ok": False,
-            "message": f"Dump lift height must be between {MIN_LIFT_M:g} and {MAX_LIFT_M:g} m.",
+            "message": f"{label.capitalize()} lift height must be between {MIN_LIFT_M:g} and {MAX_LIFT_M:g} m.",
         }
 
     with world.lock:
-        err = _check_footprint_free(world, rect, "dump")
+        err = _check_footprint_free(world, rect, label)
         if err:
             return {"ok": False, "message": err}
         x0, y0, w, l = rect
         proposal = {
-            "type": "dump",
+            "type": pad_type,
+            "kind": kind,
             "rect": [x0, y0, w, l],
             "lift_height": lh,
         }
@@ -395,11 +398,39 @@ def propose_dump(
     return {
         "ok": True,
         "message": (
-            f"Proposed dump {w:g} x {l:g} m, {lh:g} m lifts at SW ({x0:g}, {y0:g}) "
+            f"Proposed {label} {w:g} x {l:g} m, {lh:g} m lifts at SW ({x0:g}, {y0:g}) "
             f"({lift_cap:,.0f} loose m3 per lift). Confirm to build or cancel."
         ),
         "proposal": proposal,
     }
+
+
+def propose_dump(
+    world: World,
+    width: float,
+    length: float,
+    lift_height: float | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+) -> dict:
+    """Propose a rectangular waste dump (does not build until confirm_build is called)."""
+    return _propose_pad(world, width, length, lift_height, x, y, cx, cy, "dump", "waste", "dump")
+
+
+def propose_stockpile(
+    world: World,
+    width: float,
+    length: float,
+    lift_height: float | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+) -> dict:
+    """Propose a rectangular ore stockpile (does not build until confirm_build is called)."""
+    return _propose_pad(world, width, length, lift_height, x, y, cx, cy, "stockpile", "ore", "ore stockpile")
 
 
 def propose_haul_road(world: World, points: Sequence[Sequence[float]]) -> dict:
@@ -493,9 +524,11 @@ def confirm_build(world: World) -> dict:
                 "type": "pit",
             }
 
-        if kind == "dump":
+        if kind in ("dump", "stockpile"):
+            pad_kind = "ore" if kind == "stockpile" else proposal.get("kind", "waste")
+            label = "ore stockpile" if pad_kind == "ore" else "dump"
             rect = tuple(proposal["rect"])
-            err = _check_footprint_free(world, rect, "dump")
+            err = _check_footprint_free(world, rect, label)
             if err:
                 world.pending = None
                 return {"ok": False, "message": err}
@@ -507,14 +540,16 @@ def confirm_build(world: World) -> dict:
                 x0, y0, w, l,
                 proposal["lift_height"],
                 tip_xy=tip_xy,
+                kind=pad_kind,
             )
             dump_id = layout.add_dump(dump, tip_point=tp)
             world.pending = None
             return {
                 "ok": True,
-                "message": f"Built dump {dump_id} ({w:g} x {l:g} m, {proposal['lift_height']:g} m lifts).",
+                "message": f"Built {label} {dump_id} ({w:g} x {l:g} m, {proposal['lift_height']:g} m lifts).",
                 "id": dump_id,
-                "type": "dump",
+                "type": kind,
+                "kind": pad_kind,
             }
 
         if kind == "road":
@@ -552,11 +587,17 @@ def cancel_build(world: World) -> dict:
 
 
 # --- assignment & control tools ---------------------------------------------
-def assign_excavator(world: World, pit_id: int, dump_id: int) -> dict:
-    """Assign the excavator to dig pit_id and haul to dump_id along the road network."""
+def assign_excavator(
+    world: World,
+    pit_id: int,
+    dump_id: int,
+    stockpile_id: int | None = None,
+) -> dict:
+    """Assign the excavator to dig pit_id and haul waste to dump_id (and ore to stockpile_id)."""
     try:
         pid = _to_int(pit_id, "pit_id")
         did = _to_int(dump_id, "dump_id")
+        sid = None if stockpile_id is None else _to_int(stockpile_id, "stockpile_id")
     except ValueError as e:
         return {"ok": False, "message": str(e)}
 
@@ -566,6 +607,11 @@ def assign_excavator(world: World, pit_id: int, dump_id: int) -> dict:
             return {"ok": False, "message": f"Pit {pid} does not exist."}
         if did not in layout.dumps:
             return {"ok": False, "message": f"Dump {did} does not exist."}
+        if sid is not None:
+            if sid not in layout.dumps:
+                return {"ok": False, "message": f"Ore stockpile {sid} does not exist."}
+            if layout.dumps[sid].kind != "ore":
+                return {"ok": False, "message": f"Dump {sid} is a waste dump, not an ore stockpile."}
 
         max_dist = _access_m(world)
         offset = _loading_offset_m(world)
@@ -597,12 +643,44 @@ def assign_excavator(world: World, pit_id: int, dump_id: int) -> dict:
                 }
             layout.set_tip_point(did, tp)
 
+        if sid is not None:
+            stp = layout.tip_points.get(sid)
+            if stp is None or layout.roads.nearest_node(stp[0], stp[1], layout.roads.snap_m) is None:
+                stp = _access_point_for_rect(layout.roads, layout.dumps[sid].rect, max_dist, offset, bounds)
+                if stp is None:
+                    return {
+                        "ok": False,
+                        "message": (
+                            f"No road within {max_dist:g} m of ore stockpile {sid}; "
+                            "a haul road is needed to access the stockpile."
+                        ),
+                    }
+                layout.set_tip_point(sid, stp)
+
         try:
-            route = world.sim.assign_excavator(pid, did)
+            route = world.sim.assign_excavator(pid, did, stockpile_id=sid)
         except ValueError as e:
             return {"ok": False, "message": str(e)}
 
         trucks = world.sim.active_trucks
+        ore_route = world.sim.route_ore
+        cutoff = world.sim.cutoff_grade_gt
+
+    if sid is not None and ore_route is not None:
+        return {
+            "ok": True,
+            "message": (
+                f"Assigned excavator to pit {pid} -> dump {did} ({route.length:.0f} m waste haul) "
+                f"and ore stockpile {sid} ({ore_route.length:.0f} m ore haul, "
+                f"cutoff {cutoff:g} g/t, {trucks} trucks)."
+            ),
+            "pit_id": pid,
+            "dump_id": did,
+            "stockpile_id": sid,
+            "route_length_m": round(route.length, 1),
+            "ore_route_length_m": round(ore_route.length, 1),
+            "trucks": trucks,
+        }
     return {
         "ok": True,
         "message": (
@@ -613,6 +691,23 @@ def assign_excavator(world: World, pit_id: int, dump_id: int) -> dict:
         "dump_id": did,
         "route_length_m": round(route.length, 1),
         "trucks": trucks,
+    }
+
+
+def set_cutoff(world: World, grade_gt: float) -> dict:
+    """Set the gold cutoff grade (g/t Au) separating ore from waste."""
+    try:
+        g = _to_float(grade_gt, "grade_gt")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    if g < 0.0:
+        return {"ok": False, "message": "Cutoff grade must be non-negative."}
+    with world.lock:
+        val = world.sim.set_cutoff(g)
+    return {
+        "ok": True,
+        "message": f"Cutoff grade set to {val:g} g/t Au.",
+        "cutoff_grade_gt": val,
     }
 
 
@@ -943,11 +1038,15 @@ def describe_mine(world: World) -> dict:
             dump_parts = []
             for did, dump in sorted(layout.dumps.items()):
                 x, y, w, l = dump.rect
+                tag = "ore stockpile" if dump.kind == "ore" else "dump"
+                extra = f"{dump.placed_loose_m3:,.0f} loose m3"
+                if dump.kind == "ore" and dump.placed_tonnes > EPS:
+                    extra = f"{dump.placed_tonnes:,.0f} t @ {dump.avg_grade_gt:.2f} g/t"
                 dump_parts.append(
-                    f"dump {did}: {w:g}x{l:g} m ({dump.lift_height:g} m lifts) at ({x:g}, {y:g}) "
-                    f"({dump.placed_loose_m3:,.0f} loose m3)"
+                    f"{tag} {did}: {w:g}x{l:g} m ({dump.lift_height:g} m lifts) at ({x:g}, {y:g}) "
+                    f"({extra})"
                 )
-            lines.append("Dumps: " + "; ".join(dump_parts))
+            lines.append("Dumps/Stockpiles: " + "; ".join(dump_parts))
         else:
             lines.append("Dumps: none")
 
@@ -979,9 +1078,15 @@ def describe_mine(world: World) -> dict:
             lines.append("Drillholes: none")
 
         if sim.ready:
+            ore_part = ""
+            if sim.active_stockpile_id is not None and sim.route_ore is not None:
+                ore_part = (
+                    f", ore -> stockpile {sim.active_stockpile_id} ({sim.route_ore.length:.0f} m, "
+                    f"cutoff {sim.cutoff_grade_gt:g} g/t)"
+                )
             lines.append(
                 f"Excavator: pit {sim.active_pit_id} -> dump {sim.active_dump_id} "
-                f"({sim.route.length:.0f} m haul) | {sim.active_trucks} trucks | "
+                f"({sim.route.length:.0f} m haul{ore_part}) | {sim.active_trucks} trucks | "
                 f"dug {s['tonnes_dug']:,.0f} t, dumped {s['tonnes_dumped']:,.0f} t ({s['loads']} loads)"
             )
         else:
@@ -995,6 +1100,9 @@ def describe_mine(world: World) -> dict:
             elif p["type"] == "dump":
                 x, y, w, l = p["rect"]
                 lines.append(f"Pending: dump {w:g}x{l:g} m at ({x:g}, {y:g})")
+            elif p["type"] == "stockpile":
+                x, y, w, l = p["rect"]
+                lines.append(f"Pending: ore stockpile {w:g}x{l:g} m at ({x:g}, {y:g})")
             elif p["type"] == "road":
                 lines.append(f"Pending: road with {len(p['points'])} points")
 
@@ -1005,10 +1113,12 @@ def describe_mine(world: World) -> dict:
 TOOLS: dict[str, Callable] = {
     "propose_pit": propose_pit,
     "propose_dump": propose_dump,
+    "propose_stockpile": propose_stockpile,
     "propose_haul_road": propose_haul_road,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
     "assign_excavator": assign_excavator,
+    "set_cutoff": set_cutoff,
     "set_fleet": set_fleet,
     "start": start,
     "pause": pause,
@@ -1075,6 +1185,26 @@ TOOL_SPECS: list[dict] = [
         },
     },
     {
+        "name": "propose_stockpile",
+        "description": (
+            "Propose a rectangular ore stockpile for user confirmation (does not build immediately). "
+            "Provide either south-west corner (x, y) or centre (cx, cy), plus width and length in metres."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "description": "South-west corner easting (m). Use with y."},
+                "y": {"type": "number", "description": "South-west corner northing (m). Use with x."},
+                "cx": {"type": "number", "description": "Stockpile centre easting (m). Use with cy."},
+                "cy": {"type": "number", "description": "Stockpile centre northing (m). Use with cx."},
+                "width": {"type": "number", "description": "East-west width in metres (10-400)."},
+                "length": {"type": "number", "description": "North-south length in metres (10-400)."},
+                "lift_height": {"type": "number", "description": "Optional stockpile lift height in metres."},
+            },
+            "required": ["width", "length"],
+        },
+    },
+    {
         "name": "propose_haul_road",
         "description": (
             "Propose a haul road polyline for user confirmation (does not build immediately). "
@@ -1119,16 +1249,32 @@ TOOL_SPECS: list[dict] = [
     {
         "name": "assign_excavator",
         "description": (
-            "Assign the excavator to dig a pit and haul material to a dump. "
-            "Both must exist and be connected by haul roads within 20 m of their edges."
+            "Assign the excavator to dig a pit and haul waste to a waste dump, and optionally "
+            "route ore (>= cutoff grade) to an ore stockpile. Every destination must exist and be "
+            "connected by haul roads within 20 m of its edge."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "pit_id": {"type": "integer", "description": "ID of the pit to excavate."},
-                "dump_id": {"type": "integer", "description": "ID of the waste dump to haul to."},
+                "dump_id": {"type": "integer", "description": "ID of the waste dump to haul waste to."},
+                "stockpile_id": {
+                    "type": "integer",
+                    "description": "Optional ID of an ore stockpile to receive loads at or above cutoff grade.",
+                },
             },
             "required": ["pit_id", "dump_id"],
+        },
+    },
+    {
+        "name": "set_cutoff",
+        "description": "Set the gold cutoff grade (g/t Au) separating ore from waste.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "grade_gt": {"type": "number", "description": "Gold cutoff grade in g/t Au (>= 0)."},
+            },
+            "required": ["grade_gt"],
         },
     },
     {
