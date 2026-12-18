@@ -176,37 +176,51 @@ function buildLayout(layout) {
     scene.remove(S.layout);
   }
   const g = new THREE.Group();
-  const road = new THREE.MeshLambertMaterial({ color: 0x5f5a52 });
+  const roadMat = new THREE.MeshLambertMaterial({ color: 0x5f5a52 });
   const width = 12;
-  const pts = layout.route;
-  for (let k = 0; k < pts.length - 1; k++) {
-    const [x0, y0] = pts[k], [x1, y1] = pts[k + 1];
-    const len = Math.hypot(x1 - x0, y1 - y0);
-    const seg = new THREE.Mesh(new THREE.PlaneGeometry(len, width), road);
-    seg.rotation.x = -Math.PI / 2;
-    seg.rotation.z = Math.atan2(y1 - y0, x1 - x0);
-    seg.position.copy(toV((x0 + x1) / 2, (y0 + y1) / 2, heightAt((x0 + x1) / 2, (y0 + y1) / 2) + 0.12));
-    g.add(seg);
+  const roads = layout.roads || (layout.route && layout.route.length ? [layout.route] : []);
+  for (const pts of roads) {
+    if (!pts || pts.length < 2) continue;
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [x0, y0] = pts[k], [x1, y1] = pts[k + 1];
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      if (len === 0) continue;
+      const seg = new THREE.Mesh(new THREE.PlaneGeometry(len, width), roadMat);
+      seg.rotation.x = -Math.PI / 2;
+      seg.rotation.z = Math.atan2(y1 - y0, x1 - x0);
+      seg.position.copy(toV((x0 + x1) / 2, (y0 + y1) / 2, heightAt((x0 + x1) / 2, (y0 + y1) / 2) + 0.12));
+      g.add(seg);
+    }
+    for (const [x, y] of pts) {
+      const joint = new THREE.Mesh(new THREE.CircleGeometry(width / 2, 24), roadMat);
+      joint.rotation.x = -Math.PI / 2;
+      joint.position.copy(toV(x, y, heightAt(x, y) + 0.11));
+      g.add(joint);
+    }
   }
-  for (const [x, y] of pts) {
-    const joint = new THREE.Mesh(new THREE.CircleGeometry(width / 2, 24), road);
-    joint.rotation.x = -Math.PI / 2;
-    joint.position.copy(toV(x, y, heightAt(x, y) + 0.11));
-    g.add(joint);
+  const pits = layout.pits || [];
+  for (const pit of pits) {
+    g.add(outline(pit.rect, 0xf2b632));
+    const [px, py, pw, pl] = pit.rect;
+    const name = pits.length > 1 ? `Pit ${pit.id}` : 'Pit';
+    const pitLabel = label(`${name} (${pw}×${pl} m, ${pit.depth} m deep)`);
+    pitLabel.position.copy(toV(px + pw / 2, py + pl + 6, S.original[0] + 2));
+    g.add(pitLabel);
+    if (pit.loading_point) {
+      const [lx, ly] = pit.loading_point;
+      const loadLabel = label(pits.length > 1 ? `Loading ${pit.id}` : 'Loading point');
+      loadLabel.position.copy(toV(lx + 8, ly - 10, S.original[0] + 2));
+      g.add(loadLabel);
+    }
   }
-  g.add(outline(layout.pit.rect, 0xf2b632));
-  g.add(outline(layout.dump.rect, 0xdddddd));
-
-  const [px, py, pw, pl] = layout.pit.rect;
-  const pitLabel = label(`Pit (${pw}×${pl} m, ${layout.pit.depth} m deep)`);
-  pitLabel.position.copy(toV(px + pw / 2, py + pl + 6, S.original[0] + 2));
-  const [dx, dy, dw, dl] = layout.dump.rect;
-  const dumpLabel = label('Waste dump');
-  dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, S.original[0] + 2));
-  const [lx, ly] = pts[0];
-  const loadLabel = label('Loading point');
-  loadLabel.position.copy(toV(lx + 8, ly - 10, S.original[0] + 2));
-  g.add(pitLabel, dumpLabel, loadLabel);
+  const dumps = layout.dumps || [];
+  for (const dump of dumps) {
+    g.add(outline(dump.rect, 0xffffff));
+    const [dx, dy, dw, dl] = dump.rect;
+    const dumpLabel = label(dumps.length > 1 ? `Waste dump ${dump.id}` : 'Waste dump');
+    dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, S.original[0] + 2));
+    g.add(dumpLabel);
+  }
   scene.add(g);
   S.layout = g;
 }
@@ -270,11 +284,18 @@ function makeExcavator() {
   return { obj: g, target: null };
 }
 
+function removeExcavator() {
+  if (S.excavator) {
+    S.excavator.obj.traverse((o) => { if (o.element) o.element.remove(); });
+    scene.remove(S.excavator.obj);
+    S.excavator = null;
+  }
+}
+
 function clearEquipment() {
   for (const t of S.trucks.values()) { t.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(t.obj); }
   S.trucks.clear();
-  if (S.excavator) { S.excavator.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(S.excavator.obj); }
-  S.excavator = makeExcavator();
+  removeExcavator();
 }
 
 function setTargets(state) {
@@ -294,7 +315,12 @@ function setTargets(state) {
       S.trucks.delete(id);
     }
   }
-  S.excavator.target = state.excavator;
+  if (state.excavator) {
+    if (!S.excavator) S.excavator = makeExcavator();
+    S.excavator.target = state.excavator;
+  } else {
+    removeExcavator();
+  }
 }
 
 function angleLerp(a, b, f) {
@@ -341,7 +367,7 @@ function updateHud(state) {
   $('s-queue').textContent = `${fmt(s.avg_queue_min_per_load, 1)} min`;
   $('s-pit').textContent = `${fmt(s.pit_progress * 100, 1)}%${s.pit_complete ? ' (done)' : ''}`;
   $('s-pitbar').style.width = `${Math.min(100, s.pit_progress * 100)}%`;
-  $('s-bench').textContent = `${s.pit_bench} / ${s.pit_benches}`;
+  $('s-bench').textContent = s.pit_benches ? `${s.pit_bench} / ${s.pit_benches}` : '–';
   $('s-bank').textContent = `${fmt(s.pit_removed_bank_m3)} m³`;
   $('s-dump').textContent = `${fmt(s.dump_loose_m3)} m³`;
   $('s-mb').textContent = `${Math.abs(s.mass_balance_error_t) < 1e-6 ? '0' : s.mass_balance_error_t.toExponential(1)} t`;
@@ -357,7 +383,9 @@ function updateHud(state) {
   const items = state.trucks.map((t) =>
     `<li><span>T${t.id}${t.retiring ? ' (leaving)' : ''}</span>` +
     `<span>${fmt(t.payload_t)} t · ${t.loads} loads <span class="state st-${t.state}">${t.state}</span></span></li>`);
-  items.push(`<li><span>EX1</span><span class="state st-${state.excavator.state === 'loading' ? 'load' : 'parked'}">${state.excavator.state}</span></li>`);
+  if (state.excavator) {
+    items.push(`<li><span>EX1</span><span class="state st-${state.excavator.state === 'loading' ? 'load' : 'parked'}">${state.excavator.state}</span></li>`);
+  }
   $('fleet').innerHTML = items.join('');
 }
 
@@ -430,9 +458,16 @@ async function loadFull() {
   updateHud(full);
   S.simTime = full.time;
   if (first) {
-    // Frame the pit and the dump.
-    const [px, py, pw, pl] = full.layout.pit.rect, [dx, dy, dw, dl] = full.layout.dump.rect;
-    const cx = (px + pw / 2 + dx + dw / 2) / 2, cy = (py + pl / 2 + dy + dl / 2) / 2;
+    // Frame built pits/dumps, or the centre of the terrain on a bare start.
+    const rects = [...(full.layout.pits || []), ...(full.layout.dumps || [])].map((o) => o.rect);
+    let cx, cy;
+    if (rects.length) {
+      cx = rects.reduce((acc, [x, , w]) => acc + x + w / 2, 0) / rects.length;
+      cy = rects.reduce((acc, [, y, , l]) => acc + y + l / 2, 0) / rects.length;
+    } else {
+      cx = (S.nx * S.cell) / 2;
+      cy = (S.ny * S.cell) / 2;
+    }
     controls.target.set(cx, 0, -cy);
     camera.position.set(cx - 60, 190, -cy + 230);
     controls.update();

@@ -1,0 +1,147 @@
+"""Mine layout: built pits, dumps, road network and pit/dump access points."""
+from __future__ import annotations
+
+from typing import Sequence
+
+from .roads import RoadNetwork
+from .route import Route
+from .terrain import Dump, Pit, Terrain
+
+
+class MineLayout:
+    """Holds everything built on the terrain: pits, dumps, roads and access points."""
+
+    def __init__(self, roads: RoadNetwork | None = None):
+        self.pits: dict[int, Pit] = {}
+        self.dumps: dict[int, Dump] = {}
+        self.roads: RoadNetwork = roads if roads is not None else RoadNetwork()
+        self.loading_points: dict[int, tuple[float, float]] = {}
+        self.tip_points: dict[int, tuple[float, float]] = {}
+        self._next_pit_id = 1
+        self._next_dump_id = 1
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "MineLayout":
+        """Create an empty layout using road settings from cfg."""
+        return cls(roads=RoadNetwork.from_config(cfg))
+
+    @classmethod
+    def demo(cls, cfg: dict, terrain: Terrain) -> "MineLayout":
+        """Build the Phase 1 demo layout (one pit, one dump, one haul road)."""
+        layout = cls.from_config(cfg)
+        route_pts = cfg["haul_route"]["points_m"]
+        layout.add_road(route_pts)
+        start_xy = (float(route_pts[0][0]), float(route_pts[0][1]))
+        end_xy = (float(route_pts[-1][0]), float(route_pts[-1][1]))
+
+        p = cfg["pit"]
+        pit = Pit(
+            terrain,
+            p["x_m"], p["y_m"], p["width_m"], p["length_m"],
+            p["depth_m"], p["bench_height_m"],
+            start_xy=start_xy,
+        )
+        layout.add_pit(pit, loading_point=start_xy)
+
+        d = cfg["dump"]
+        dump = Dump(
+            terrain,
+            d["x_m"], d["y_m"], d["width_m"], d["length_m"],
+            d["lift_height_m"],
+            tip_xy=end_xy,
+        )
+        layout.add_dump(dump, tip_point=end_xy)
+        return layout
+
+    def add_pit(
+        self,
+        pit: Pit,
+        loading_point: Sequence[float] | None = None,
+        pit_id: int | None = None,
+    ) -> int:
+        if pit_id is None:
+            pit_id = self._next_pit_id
+        self._next_pit_id = max(self._next_pit_id, pit_id + 1)
+        self.pits[pit_id] = pit
+        if loading_point is not None:
+            pt = (float(loading_point[0]), float(loading_point[1]))
+            self.loading_points[pit_id] = pt
+            pit.loading_point = pt
+        return pit_id
+
+    def add_dump(
+        self,
+        dump: Dump,
+        tip_point: Sequence[float] | None = None,
+        dump_id: int | None = None,
+    ) -> int:
+        if dump_id is None:
+            dump_id = self._next_dump_id
+        self._next_dump_id = max(self._next_dump_id, dump_id + 1)
+        self.dumps[dump_id] = dump
+        if tip_point is not None:
+            pt = (float(tip_point[0]), float(tip_point[1]))
+            self.tip_points[dump_id] = pt
+            dump.tip_point = pt
+        return dump_id
+
+    def add_road(self, points: Sequence[Sequence[float]]) -> int:
+        return self.roads.add_road(points)
+
+    def set_loading_point(self, pit_id: int, point: Sequence[float]) -> None:
+        if pit_id not in self.pits:
+            raise KeyError(f"Unknown pit id {pit_id}")
+        pt = (float(point[0]), float(point[1]))
+        self.loading_points[pit_id] = pt
+        self.pits[pit_id].loading_point = pt
+
+    def set_tip_point(self, dump_id: int, point: Sequence[float]) -> None:
+        if dump_id not in self.dumps:
+            raise KeyError(f"Unknown dump id {dump_id}")
+        pt = (float(point[0]), float(point[1]))
+        self.tip_points[dump_id] = pt
+        self.dumps[dump_id].tip_point = pt
+
+    def route_between(
+        self,
+        pit_id: int,
+        dump_id: int,
+        max_dist: float | None = None,
+    ) -> Route | None:
+        """Shortest road route from pit's loading_point to dump's tip_point, or None."""
+        lp = self.loading_points.get(pit_id)
+        tp = self.tip_points.get(dump_id)
+        if lp is None or tp is None:
+            return None
+        return self.roads.shortest_path(lp, tp, max_dist=max_dist)
+
+    def to_dict(self) -> dict:
+        """Serializable layout lists for the browser."""
+        return {
+            "pits": [
+                {
+                    "id": pid,
+                    "rect": list(pit.rect),
+                    "depth": pit.depth,
+                    "bench_height": pit.bench_height,
+                    "loading_point": (
+                        [round(self.loading_points[pid][0], 3), round(self.loading_points[pid][1], 3)]
+                        if pid in self.loading_points else None
+                    ),
+                }
+                for pid, pit in self.pits.items()
+            ],
+            "dumps": [
+                {
+                    "id": did,
+                    "rect": list(dump.rect),
+                    "lift_height": dump.lift_height,
+                    "tip_point": (
+                        [round(self.tip_points[did][0], 3), round(self.tip_points[did][1], 3)]
+                        if did in self.tip_points else None
+                    ),
+                }
+                for did, dump in self.dumps.items()
+            ],
+            "roads": self.roads.to_list(),
+        }

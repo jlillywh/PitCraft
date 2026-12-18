@@ -62,6 +62,11 @@ Keep the two in step.
 |---|---|---|
 | roads.snap_m | 15 m | End points within 15 m of an existing node or road vertex snap to it so clicked roads join cleanly. |
 
+## Scenario
+| Key | Value | Reason |
+|---|---|---|
+| scenario.start | `"bare"` | Start Phase 2 on bare green ground (`"demo"` restores the pre-placed Phase 1 mine). |
+
 ## Simulation
 | Key | Value | Reason |
 |---|---|---|

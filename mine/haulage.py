@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import simpy
 
 from .config import bucket_payload_t, kmh_to_ms
+from .layout import MineLayout
 from .route import Route
 from .terrain import Dump, Pit, Terrain
 
@@ -31,6 +32,7 @@ class Truck:
     retire: bool = False
     park_slot: int = 0
     history: list = field(default_factory=list)  # (state, t0, t1) for tests and stats
+    route: Route | None = field(default=None, repr=False)
 
     def set(self, state: str, now: float, duration: float = 0.0) -> None:
         self.state, self.t0, self.t1 = state, now, now + duration
@@ -40,18 +42,33 @@ class Truck:
 
 
 class MineSim:
-    """The whole Phase 1 mine: terrain, pit, dump, route, excavator and trucks."""
+    """Mine simulation: terrain, layout (pits, dumps, road network), excavator and trucks."""
 
     def __init__(self, cfg: dict):
+        """Build the Phase 1 demo mine from pitcraft.toml."""
+        terrain = Terrain.from_config(cfg)
+        layout = MineLayout.demo(cfg, terrain)
+        self._init_from_layout(cfg, terrain, layout)
+        self.assign_excavator(1, 1, spawn_trucks=True)
+
+    @classmethod
+    def from_layout(cls, cfg: dict, terrain: Terrain, layout: MineLayout) -> "MineSim":
+        """Build a simulation from an existing terrain and layout, with no trucks running yet."""
+        sim = cls.__new__(cls)
+        sim._init_from_layout(cfg, terrain, layout)
+        return sim
+
+    def _init_from_layout(self, cfg: dict, terrain: Terrain, layout: MineLayout) -> None:
         self.cfg = cfg
         self.env = simpy.Environment()
-        self.terrain = Terrain.from_config(cfg)
-        self.route = Route(cfg["haul_route"]["points_m"])
-        p, d = cfg["pit"], cfg["dump"]
-        self.pit = Pit(self.terrain, p["x_m"], p["y_m"], p["width_m"], p["length_m"],
-                       p["depth_m"], p["bench_height_m"], start_xy=self.route.start)
-        self.dump = Dump(self.terrain, d["x_m"], d["y_m"], d["width_m"], d["length_m"],
-                         d["lift_height_m"], tip_xy=self.route.end)
+        self.terrain = terrain
+        self.mine_layout = layout
+        self.active_pit_id: int | None = None
+        self.active_dump_id: int | None = None
+        self.pit: Pit | None = None
+        self.dump: Dump | None = None
+        self.route: Route | None = None
+
         self.density = cfg["material"]["bank_density_t_m3"]
         self.swell = cfg["material"]["swell_factor"]
         self.bucket_t = bucket_payload_t(cfg)
@@ -73,12 +90,41 @@ class MineSim:
         self.loads_dumped = 0
 
         self.terrain.pop_dirty()  # the initial surface is sent whole, not as a diff
-        for _ in range(int(tk["count"])):
-            self.add_truck()
+
+    @property
+    def ready(self) -> bool:
+        """True when an excavator is assigned to a pit and dump connected by a road."""
+        return self.pit is not None and self.dump is not None and self.route is not None
+
+    def _resolve_route(self) -> Route | None:
+        if self.active_pit_id is None or self.active_dump_id is None:
+            return None
+        return self.mine_layout.route_between(self.active_pit_id, self.active_dump_id)
+
+    def assign_excavator(self, pit_id: int, dump_id: int, spawn_trucks: bool = True) -> Route:
+        """Assign the excavator to dig pit_id and haul to dump_id along the road network."""
+        if pit_id not in self.mine_layout.pits:
+            raise ValueError(f"Unknown pit id {pit_id}")
+        if dump_id not in self.mine_layout.dumps:
+            raise ValueError(f"Unknown dump id {dump_id}")
+        route = self.mine_layout.route_between(pit_id, dump_id)
+        if route is None:
+            raise ValueError(f"No road connects pit {pit_id} to dump {dump_id}")
+        self.active_pit_id = pit_id
+        self.active_dump_id = dump_id
+        self.pit = self.mine_layout.pits[pit_id]
+        self.dump = self.mine_layout.dumps[dump_id]
+        self.route = route
+        if spawn_trucks and self.active_trucks == 0:
+            for _ in range(int(self.cfg["trucks"]["count"])):
+                self.add_truck()
+        return route
 
     # --- fleet ------------------------------------------------------------
     def add_truck(self) -> Truck:
-        t = Truck(id=self._next_id)
+        if not self.ready:
+            raise ValueError("Cannot add a truck before a pit, dump and connecting road are assigned")
+        t = Truck(id=self._next_id, route=self.route)
         self._next_id += 1
         t.set("queue", self.env.now)
         self.trucks.append(t)
@@ -104,9 +150,13 @@ class MineSim:
             if truck.retire:
                 self.trucks.remove(truck)
                 return
-            if self.pit.complete:
+            pit, dump = self.pit, self.dump
+            route = self._resolve_route()
+            if pit is None or dump is None or route is None or pit.complete:
                 self._park(truck)
                 return
+            self.route = route
+            truck.route = route
 
             # Queue for the excavator
             truck.set("queue", env.now)
@@ -117,9 +167,13 @@ class MineSim:
                 self.load_queue.remove(truck)
                 truck.queue_time_s += env.now - t_arrive
 
-                if self.pit.complete:
+                pit, dump = self.pit, self.dump
+                route = self._resolve_route()
+                if pit is None or dump is None or route is None or pit.complete:
                     self._park(truck)
                     return
+                self.route = route
+                truck.route = route
 
                 truck.set("spot", env.now, self.cfg["trucks"]["spot_time_s"])
                 self.excavator_state = "waiting"
@@ -130,7 +184,7 @@ class MineSim:
                 pass_time = self.cfg["excavator"]["pass_time_s"]
                 # Whole buckets until within half a bucket of rated payload.
                 while truck.payload_t < self.payload_t - 0.5 * self.bucket_t:
-                    got_t = self.pit.dig(self.bucket_t / self.density) * self.density
+                    got_t = pit.dig(self.bucket_t / self.density) * self.density
                     if got_t <= 0:
                         break
                     truck.payload_t += got_t
@@ -144,19 +198,25 @@ class MineSim:
                 self._park(truck)
                 return
 
-            # Haul, dump, return
-            truck.set("haul", env.now, self.route.length / self.v_loaded)
+            # Haul, dump, return along the shortest road path
+            route = self._resolve_route() or truck.route
+            self.route = route
+            truck.route = route
+            truck.set("haul", env.now, route.length / self.v_loaded)
             yield env.timeout(truck.t1 - truck.t0)
 
             truck.set("dump", env.now, self.cfg["trucks"]["dump_time_s"])
             yield env.timeout(truck.t1 - truck.t0)
-            self.dump.place(truck.payload_t / self.density * self.swell)
+            dump.place(truck.payload_t / self.density * self.swell)
             self.dumped_t += truck.payload_t
             truck.payload_t = 0.0
             truck.loads += 1
             self.loads_dumped += 1
 
-            truck.set("return", env.now, self.route.length / self.v_empty)
+            route = self._resolve_route() or truck.route
+            self.route = route
+            truck.route = route
+            truck.set("return", env.now, route.length / self.v_empty)
             yield env.timeout(truck.t1 - truck.t0)
 
     def _park(self, truck: Truck) -> None:
@@ -187,7 +247,8 @@ class MineSim:
         spacing = self.cfg["trucks"]["queue_spacing_m"]
         now = self.env.now
         frac = 1.0 if t.t1 <= t.t0 else min(max((now - t.t0) / (t.t1 - t.t0), 0.0), 1.0)
-        L = self.route.length
+        route = t.route or self.route
+        L = route.length
         reverse = False
         if t.state == "haul":
             s = frac * L
@@ -202,7 +263,7 @@ class MineSim:
             s, reverse = (t.park_slot + 1) * spacing, True
         else:  # spot, load
             s = 0.0
-        x, y, heading = self.route.point_at(s)
+        x, y, heading = route.point_at(s)
         if reverse:
             heading += math.pi
         return {
@@ -211,14 +272,15 @@ class MineSim:
             "payload_t": round(t.payload_t, 1), "loads": t.loads, "retiring": t.retire,
         }
 
-    def excavator_pose(self) -> dict:
+    def excavator_pose(self) -> dict | None:
+        if self.pit is None or self.route is None:
+            return None
         cell = self.pit.current_cell()
+        lx, ly = self.route.start
         if cell is None:
-            x, y = self.route.start
-            x -= 10.0
+            x, y = lx - 10.0, ly
         else:
             x, y = self.terrain.cell_center(cell)
-        lx, ly = self.route.start
         return {
             "x": round(x, 2), "y": round(y, 2), "z": round(self.pit.floor_elevation(), 2),
             "heading": round(math.atan2(ly - y, lx - x), 4),
@@ -229,6 +291,17 @@ class MineSim:
         hours = self.env.now / 3600.0
         mb = self.mass_balance()
         loads = sum(t.loads for t in self.trucks) or 1
+        pit_removed = sum(p.removed_bank_m3 for p in self.mine_layout.pits.values())
+        pit_design = sum(p.design_volume_m3 for p in self.mine_layout.pits.values())
+        dump_loose = sum(d.placed_loose_m3 for d in self.mine_layout.dumps.values())
+        if self.pit is not None:
+            pit_bench = min(self.pit.bench + 1, self.pit.n_benches)
+            pit_benches = self.pit.n_benches
+            pit_complete = self.pit.complete
+        else:
+            pit_bench = 0
+            pit_benches = 0
+            pit_complete = False
         return {
             "sim_time_s": round(self.env.now, 1),
             "tonnes_dug": round(mb["dug_t"], 1),
@@ -239,24 +312,23 @@ class MineSim:
             "productivity_tph": round(mb["dumped_t"] / hours, 1) if hours > 0 else 0.0,
             "excavator_utilisation": round(self.excavator_busy_s / self.env.now, 3) if self.env.now else 0.0,
             "avg_queue_min_per_load": round(sum(t.queue_time_s for t in self.trucks) / loads / 60.0, 2),
-            "pit_removed_bank_m3": round(self.pit.removed_bank_m3, 1),
-            "pit_design_bank_m3": round(self.pit.design_volume_m3, 1),
-            "pit_progress": round(self.pit.removed_bank_m3 / self.pit.design_volume_m3, 4),
-            "pit_bench": min(self.pit.bench + 1, self.pit.n_benches),
-            "pit_benches": self.pit.n_benches,
-            "pit_complete": self.pit.complete,
-            "dump_loose_m3": round(self.dump.placed_loose_m3, 1),
+            "pit_removed_bank_m3": round(pit_removed, 1),
+            "pit_design_bank_m3": round(pit_design, 1),
+            "pit_progress": round(pit_removed / pit_design, 4) if pit_design > 0 else 0.0,
+            "pit_bench": pit_bench,
+            "pit_benches": pit_benches,
+            "pit_complete": pit_complete,
+            "dump_loose_m3": round(dump_loose, 1),
             "bucket_t": round(self.bucket_t, 2),
             "trucks": self.active_trucks,
         }
 
     def layout(self) -> dict:
-        """Static geometry the browser draws once per scenario."""
-        return {
-            "pit": {"rect": self.pit.rect, "depth": self.pit.depth, "bench_height": self.pit.bench_height},
-            "dump": {"rect": self.dump.rect, "lift_height": self.dump.lift_height},
-            "route": self.route.to_list(),
-        }
+        """Built geometry (pits, dumps, roads) for the browser."""
+        data = self.mine_layout.to_dict()
+        # Kept for Phase 1 compatibility (e.g. test_http_endpoints).
+        data["route"] = self.route.to_list() if self.route is not None else []
+        return data
 
     def snapshot(self) -> dict:
         idx, z = self.terrain.pop_dirty()
@@ -265,5 +337,6 @@ class MineSim:
             "trucks": [self.truck_pose(t) for t in self.trucks],
             "excavator": self.excavator_pose(),
             "stats": self.stats(),
+            "layout": self.layout(),
             "terrain_diff": {"idx": idx, "z": z},
         }

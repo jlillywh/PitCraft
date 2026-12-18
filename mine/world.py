@@ -12,6 +12,8 @@ import threading
 
 from .config import load_config, merged
 from .haulage import MineSim
+from .layout import MineLayout
+from .terrain import Terrain
 
 
 class World:
@@ -22,13 +24,25 @@ class World:
         self.scenario = 0
         self.reset()
 
+    @property
+    def layout(self) -> MineLayout:
+        return self.sim.mine_layout
+
     def reset(self, overrides: dict | None = None) -> None:
         with self.lock:
             if overrides is not None:
                 for section, values in overrides.items():
                     self.overrides.setdefault(section, {}).update(values)
             self.cfg = merged(self.base_cfg, self.overrides)
-            self.sim = MineSim(self.cfg)
+            start_mode = self.cfg.get("scenario", {}).get("start", "bare")
+            if start_mode == "demo":
+                self.sim = MineSim(self.cfg)
+            elif start_mode == "bare":
+                terrain = Terrain.from_config(self.cfg)
+                layout = MineLayout.from_config(self.cfg)
+                self.sim = MineSim.from_layout(self.cfg, terrain, layout)
+            else:
+                raise ValueError(f"Unknown scenario.start mode: {start_mode!r}")
             self.running = False
             self.speed = float(self.cfg["simulation"]["default_speed"])
             self.scenario += 1

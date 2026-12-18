@@ -13,8 +13,8 @@ from mine.config import load_config, merged  # noqa: E402
 
 @pytest.fixture
 def cfg():
-    """The real config file, so tests also catch a broken pitcraft.toml."""
-    return load_config()
+    """The real config file with demo scenario, so Phase 1 tests are unaffected."""
+    return merged(load_config(), {"scenario": {"start": "demo"}})
 
 
 @pytest.fixture

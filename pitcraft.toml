@@ -50,6 +50,9 @@ points_m = [[165.0, 190.0], [200.0, 190.0], [240.0, 320.0], [360.0, 340.0], [390
 [roads]
 snap_m = 15.0            # road end points within this distance join an existing node/vertex
 
+[scenario]
+start = "bare"           # "bare" (empty ground) or "demo" (Phase 1 starter mine)
+
 [simulation]
 default_speed = 20.0     # simulated seconds per real second
 max_speed = 3600.0

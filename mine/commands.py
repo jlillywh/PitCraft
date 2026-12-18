@@ -44,6 +44,8 @@ def set_fleet(world: World, count: int) -> str:
         return "Fleet size must be between 0 and 50."
     with world.lock:
         sim = world.sim
+        if count > 0 and not sim.ready:
+            return "No active haulage loop yet. Assign an excavator to a pit and dump connected by a road first."
         while sim.active_trucks < count:
             sim.add_truck()
         while sim.active_trucks > count:
