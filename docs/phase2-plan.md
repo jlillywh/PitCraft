@@ -62,6 +62,10 @@ a new one replaces the old). `confirm_build()` builds it, `cancel_build()` drops
 | `start`, `pause`, `set_speed`, `status` | as in `commands.py` | – |
 | `describe_mine` | – | returns a short text summary (ids, sizes, positions, what is running) |
 
+T-junctions: if a new road's end point is within `snap_m` of the *middle* of an existing road
+segment (not near a vertex), split that segment at the nearest point (add a `RoadNetwork.split_at`
+method) so the roads join. Test it with a hand-computed path length.
+
 Loading point: the point 5 m outside the pit edge nearest to the first road end. If no road is
 within 20 m of a pit or dump edge, `assign_excavator` fails with a message saying a road is needed.
 Each tool has a JSON-schema description in `TOOL_SPECS` (name, description, input_schema) for task 5.
