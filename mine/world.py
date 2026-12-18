@@ -7,6 +7,7 @@ tool calls in Phase 2) go through mine.commands, which calls the methods here.
 from __future__ import annotations
 
 import base64
+import math
 import threading
 
 
@@ -14,6 +15,8 @@ from .config import load_config, merged
 from .haulage import MineSim
 from .layout import MineLayout
 from .terrain import Terrain
+
+MAX_CLICKS = 10
 
 
 class World:
@@ -55,6 +58,23 @@ class World:
             self.speed = min(max(float(speed), 0.1), hi)
             return self.speed
 
+    def add_click(self, x: float, y: float) -> list[list[float]]:
+        """Append a clicked [x, y] map coordinate, keeping only the last MAX_CLICKS."""
+        px, py = float(x), float(y)
+        if not (math.isfinite(px) and math.isfinite(py)):
+            raise ValueError("x and y must be finite numbers")
+        with self.lock:
+            self.clicks.append([px, py])
+            if len(self.clicks) > MAX_CLICKS:
+                self.clicks = self.clicks[-MAX_CLICKS:]
+            return [list(p) for p in self.clicks]
+
+    def clear_clicks(self) -> list[list[float]]:
+        """Clear all stored clicked map points."""
+        with self.lock:
+            self.clicks.clear()
+            return []
+
     def tick(self, real_dt: float) -> dict:
         with self.lock:
             if self.running:
@@ -78,6 +98,7 @@ class World:
             speed=self.speed,
             scenario=self.scenario,
             pending=self.pending,
+            clicks=[list(p) for p in self.clicks],
         )
         return snap
 

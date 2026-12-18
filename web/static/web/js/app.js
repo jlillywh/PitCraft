@@ -62,7 +62,9 @@ resize();
 const S = {
   scenario: null, zRef: 0, nx: 0, ny: 0, cell: 1,
   heights: null, original: null, noise: null,
-  terrain: null, layout: null,
+  terrain: null, layout: null, layoutKey: '',
+  clicksGroup: null, clicksKey: '',
+  pendingGroup: null, pendingKey: '',
   trucks: new Map(), excavator: null,
   simTime: 0, passTime: 30,
 };
@@ -162,6 +164,21 @@ function label(text, cls = 'label') {
   return new CSS2DObject(el);
 }
 
+function removeGroup(group, disposeMaterials = true) {
+  if (!group) return;
+  const mats = new Set();
+  group.traverse((o) => {
+    if (o.element) o.element.remove();
+    if (o.geometry) o.geometry.dispose();
+    if (disposeMaterials && o.material) {
+      if (Array.isArray(o.material)) o.material.forEach((m) => mats.add(m));
+      else mats.add(o.material);
+    }
+  });
+  for (const m of mats) m.dispose();
+  scene.remove(group);
+}
+
 function outline(rect, colour, lift = 0.4) {
   const [x, y, w, l] = rect;
   const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
@@ -170,11 +187,16 @@ function outline(rect, colour, lift = 0.4) {
     new THREE.LineBasicMaterial({ color: colour }));
 }
 
+function dashedLine(pts, colour) {
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const lineMat = new THREE.LineDashedMaterial({ color: colour, dashSize: 4, gapSize: 3 });
+  const line = new THREE.Line(geo, lineMat);
+  line.computeLineDistances();
+  return line;
+}
+
 function buildLayout(layout) {
-  if (S.layout) {
-    S.layout.traverse((o) => { if (o.element) o.element.remove(); });
-    scene.remove(S.layout);
-  }
+  removeGroup(S.layout);
   const g = new THREE.Group();
   const roadMat = new THREE.MeshLambertMaterial({ color: 0x5f5a52 });
   const width = 12;
@@ -223,6 +245,99 @@ function buildLayout(layout) {
   }
   scene.add(g);
   S.layout = g;
+}
+
+function updateLayout(layout) {
+  if (!layout) return;
+  const key = JSON.stringify(layout);
+  if (key === S.layoutKey) return;
+  S.layoutKey = key;
+  buildLayout(layout);
+}
+
+// ---------------------------------------------------------------- clicks & proposals
+const CLICK_POLE_MAT = new THREE.MeshLambertMaterial({ color: 0x4fc3f7 });
+const CLICK_HEAD_MAT = new THREE.MeshLambertMaterial({ color: 0xff7043 });
+
+function updateClicks(clicks) {
+  const list = Array.isArray(clicks) ? clicks : [];
+  const btn = $('btn-clear-clicks');
+  if (btn) btn.textContent = list.length ? `Clear points (${list.length})` : 'Clear points';
+  const key = JSON.stringify(list);
+  if (key === S.clicksKey) return;
+  S.clicksKey = key;
+  removeGroup(S.clicksGroup, false);
+  S.clicksGroup = null;
+  if (!list.length || !S.heights) return;
+  const g = new THREE.Group();
+  const poleH = 8;
+  for (let i = 0; i < list.length; i++) {
+    const [x, y] = list[i];
+    const z = heightAt(x, y);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, poleH, 8), CLICK_POLE_MAT);
+    pole.position.copy(toV(x, y, z + poleH / 2));
+    g.add(pole);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(1.1, 10, 10), CLICK_HEAD_MAT);
+    head.position.copy(toV(x, y, z + poleH));
+    g.add(head);
+    const tag = label(`P${i + 1}`, 'label label-click');
+    tag.position.copy(toV(x, y, z + poleH + 2.5));
+    g.add(tag);
+  }
+  scene.add(g);
+  S.clicksGroup = g;
+}
+
+function pendingSummary(pending) {
+  if (!pending) return '';
+  if (pending.type === 'pit') {
+    const [, , w, l] = pending.rect;
+    return `Pending pit (${w}×${l} m, ${pending.depth} m deep)`;
+  }
+  if (pending.type === 'dump') {
+    const [, , w, l] = pending.rect;
+    return `Pending dump (${w}×${l} m, ${pending.lift_height} m lifts)`;
+  }
+  if (pending.type === 'road') {
+    return `Pending haul road (${pending.points.length} points)`;
+  }
+  return `Pending ${pending.type || 'proposal'}`;
+}
+
+function updatePending(pending) {
+  const bar = $('pending-bar');
+  if (bar) {
+    bar.hidden = !pending;
+    if (pending) $('pending-text').textContent = pendingSummary(pending);
+  }
+  const key = JSON.stringify(pending || null);
+  if (key === S.pendingKey) return;
+  S.pendingKey = key;
+  removeGroup(S.pendingGroup);
+  S.pendingGroup = null;
+  if (!pending || !S.heights) return;
+
+  const g = new THREE.Group();
+  const lift = 0.8;
+  if ((pending.type === 'pit' || pending.type === 'dump') && Array.isArray(pending.rect)) {
+    const [x, y, w, l] = pending.rect;
+    const colour = pending.type === 'pit' ? 0xf2b632 : 0xffffff;
+    const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
+      .map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
+    g.add(dashedLine(pts, colour));
+    const tag = label(pendingSummary(pending));
+    tag.position.copy(toV(x + w / 2, y + l + 6, heightAt(x + w / 2, y + l) + 2.5));
+    g.add(tag);
+  } else if (pending.type === 'road' && Array.isArray(pending.points) && pending.points.length >= 2) {
+    const pts = pending.points.map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
+    g.add(dashedLine(pts, 0xffe082));
+    const mid = pending.points[Math.floor(pending.points.length / 2)];
+    const tag = label(pendingSummary(pending));
+    tag.position.copy(toV(mid[0], mid[1], heightAt(mid[0], mid[1]) + 2.5));
+    g.add(tag);
+  }
+  scene.add(g);
+  S.pendingGroup = g;
 }
 
 // ---------------------------------------------------------------- equipment
@@ -418,8 +533,19 @@ $('cmd-form').addEventListener('submit', (e) => {
 $('btn-play').addEventListener('click', () => command($('btn-play').textContent === 'Start' ? 'start' : 'pause'));
 $('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
 $('btn-reset').addEventListener('click', () => command('reset'));
+$('btn-confirm').addEventListener('click', () => command('confirm'));
+$('btn-cancel').addEventListener('click', () => command('cancel'));
+$('btn-clear-clicks').addEventListener('click', async () => {
+  try {
+    const r = await post('/api/clicks/clear', {});
+    updateClicks(r.clicks);
+    log('Cleared clicked points.');
+  } catch (e) {
+    log(`Error: ${e.message}`);
+  }
+});
 
-// Cursor readout and click coordinates (Phase 2 will send clicks to the agent).
+// Cursor readout and click coordinates.
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 function pick(ev) {
@@ -438,11 +564,25 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   $('cursor').textContent = p ? `x ${p.x.toFixed(0)} m, y ${p.y.toFixed(0)} m, z ${p.z.toFixed(1)} m` : 'x –, y –';
 });
 let downAt = null;
-renderer.domElement.addEventListener('pointerdown', (ev) => { downAt = [ev.clientX, ev.clientY]; });
-renderer.domElement.addEventListener('pointerup', (ev) => {
-  if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4) return;
+renderer.domElement.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0) return;
+  downAt = [ev.clientX, ev.clientY];
+});
+renderer.domElement.addEventListener('pointerup', async (ev) => {
+  if (ev.button !== 0 || !downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4) {
+    downAt = null;
+    return;
+  }
+  downAt = null;
   const p = pick(ev);
-  if (p) log(`Clicked x ${p.x.toFixed(1)} m, y ${p.y.toFixed(1)} m, z ${p.z.toFixed(1)} m`);
+  if (!p) return;
+  try {
+    const r = await post('/api/click', { x: Number(p.x.toFixed(1)), y: Number(p.y.toFixed(1)) });
+    updateClicks(r.clicks);
+    log(`Clicked P${r.clicks.length}: x ${p.x.toFixed(1)} m, y ${p.y.toFixed(1)} m, z ${p.z.toFixed(1)} m`);
+  } catch (e) {
+    log(`Error: ${e.message}`);
+  }
 });
 
 // ---------------------------------------------------------------- loop
@@ -452,7 +592,12 @@ async function loadFull() {
   const first = S.scenario === null;
   S.scenario = full.scenario;
   buildTerrain(full.terrain);
-  buildLayout(full.layout);
+  S.layoutKey = '';
+  S.clicksKey = '';
+  S.pendingKey = '';
+  updateLayout(full.layout);
+  updateClicks(full.clicks);
+  updatePending(full.pending);
   clearEquipment();
   setTargets(full);
   updateHud(full);
@@ -485,6 +630,9 @@ async function poll() {
       await loadFull();
     } else {
       applyTerrainDiff(state.terrain_diff);
+      updateLayout(state.layout);
+      updateClicks(state.clicks);
+      updatePending(state.pending);
       setTargets(state);
       updateHud(state);
       S.simTime = state.time;
@@ -517,7 +665,7 @@ function animate() {
   requestAnimationFrame(animate);
 }
 
-log('Welcome to PitCraft (Phase 1). Press Start, or type help.');
+log('Welcome to PitCraft (Phase 2). Click the map to place points, or type help.');
 await loadFull();
 lastPoll = performance.now();
 poll();

@@ -48,7 +48,17 @@ button:hover { background: #36404d; }
   padding: 2px 4px 6px; }
 #log .you { color: var(--accent); }
 #log .sys { color: var(--muted); }
+#pending-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin-bottom: 6px;
+  background: rgba(242, 182, 50, 0.14); border: 1px solid rgba(242, 182, 50, 0.45); border-radius: 5px; }
+#pending-bar[hidden] { display: none; }
+#pending-text { flex: 1; font-size: 12px; color: var(--text); }
+#btn-confirm { background: #2e6a3d; border-color: #46965a; }
+#btn-confirm:hover { background: #387f49; }
+#btn-cancel { background: #6b2b2b; border-color: #964242; }
+#btn-cancel:hover { background: #813535; }
 #cmd-form { display: flex; gap: 6px; }
 #cmd { flex: 1; }
 .label { color: #fff; font-size: 11px; font-weight: 600; text-shadow: 0 0 3px #000, 0 0 2px #000;
   pointer-events: none; }
+.label-click { background: rgba(18, 22, 28, 0.78); border: 1px solid #4fc3f7; border-radius: 3px;
+  padding: 0 4px; font-weight: 700; }

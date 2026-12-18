@@ -42,3 +42,28 @@ def api_command(request):
     before = world.scenario
     reply = run_command(world, text)
     return JsonResponse({"reply": reply, "reset": world.scenario != before})
+
+
+@require_POST
+def api_click(request):
+    try:
+        body = json.loads(request.body or b"{}")
+        if not isinstance(body, dict) or "x" not in body or "y" not in body:
+            return HttpResponseBadRequest("x and y are required")
+        raw_x, raw_y = body["x"], body["y"]
+        if isinstance(raw_x, bool) or isinstance(raw_y, bool):
+            return HttpResponseBadRequest("x and y must be numbers")
+        x, y = float(raw_x), float(raw_y)
+    except (ValueError, TypeError):
+        return HttpResponseBadRequest("x and y must be numbers")
+    try:
+        clicks = get_world().add_click(x, y)
+    except ValueError as e:
+        return HttpResponseBadRequest(str(e))
+    return JsonResponse({"clicks": clicks})
+
+
+@require_POST
+def api_clicks_clear(request):
+    clicks = get_world().clear_clicks()
+    return JsonResponse({"clicks": clicks})
