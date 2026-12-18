@@ -78,6 +78,7 @@ body.draw-mode #view { cursor: crosshair; }
 .st-ramp_down { background: #26657c; } .st-ramp_up { background: #4b7a2c; }
 .st-waiting_for_blast { background: #9a4b14; }
 .st-ore { background: #b58316; color: #fff; }
+.st-paf { background: #7e22ce; color: #fff; }
 
 #console { left: 10px; bottom: 10px; width: min(640px, calc(100% - 20px)); padding: 8px; }
 #log { height: 150px; overflow-y: auto; white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace;

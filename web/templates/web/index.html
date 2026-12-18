@@ -35,6 +35,14 @@
     <label class="toggle" title="Show or hide 3D drillhole sticks and assay labels"><input id="chk-drillholes" type="checkbox" checked> Drillholes</label>
     <button id="btn-blast" type="button" title="Blast the next shot of in-situ rock">Blast</button>
     <label class="toggle"><input id="chk-autoblast" type="checkbox" checked> Auto-blast</label>
+    <label>Deposit
+      <select id="sel-deposit" title="Switch mineral deposit preset">
+        <option value="gold">Gold (Au)</option>
+        <option value="gold_copper">Gold-Copper</option>
+        <option value="copper">Copper (Cu)</option>
+        <option value="iron">Iron (Fe)</option>
+      </select>
+    </label>
     <label>Terrain
       <select id="sel-terrain">
         <option value="flat">Flat</option>
@@ -68,6 +76,7 @@
     <button class="tool-btn" data-tool="drill_grid" type="button" title="Drag a box on the map to drill a grid">Drill Grid</button>
     <button class="tool-btn" data-tool="pit" type="button" title="Drag a rectangle on the map to propose a pit">Pit</button>
     <button class="tool-btn" data-tool="dump" type="button" title="Drag a rectangle on the map to propose a waste dump">Waste Dump</button>
+    <button class="tool-btn" data-tool="paf_dump" type="button" title="Drag a rectangle to propose an engineered PAF (sulfide) waste dump">PAF Dump</button>
     <button class="tool-btn" data-tool="stockpile" type="button" title="Drag a rectangle on the map to propose an ore stockpile">Ore Stockpile</button>
     <button class="tool-btn" data-tool="plant" type="button" title="Drag a rectangle on the map to propose a processing plant">Plant</button>
     <button class="tool-btn" data-tool="tsf" type="button" title="Drag a rectangle on the map to propose a Tailings Storage Facility">TSF (Tailings)</button>
@@ -90,10 +99,18 @@
       <label>Batter (°) <input id="opt-pit-batter" type="number" value="70" min="20" max="90" step="5"></label>
       <label>Berm (m) <input id="opt-pit-berm" type="number" value="4" min="0" max="30" step="1"></label>
     </div>
-    <div class="opt-group" data-for="dump stockpile" hidden>
+    <div class="opt-group" data-for="dump stockpile paf_dump" hidden>
       <label>Lift height (m) <input id="opt-pad-lift" type="number" value="10" min="1" max="50" step="1"></label>
     </div>
     <div class="opt-group" data-for="plant" hidden>
+      <label>Route
+        <select id="opt-plant-route">
+          <option value="cil">CIL Gold Mill</option>
+          <option value="heap_leach">Heap Leach</option>
+          <option value="flotation">Flotation</option>
+          <option value="beneficiation">Iron Benefic.</option>
+        </select>
+      </label>
       <label>Rate (t/day) <input id="opt-plant-tpd" type="number" value="4000" min="100" max="50000" step="500"></label>
       <label>Recovery (%) <input id="opt-plant-rec" type="number" value="92" min="10" max="100" step="1"></label>
     </div>
@@ -112,11 +129,12 @@
       <label>Pit <select id="sel-assign-pit"></select></label>
       <label>Waste dump <select id="sel-assign-dump"></select></label>
       <label>Ore stockpile <select id="sel-assign-stockpile"></select></label>
+      <label>PAF dump <select id="sel-assign-paf"></select></label>
       <div class="opt-actions">
         <button id="btn-assign-go" type="button">Assign</button>
       </div>
       <hr class="opt-sep">
-      <label>Cutoff (g/t) <input id="opt-cutoff" type="number" value="0.8" min="0" max="20" step="0.1"></label>
+      <label><span id="lbl-cutoff">Cutoff (g/t)</span> <input id="opt-cutoff" type="number" value="0.8" min="0" max="100" step="0.1"></label>
       <div class="opt-actions">
         <button id="btn-cutoff-set" type="button">Set cutoff</button>
       </div>
@@ -161,8 +179,11 @@
       <dt>Plant</dt><dd id="s-plant-state">none</dd>
       <dt>Ore milled</dt><dd id="s-milled">0 t</dd>
       <dt>Gold poured</dt><dd id="s-poured-oz">0.0 oz</dd>
+      <dt>Copper prod.</dt><dd id="s-cu-rec">0.0 t</dd>
+      <dt>Iron prod.</dt><dd id="s-fe-rec">0 t</dd>
       <dt>Revenue</dt><dd id="s-revenue">$0</dd>
       <dt>Opex</dt><dd id="s-opex">$0</dd>
+      <dt>ARD lime cost</dt><dd id="s-ard-cost">$0</dd>
       <dt>Net cashflow</dt><dd id="s-cashflow">$0</dd>
       <dt>Unit cost</dt><dd id="s-cpo">–</dd>
     </dl>
@@ -175,9 +196,16 @@
       <dt>Make-up water</dt><dd id="s-makeup">0 m³</dd>
       <dt>Pit water</dt><dd id="s-pit-water">0 m³</dd>
       <dt>River discharge</dt><dd id="s-river">0 m³</dd>
+      <dt>NAF waste</dt><dd id="s-naf-waste">0 t</dd>
+      <dt>PAF segregated</dt><dd id="s-paf-seg">0 t</dd>
+      <dt>PAF unsegregated</dt><dd id="s-paf-unseg">0 t</dd>
+      <dt>ARD acidity</dt><dd id="s-ard-acid">0 kg</dd>
+      <dt>Lime used</dt><dd id="s-lime">0 kg</dd>
+      <dt>Untreated ARD</dt><dd id="s-ard-untreat">0 kg</dd>
       <dt>Water err</dt><dd id="s-w-err">0 m³</dd>
     </dl>
     <label class="toggle stats-toggle"><input id="chk-dewater" type="checkbox" checked> Pit dewatering</label>
+    <label class="toggle stats-toggle"><input id="chk-ard-treat" type="checkbox" checked> ARD lime treatment</label>
     <h2>Fleet</h2>
     <ul id="fleet"></ul>
   </aside>

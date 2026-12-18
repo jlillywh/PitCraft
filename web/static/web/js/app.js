@@ -64,7 +64,8 @@ const S = {
   heights: null, original: null, blasted: null, noise: null,
   terrain: null, layout: null, layoutKey: '', lastLayout: null,
   drillholesGroup: null, drillholesKey: '', showDrillholes: true,
-  orePadRects: [], tsfRects: [], cutoffGrade: 0.8,
+  orePadRects: [], pafPadRects: [], tsfRects: [],
+  deposit: 'gold', gradeUnit: 'g/t', defaultRoute: 'cil', cutoffGrade: 0.8,
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
   blastEffects: [],
@@ -87,6 +88,7 @@ const ROCK_TOP = [0.66, 0.55, 0.42], ROCK_DEEP = [0.40, 0.38, 0.37];
 const BLASTED = [0.84, 0.62, 0.36];
 const WASTE = [0.58, 0.52, 0.46];
 const ORE_PILE = [0.78, 0.65, 0.28];
+const PAF_PILE = [0.46, 0.36, 0.52];
 const TAILINGS = [0.73, 0.71, 0.65];
 
 function decodeFloat32(b64) {
@@ -122,7 +124,9 @@ function colourVertex(k, colours) {
       const f = Math.min(dz / 20, 1) * 0.12;
       const base = isInRects(k, S.orePadRects)
         ? ORE_PILE
-        : (isInRects(k, S.tsfRects) ? TAILINGS : WASTE);
+        : (isInRects(k, S.pafPadRects)
+          ? PAF_PILE
+          : (isInRects(k, S.tsfRects) ? TAILINGS : WASTE));
       c = base.map((v) => v + f);
     } else {
       const span = S.zMaxOrig - S.zRef;
@@ -461,18 +465,31 @@ function buildLayout(layout) {
   }
   const dumps = layout.dumps || [];
   S.orePadRects = dumps.filter((d) => d.kind === 'ore').map((d) => d.rect);
-  const wasteCount = dumps.filter((d) => d.kind !== 'ore').length;
-  const oreCount = dumps.length - wasteCount;
+  S.pafPadRects = dumps.filter((d) => d.waste_class === 'paf').map((d) => d.rect);
+  const wasteCount = dumps.filter((d) => d.kind !== 'ore' && d.waste_class !== 'paf').length;
+  const pafCount = dumps.filter((d) => d.waste_class === 'paf').length;
+  const oreCount = dumps.filter((d) => d.kind === 'ore').length;
   for (const dump of dumps) {
     const isOre = dump.kind === 'ore';
-    g.add(outline(dump.rect, isOre ? 0xffd54f : 0xffffff));
+    const isPaf = dump.waste_class === 'paf';
+    g.add(outline(dump.rect, isOre ? 0xffd54f : (isPaf ? 0xc084fc : 0xffffff)));
     const [dx, dy, dw, dl] = dump.rect;
     let text;
     if (isOre) {
       const baseName = oreCount > 1 ? `Ore stockpile ${dump.id}` : 'Ore stockpile';
-      text = dump.tonnes > 0
-        ? `${baseName} (${fmt(dump.tonnes)} t @ ${Number(dump.grade_gt || 0).toFixed(2)} g/t)`
-        : baseName;
+      if (dump.tonnes > 0) {
+        const gTxt = S.deposit === 'copper'
+          ? `${Number(dump.cu_pct || 0).toFixed(2)}% Cu`
+          : (S.deposit === 'iron'
+            ? `${Number(dump.fe_pct || 0).toFixed(1)}% Fe`
+            : `${Number(dump.grade_gt || 0).toFixed(2)} g/t`);
+        text = `${baseName} (${fmt(dump.tonnes)} t @ ${gTxt})`;
+      } else {
+        text = baseName;
+      }
+    } else if (isPaf) {
+      const baseName = pafCount > 1 ? `PAF dump ${dump.id}` : 'PAF dump';
+      text = dump.tonnes > 0 ? `${baseName} (${fmt(dump.tonnes)} t PAF)` : baseName;
     } else {
       text = wasteCount > 1 ? `Waste dump ${dump.id}` : 'Waste dump';
     }
@@ -481,38 +498,84 @@ function buildLayout(layout) {
     g.add(dumpLabel);
   }
 
-  // Render processing plants as a 3D mill hall + CIL leach tanks.
+  // Render processing plants with route-specific 3D industrial silhouettes.
   const plants = layout.plants || [];
   const padMat = new THREE.MeshLambertMaterial({ color: 0x6c757d });
   const hallMat = new THREE.MeshLambertMaterial({ color: 0x3b6e8c });
   const roofMat = new THREE.MeshLambertMaterial({ color: 0x9fb3c8 });
   const tankMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+  const leachMat = new THREE.MeshLambertMaterial({ color: 0x8b6b43 });
+  const linerMat = new THREE.MeshLambertMaterial({ color: 0x222831 });
+  const plsMat = new THREE.MeshLambertMaterial({ color: 0x06b6d4 });
+  const ironMat = new THREE.MeshLambertMaterial({ color: 0x8d4a3a });
   for (const pl of plants) {
-    g.add(outline(pl.rect, 0x26c6da));
+    const rt = pl.route || 'cil';
+    g.add(outline(pl.rect, rt === 'heap_leach' ? 0xf59e0b : (rt === 'beneficiation' ? 0xf97316 : 0x26c6da)));
     const [px, py, pw, plLen] = pl.rect;
     const z0 = heightAt(px + pw / 2, py + plLen / 2);
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.94, 0.8, plLen * 0.94), padMat);
-    pad.position.copy(toV(px + pw / 2, py + plLen / 2, z0 + 0.4));
-    g.add(pad);
-    // Main mill hall (western half of footprint)
-    const hallW = pw * 0.46, hallH = 12, hallL = plLen * 0.62;
-    const hall = new THREE.Mesh(new THREE.BoxGeometry(hallW, hallH, hallL), hallMat);
-    hall.position.copy(toV(px + pw * 0.28, py + plLen * 0.5, z0 + 0.8 + hallH / 2));
-    g.add(hall);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(hallW + 1, 1.0, hallL + 1), roofMat);
-    roof.position.copy(toV(px + pw * 0.28, py + plLen * 0.5, z0 + 0.8 + hallH + 0.5));
-    g.add(roof);
-    // 4 CIL leach tanks (eastern half)
-    const tankR = Math.min(pw * 0.08, plLen * 0.14, 5.5);
-    const tankH = 9;
-    for (let ti = 0; ti < 4; ti++) {
-      const tx = px + pw * (0.62 + (ti % 2) * 0.20);
-      const ty = py + plLen * (0.33 + Math.floor(ti / 2) * 0.34);
-      const tank = new THREE.Mesh(new THREE.CylinderGeometry(tankR, tankR, tankH, 14), tankMat);
-      tank.position.copy(toV(tx, ty, z0 + 0.8 + tankH / 2));
-      g.add(tank);
+
+    if (rt === 'heap_leach') {
+      const liner = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.96, 0.5, plLen * 0.96), linerMat);
+      liner.position.copy(toV(px + pw / 2, py + plLen / 2, z0 + 0.25));
+      g.add(liner);
+      const heap1 = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.66, 5.0, plLen * 0.78), leachMat);
+      heap1.position.copy(toV(px + pw * 0.38, py + plLen / 2, z0 + 3.0));
+      g.add(heap1);
+      const heap2 = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.48, 3.5, plLen * 0.58), leachMat);
+      heap2.position.copy(toV(px + pw * 0.38, py + plLen / 2, z0 + 7.2));
+      g.add(heap2);
+      const pls = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.18, 1.2, plLen * 0.55), plsMat);
+      pls.position.copy(toV(px + pw * 0.84, py + plLen / 2, z0 + 0.9));
+      g.add(pls);
+    } else if (rt === 'flotation') {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.94, 0.8, plLen * 0.94), padMat);
+      pad.position.copy(toV(px + pw / 2, py + plLen / 2, z0 + 0.4));
+      g.add(pad);
+      const hall = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.44, 11, plLen * 0.58), hallMat);
+      hall.position.copy(toV(px + pw * 0.27, py + plLen * 0.5, z0 + 6.3));
+      g.add(hall);
+      // Circular tailings thickener
+      const thickR = Math.min(pw * 0.18, plLen * 0.34, 12);
+      const thick = new THREE.Mesh(new THREE.CylinderGeometry(thickR, thickR, 4.5, 20), tankMat);
+      thick.position.copy(toV(px + pw * 0.74, py + plLen * 0.5, z0 + 3.0));
+      g.add(thick);
+    } else if (rt === 'beneficiation') {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.94, 0.8, plLen * 0.94), padMat);
+      pad.position.copy(toV(px + pw / 2, py + plLen / 2, z0 + 0.4));
+      g.add(pad);
+      const crusher = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.24, 15, plLen * 0.45), ironMat);
+      crusher.position.copy(toV(px + pw * 0.22, py + plLen * 0.5, z0 + 8.3));
+      g.add(crusher);
+      const screen = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.34, 9, plLen * 0.52), hallMat);
+      screen.position.copy(toV(px + pw * 0.62, py + plLen * 0.5, z0 + 5.3));
+      g.add(screen);
+    } else {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.94, 0.8, plLen * 0.94), padMat);
+      pad.position.copy(toV(px + pw / 2, py + plLen / 2, z0 + 0.4));
+      g.add(pad);
+      const hallW = pw * 0.46, hallH = 12, hallL = plLen * 0.62;
+      const hall = new THREE.Mesh(new THREE.BoxGeometry(hallW, hallH, hallL), hallMat);
+      hall.position.copy(toV(px + pw * 0.28, py + plLen * 0.5, z0 + 0.8 + hallH / 2));
+      g.add(hall);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(hallW + 1, 1.0, hallL + 1), roofMat);
+      roof.position.copy(toV(px + pw * 0.28, py + plLen * 0.5, z0 + 0.8 + hallH + 0.5));
+      g.add(roof);
+      const tankR = Math.min(pw * 0.08, plLen * 0.14, 5.5);
+      const tankH = 9;
+      for (let ti = 0; ti < 4; ti++) {
+        const tx = px + pw * (0.62 + (ti % 2) * 0.20);
+        const ty = py + plLen * (0.33 + Math.floor(ti / 2) * 0.34);
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(tankR, tankR, tankH, 14), tankMat);
+        tank.position.copy(toV(tx, ty, z0 + 0.8 + tankH / 2));
+        g.add(tank);
+      }
     }
-    const plLabel = label(`Plant ${pl.id} (${fmt(pl.throughput_tpd)} t/d · ${pl.state} · ${fmt(pl.gold_recovered_oz, 1)} oz)`);
+    const prodTxt = pl.fe_recovered_t > 0
+      ? `${fmt(pl.fe_recovered_t)} t Fe`
+      : (pl.cu_recovered_t > 0 && pl.gold_recovered_oz > 0
+        ? `${fmt(pl.gold_recovered_oz, 1)} oz Au · ${fmt(pl.cu_recovered_t, 1)} t Cu`
+        : (pl.cu_recovered_t > 0 ? `${fmt(pl.cu_recovered_t, 1)} t Cu` : `${fmt(pl.gold_recovered_oz, 1)} oz Au`));
+    const plLabel = label(`${pl.route_label || 'Plant'} ${pl.id} (${fmt(pl.throughput_tpd)} t/d · ${pl.state} · ${prodTxt})`);
     plLabel.position.copy(toV(px + pw / 2, py + plLen + 5, z0 + 15));
     g.add(plLabel);
   }
@@ -620,9 +683,11 @@ function updateDrillholes(drillholes) {
     cap.position.copy(toV(dh.x, dh.y, z0 + stickH + 0.8));
     g.add(cap);
 
+    const unit = dh.unit || S.gradeUnit || 'g/t';
+    const pafNote = dh.has_paf ? ' [PAF]' : '';
     const txt = isHit
-      ? `DH${dh.id}: ${Number(dh.max_grade_gt).toFixed(1)} g/t (${Number(dh.ore_metres).toFixed(0)} m ore)`
-      : `DH${dh.id}: barren (${Number(dh.max_grade_gt).toFixed(2)} g/t)`;
+      ? `DH${dh.id}: ${Number(dh.max_grade_gt).toFixed(1)} ${unit} (${Number(dh.ore_metres).toFixed(0)} m ore)${pafNote}`
+      : `DH${dh.id}: barren (${Number(dh.max_grade_gt).toFixed(2)} ${unit})${pafNote}`;
     const tag = label(txt, isHit ? 'label label-ore' : 'label label-dh');
     tag.position.copy(toV(dh.x, dh.y, z0 + stickH + 3.8));
     g.add(tag);
@@ -692,6 +757,10 @@ function pendingSummary(pending) {
     const [, , w, l] = pending.rect;
     return `Pending ore stockpile (${w}×${l} m, ${pending.lift_height} m lifts)`;
   }
+  if (pending.type === 'paf_dump') {
+    const [, , w, l] = pending.rect;
+    return `Pending PAF waste dump (${w}×${l} m, ${pending.lift_height} m lifts)`;
+  }
   if (pending.type === 'plant') {
     const [, , w, l] = pending.rect;
     return `Pending plant (${w}×${l} m, ${fmt(pending.throughput_tpd)} t/day)`;
@@ -721,12 +790,13 @@ function updatePending(pending) {
 
   const g = new THREE.Group();
   const lift = 0.8;
-  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile' || pending.type === 'plant' || pending.type === 'tsf') && Array.isArray(pending.rect)) {
+  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile' || pending.type === 'paf_dump' || pending.type === 'plant' || pending.type === 'tsf') && Array.isArray(pending.rect)) {
     const [x, y, w, l] = pending.rect;
     const colour = pending.type === 'pit'
       ? 0xf2b632
       : (pending.type === 'stockpile' ? 0xffd54f
-        : (pending.type === 'plant' ? 0x26c6da : (pending.type === 'tsf' ? 0x38bdf8 : 0xffffff)));
+        : (pending.type === 'paf_dump' ? 0xc084fc
+          : (pending.type === 'plant' ? 0x26c6da : (pending.type === 'tsf' ? 0x38bdf8 : 0xffffff))));
     const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
       .map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
     g.add(dashedLine(pts, colour));
@@ -748,7 +818,7 @@ function updatePending(pending) {
 // ---------------------------------------------------------------- equipment
 const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
 const YELLOW = mat(0xf2b632), DARK = mat(0x2b2b2b), GREY = mat(0x7d7d7d);
-const WASTE_LOAD = mat(0x8a6a4a), ORE_LOAD = mat(0xf2c94c);
+const WASTE_LOAD = mat(0x8a6a4a), ORE_LOAD = mat(0xf2c94c), PAF_LOAD = mat(0x9333ea);
 
 function box(w, h, d, m, x, y, z) {
   const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -827,7 +897,9 @@ function setTargets(state) {
     const tr = S.trucks.get(t.id);
     tr.target = t;
     tr.obj.userData.load.visible = t.payload_t > 0;
-    tr.obj.userData.load.material = t.material === 'ore' ? ORE_LOAD : WASTE_LOAD;
+    tr.obj.userData.load.material = t.material === 'ore'
+      ? ORE_LOAD
+      : (t.material === 'paf' ? PAF_LOAD : WASTE_LOAD);
     tr.obj.userData.load.scale.y = Math.max(0.15, Math.min(t.payload_t / 90, 1.1));
   }
   for (const [id, tr] of S.trucks) {
@@ -879,6 +951,7 @@ function clock(t) {
 
 let autoBlastPending = false;
 let dewaterPending = false;
+let ardTreatPending = false;
 
 function stateLabel(st) {
   return String(st || '').replace(/_/g, ' ');
@@ -904,11 +977,25 @@ function updateHud(state) {
   $('s-dump').textContent = `${fmt(s.dump_loose_m3)} m³`;
   $('s-mb').textContent = `${Math.abs(s.mass_balance_error_t) < 1e-6 ? '0' : s.mass_balance_error_t.toExponential(1)} t`;
   if (typeof s.cutoff_grade_gt === 'number') S.cutoffGrade = s.cutoff_grade_gt;
-  $('s-cutoff').textContent = `${fmt(s.cutoff_grade_gt ?? 0.8, 2)} g/t`;
+  if (s.deposit) {
+    S.deposit = s.deposit;
+    S.gradeUnit = s.grade_unit || 'g/t';
+    S.defaultRoute = s.default_route || 'cil';
+    const selDep = $('sel-deposit');
+    if (selDep && document.activeElement !== selDep) selDep.value = s.deposit;
+    const lblCo = $('lbl-cutoff');
+    if (lblCo) lblCo.textContent = `Cutoff (${S.gradeUnit})`;
+  }
+  $('s-cutoff').textContent = `${fmt(s.cutoff_grade_gt ?? 0.8, 2)} ${S.gradeUnit}`;
   $('s-ore-dumped').textContent = `${fmt(s.ore_dumped_t ?? 0)} t`;
   $('s-waste-dumped').textContent = `${fmt(s.waste_dumped_t ?? 0)} t`;
   $('s-strip').textContent = s.strip_ratio != null ? `${fmt(s.strip_ratio, 2)} : 1` : '–';
-  $('s-ore-grade').textContent = `${fmt(s.ore_grade_gt ?? 0, 2)} g/t`;
+  const gradeTxt = S.deposit === 'copper'
+    ? `${fmt(s.ore_cu_pct ?? 0, 2)}% Cu`
+    : (S.deposit === 'iron'
+      ? `${fmt(s.ore_fe_pct ?? 0, 1)}% Fe`
+      : `${fmt(s.ore_grade_gt ?? 0, 2)} g/t`);
+  $('s-ore-grade').textContent = gradeTxt;
   $('s-gold-oz').textContent = `${fmt(s.ore_gold_oz ?? 0, 1)} oz`;
   const gErr = s.gold_balance_error_g ?? 0;
   $('s-gold-err').textContent = `${Math.abs(gErr) < 1e-6 ? '0' : gErr.toExponential(1)} g`;
@@ -918,8 +1005,11 @@ function updateHud(state) {
     ? `${s.plant_state} (${fmt(s.plant_rate_tpd ?? 0)} t/d)` : 'none';
   $('s-milled').textContent = `${fmt(s.ore_processed_t ?? 0)} t`;
   $('s-poured-oz').textContent = `${fmt(s.gold_recovered_oz ?? 0, 1)} oz`;
+  $('s-cu-rec').textContent = `${fmt(s.cu_recovered_t ?? 0, 1)} t`;
+  $('s-fe-rec').textContent = `${fmt(s.fe_recovered_t ?? 0)} t`;
   $('s-revenue').textContent = fmtUsd(s.revenue_usd ?? 0);
   $('s-opex').textContent = fmtUsd(s.total_cost_usd ?? 0);
+  $('s-ard-cost').textContent = fmtUsd(s.ard_treatment_cost_usd ?? 0);
   const cf = s.net_cashflow_usd ?? 0;
   const cfEl = $('s-cashflow');
   cfEl.textContent = fmtUsd(cf);
@@ -934,11 +1024,24 @@ function updateHud(state) {
   $('s-makeup').textContent = `${fmt(s.makeup_water_m3 ?? 0)} m³`;
   $('s-pit-water').textContent = `${fmt(s.pit_water_m3 ?? 0)} m³`;
   $('s-river').textContent = `${fmt(s.river_discharge_m3 ?? 0)} m³`;
+  $('s-naf-waste').textContent = `${fmt(s.naf_waste_t ?? 0)} t`;
+  $('s-paf-seg').textContent = `${fmt(s.paf_waste_segregated_t ?? 0)} t`;
+  $('s-paf-unseg').textContent = `${fmt(s.paf_waste_unsegregated_t ?? 0)} t`;
+  $('s-ard-acid').textContent = `${fmt(s.ard_acidity_kg ?? 0)} kg`;
+  $('s-lime').textContent = `${fmt(s.lime_consumed_kg ?? 0)} kg`;
+  const unt = s.ard_untreated_kg ?? 0;
+  const untEl = $('s-ard-untreat');
+  untEl.textContent = `${fmt(unt)} kg`;
+  untEl.classList.toggle('neg', unt > 0.1);
   const wErr = s.water_balance_error_m3 ?? 0;
   $('s-w-err').textContent = `${Math.abs(wErr) < 1e-6 ? '0' : wErr.toExponential(1)} m³`;
   const chkDew = $('chk-dewater');
   if (chkDew && !dewaterPending && typeof s.dewatering_on === 'boolean') {
     chkDew.checked = s.dewatering_on;
+  }
+  const chkArd = $('chk-ard-treat');
+  if (chkArd && !ardTreatPending && typeof s.ard_treatment_on === 'boolean') {
+    chkArd.checked = s.ard_treatment_on;
   }
 
   const btn = $('btn-play');
@@ -954,9 +1057,11 @@ function updateHud(state) {
   }
 
   const items = state.trucks.map((t) => {
-    const oreTag = t.payload_t > 0 && t.material === 'ore' ? ' <span class="state st-ore">ore</span>' : '';
+    const matTag = t.payload_t > 0 && t.material === 'ore'
+      ? ' <span class="state st-ore">ore</span>'
+      : (t.payload_t > 0 && t.material === 'paf' ? ' <span class="state st-paf">PAF</span>' : '');
     return `<li><span>T${t.id}${t.retiring ? ' (leaving)' : ''}</span>` +
-      `<span>${fmt(t.payload_t)} t · ${t.loads} loads${oreTag} <span class="state st-${t.state}">${stateLabel(t.state)}</span></span></li>`;
+      `<span>${fmt(t.payload_t)} t · ${t.loads} loads${matTag} <span class="state st-${t.state}">${stateLabel(t.state)}</span></span></li>`;
   });
   if (state.excavator) {
     const exState = state.excavator.state;
@@ -1035,6 +1140,7 @@ $('cmd-form').addEventListener('submit', (e) => {
 });
 $('btn-play').addEventListener('click', () => command($('btn-play').textContent === 'Start' ? 'start' : 'pause'));
 $('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
+$('sel-deposit')?.addEventListener('change', (e) => command(`deposit ${e.target.value}`));
 $('sel-terrain')?.addEventListener('change', (e) => command(e.target.value === 'sample' ? 'dem sample' : 'dem flat'));
 $('btn-drill').addEventListener('click', () => command('drill'));
 $('chk-drillholes')?.addEventListener('change', (e) => {
@@ -1057,6 +1163,14 @@ $('chk-dewater')?.addEventListener('change', async (e) => {
     await command(e.target.checked ? 'dewater on' : 'dewater off');
   } finally {
     dewaterPending = false;
+  }
+});
+$('chk-ard-treat')?.addEventListener('change', async (e) => {
+  ardTreatPending = true;
+  try {
+    await command(e.target.checked ? 'ard treat on' : 'ard treat off');
+  } finally {
+    ardTreatPending = false;
   }
 });
 $('btn-reset').addEventListener('click', () => command('reset'));
@@ -1124,29 +1238,37 @@ $('btn-clear-clicks').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------- graphical map toolbar
-const RECT_TOOLS = new Set(['pit', 'dump', 'stockpile', 'plant', 'tsf', 'drill_grid', 'blast_strip']);
+const RECT_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'stockpile', 'plant', 'tsf', 'drill_grid', 'blast_strip']);
 const TOOL_HINTS = {
   orbit: '',
   drill: 'Click anywhere on the map to drill an exploration hole. Right-drag to pan.',
   drill_grid: 'Left-drag a rectangle on the map to drill an exploration grid. Esc to cancel.',
   pit: 'Left-drag a rectangle on the map to propose a stepped pit. Esc to cancel.',
-  dump: 'Left-drag a rectangle on the map to propose a waste dump. Esc to cancel.',
+  dump: 'Left-drag a rectangle on the map to propose a NAF waste dump. Esc to cancel.',
+  paf_dump: 'Left-drag a rectangle to propose an engineered PAF (sulfide) waste dump (90% less ARD).',
   stockpile: 'Left-drag a rectangle on the map to propose an ore stockpile. Esc to cancel.',
-  plant: 'Left-drag a rectangle on the map to propose a gold processing plant. Esc to cancel.',
+  plant: 'Left-drag a rectangle on the map to propose a processing plant (choose route below).',
   tsf: 'Left-drag a rectangle on the map to propose a Tailings Storage Facility. Esc to cancel.',
   road: 'Click waypoints on the map for a haul road; double-click or press Enter to propose.',
   blast_strip: 'Left-drag a rectangle inside a pit to blast a strip on its current bench.',
-  assign: 'Choose a pit, waste dump, and optional ore stockpile to assign the excavator.',
+  assign: 'Choose a pit, waste dump, optional ore stockpile, and optional PAF dump.',
 };
 const TOOL_COLORS = {
   pit: 0xf2b632,
   dump: 0xffffff,
+  paf_dump: 0xc084fc,
   stockpile: 0xffd54f,
   plant: 0x26c6da,
   tsf: 0x38bdf8,
   drill_grid: 0x4fc3f7,
   blast_strip: 0xff7043,
   road: 0xffe082,
+};
+const ROUTE_DEFAULTS = {
+  cil: { tpd: 4000, rec: 92 },
+  heap_leach: { tpd: 8000, rec: 82 },
+  flotation: { tpd: 6000, rec: 88 },
+  beneficiation: { tpd: 15000, rec: 90 },
 };
 
 function clearDragPreview() {
@@ -1296,11 +1418,14 @@ function refreshAssignOptions() {
   const selPit = $('sel-assign-pit');
   const selDump = $('sel-assign-dump');
   const selSp = $('sel-assign-stockpile');
+  const selPaf = $('sel-assign-paf');
   if (!layout || !selPit || !selDump || !selSp) return;
 
   const prevPit = selPit.value, prevDump = selDump.value, prevSp = selSp.value;
+  const prevPaf = selPaf ? selPaf.value : '';
   const pits = layout.pits || [];
-  const wasteDumps = (layout.dumps || []).filter((d) => d.kind !== 'ore');
+  const wasteDumps = (layout.dumps || []).filter((d) => d.kind !== 'ore' && d.waste_class !== 'paf');
+  const pafDumps = (layout.dumps || []).filter((d) => d.waste_class === 'paf');
   const orePads = (layout.dumps || []).filter((d) => d.kind === 'ore');
 
   selPit.innerHTML = pits.length
@@ -1311,10 +1436,15 @@ function refreshAssignOptions() {
     : '<option value="">None</option>';
   selSp.innerHTML = '<option value="">None (waste only)</option>' +
     orePads.map((d) => `<option value="${d.id}">Stockpile ${d.id}</option>`).join('');
+  if (selPaf) {
+    selPaf.innerHTML = '<option value="">None (co-dispose)</option>' +
+      pafDumps.map((d) => `<option value="${d.id}">PAF Dump ${d.id}</option>`).join('');
+  }
 
   if (prevPit && [...selPit.options].some((o) => o.value === prevPit)) selPit.value = prevPit;
   if (prevDump && [...selDump.options].some((o) => o.value === prevDump)) selDump.value = prevDump;
   if (prevSp && [...selSp.options].some((o) => o.value === prevSp)) selSp.value = prevSp;
+  if (selPaf && prevPaf && [...selPaf.options].some((o) => o.value === prevPaf)) selPaf.value = prevPaf;
 }
 
 function setTool(name) {
@@ -1337,6 +1467,17 @@ function setTool(name) {
       const list = (grp.dataset.for || '').split(/\s+/);
       grp.hidden = !list.includes(name);
     });
+  }
+  if (name === 'plant') {
+    const selRt = $('opt-plant-route');
+    if (selRt && S.defaultRoute) {
+      selRt.value = S.defaultRoute;
+      const d = ROUTE_DEFAULTS[selRt.value];
+      if (d) {
+        if ($('opt-plant-tpd')) $('opt-plant-tpd').value = String(d.tpd);
+        if ($('opt-plant-rec')) $('opt-plant-rec').value = String(d.rec);
+      }
+    }
   }
   if (name === 'assign') {
     refreshAssignOptions();
@@ -1372,16 +1513,25 @@ document.querySelectorAll('.tool-btn').forEach((btn) => {
 $('btn-road-finish')?.addEventListener('click', finishRoadDraft);
 $('btn-road-undo')?.addEventListener('click', () => { S.roadDraft.pop(); drawRoadDraft(); });
 $('btn-road-clear')?.addEventListener('click', clearRoadDraft);
+$('opt-plant-route')?.addEventListener('change', (e) => {
+  const d = ROUTE_DEFAULTS[e.target.value];
+  if (d) {
+    if ($('opt-plant-tpd')) $('opt-plant-tpd').value = String(d.tpd);
+    if ($('opt-plant-rec')) $('opt-plant-rec').value = String(d.rec);
+  }
+});
 $('btn-assign-go')?.addEventListener('click', async () => {
   const pitId = Number($('sel-assign-pit').value);
   const dumpId = Number($('sel-assign-dump').value);
   const spVal = $('sel-assign-stockpile').value;
+  const pafVal = $('sel-assign-paf')?.value;
   if (!pitId || !dumpId) {
     log('Build a pit and waste dump first before assigning.');
     return;
   }
   const args = { pit_id: pitId, dump_id: dumpId };
   if (spVal) args.stockpile_id = Number(spVal);
+  if (pafVal) args.paf_dump_id = Number(pafVal);
   await callTool('assign_excavator', args);
 });
 $('btn-cutoff-set')?.addEventListener('click', async () => {
@@ -1529,11 +1679,14 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
       });
     } else if (S.tool === 'dump') {
       await callTool('propose_dump', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
+    } else if (S.tool === 'paf_dump') {
+      await callTool('propose_paf_dump', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
     } else if (S.tool === 'stockpile') {
       await callTool('propose_stockpile', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
     } else if (S.tool === 'plant') {
       await callTool('propose_plant', {
         x, y, width, length,
+        route: $('opt-plant-route')?.value || S.defaultRoute || 'cil',
         throughput_tpd: Number($('opt-plant-tpd').value || 4000),
         recovery: Number($('opt-plant-rec').value || 92) / 100,
       });
