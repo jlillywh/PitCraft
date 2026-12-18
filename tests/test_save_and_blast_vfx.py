@@ -132,3 +132,45 @@ def test_http_save_load_endpoints_and_ui_elements(monkeypatch, tmp_path):
     run_command(world, "reset")
     assert "loaded project 'typed_save'" in run_command(world, "load typed_save").lower()
     assert len(world.layout.pits) == 1
+
+
+def test_save_load_preserves_phase8_polymetallic_and_paf_ard(tmp_path):
+    w = World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    assert tools.set_deposit(w, "gold_copper")["ok"]
+    assert tools.propose_pit(w, cx=180.0, cy=180.0, width=80.0, length=80.0, depth=35.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_dump(w, x=360.0, y=280.0, width=90.0, length=80.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_stockpile(w, x=360.0, y=60.0, width=80.0, length=80.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_paf_dump(w, x=360.0, y=165.0, width=80.0, length=80.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_plant(w, x=240.0, y=310.0, width=60.0, length=40.0, route="flotation")["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_haul_road(w, [[225.0, 180.0], [300.0, 180.0], [355.0, 310.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_haul_road(w, [[300.0, 180.0], [355.0, 100.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_haul_road(w, [[300.0, 180.0], [355.0, 200.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.assign_excavator(w, 1, 1, stockpile_id=2, paf_dump_id=3)["ok"]
+
+    w.advance(96 * 3600.0)
+    save_mod.save_project(w, "p8_mine", saves_dir=tmp_path)
+
+    w2 = World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    save_mod.load_project(w2, "p8_mine", saves_dir=tmp_path)
+    assert w2.sim.block_model.deposit == "gold_copper"
+    assert w2.layout.plants[1].route == "flotation"
+    assert w2.layout.dumps[3].waste_class == "paf"
+    assert w2.sim.active_paf_dump_id == 3
+
+    w2.advance(48 * 3600.0)
+    mb = w2.sim.mass_balance()
+    wb = w2.sim.water_balance()
+    assert mb["error_t"] == pytest.approx(0.0, abs=1e-6)
+    assert mb["gold_balance_error_g"] == pytest.approx(0.0, abs=1e-6)
+    assert mb["cu_balance_error_t"] == pytest.approx(0.0, abs=1e-6)
+    assert wb["waste_split_error_t"] == pytest.approx(0.0, abs=1e-6)
+    assert wb["acidity_balance_error_kg"] == pytest.approx(0.0, abs=1e-6)
+    assert wb["water_balance_error_m3"] == pytest.approx(0.0, abs=1e-6)

@@ -99,6 +99,7 @@ def _serialize_world(world: World, name: str) -> dict:
             {
                 "id": did,
                 "kind": d.kind,
+                "waste_class": d.waste_class,
                 "rect": list(d.rect),
                 "lift_height": d.lift_height,
                 "tip_point": list(layout.tip_points[did]) if did in layout.tip_points else None,
@@ -107,6 +108,10 @@ def _serialize_world(world: World, name: str) -> dict:
                 "placed_loose_m3": float(d.placed_loose_m3),
                 "placed_tonnes": float(d.placed_tonnes),
                 "placed_gold_g": float(d.placed_gold_g),
+                "placed_cu_t": float(d.placed_cu_t),
+                "placed_fe_t": float(d.placed_fe_t),
+                "placed_paf_t": float(d.placed_paf_t),
+                "placed_domains": {k: float(v) for k, v in d.placed_domains.items()},
             }
             for did, d in sorted(layout.dumps.items())
         ]
@@ -114,6 +119,8 @@ def _serialize_world(world: World, name: str) -> dict:
         plants_data = [
             {
                 "id": plid,
+                "route": pl.route,
+                "unit_cost_usd_t": float(pl.unit_cost_usd_t or 0.0),
                 "rect": list(pl.rect),
                 "throughput_tpd": pl.throughput_tpd,
                 "recovery": pl.recovery,
@@ -122,7 +129,14 @@ def _serialize_world(world: World, name: str) -> dict:
                 "gold_processed_g": float(pl.gold_processed_g),
                 "gold_recovered_g": float(pl.gold_recovered_g),
                 "gold_tailings_g": float(pl.gold_tailings_g),
+                "cu_processed_t": float(pl.cu_processed_t),
+                "cu_recovered_t": float(pl.cu_recovered_t),
+                "cu_tailings_t": float(pl.cu_tailings_t),
+                "fe_processed_t": float(pl.fe_processed_t),
+                "fe_recovered_t": float(pl.fe_recovered_t),
+                "fe_tailings_t": float(pl.fe_tailings_t),
                 "tailings_solids_t": float(pl.tailings_solids_t),
+                "processing_cost_usd": float(pl.processing_cost_usd),
                 "active_time_s": float(pl.active_time_s),
             }
             for plid, pl in sorted(layout.plants.items())
@@ -149,6 +163,8 @@ def _serialize_world(world: World, name: str) -> dict:
                 "y": dh.y,
                 "collar_z": dh.collar_z,
                 "depth_m": dh.depth_m,
+                "primary_element": dh.primary_element,
+                "unit": dh.unit,
                 "intervals": [dict(iv) for iv in dh.intervals],
             }
             for _, dh in sorted(layout.drillholes.items())
@@ -159,6 +175,10 @@ def _serialize_world(world: World, name: str) -> dict:
                 "id": tr.id,
                 "payload_t": float(tr.payload_t),
                 "gold_g": float(tr.gold_g),
+                "cu_t": float(tr.cu_t),
+                "fe_t": float(tr.fe_t),
+                "paf_t": float(tr.paf_t),
+                "domains": {k: float(v) for k, v in tr.domains.items()},
                 "material": tr.material,
                 "loads": tr.loads,
                 "queue_time_s": float(tr.queue_time_s),
@@ -211,11 +231,13 @@ def _serialize_world(world: World, name: str) -> dict:
                 "active_pit_id": sim.active_pit_id,
                 "active_dump_id": sim.active_dump_id,
                 "active_stockpile_id": sim.active_stockpile_id,
+                "active_paf_dump_id": sim.active_paf_dump_id,
                 "next_truck_id": sim._next_id,
                 "trucks": trucks_data,
                 "cutoff_grade_gt": float(sim.cutoff_grade_gt),
                 "auto_blast": bool(sim.auto_blast),
                 "dewatering_on": bool(sim.dewatering_on),
+                "ard_treatment_on": bool(sim.ard_treatment_on),
                 "excavator_busy_s": float(sim.excavator_busy_s),
                 "dug_t": float(sim.dug_t),
                 "dumped_t": float(sim.dumped_t),
@@ -226,6 +248,18 @@ def _serialize_world(world: World, name: str) -> dict:
                 "gold_dug_g": float(sim.gold_dug_g),
                 "gold_ore_g": float(sim.gold_ore_g),
                 "gold_waste_g": float(sim.gold_waste_g),
+                "cu_dug_t": float(sim.cu_dug_t),
+                "cu_ore_t": float(sim.cu_ore_t),
+                "cu_waste_t": float(sim.cu_waste_t),
+                "cu_processed_t": float(sim.cu_processed_t),
+                "cu_recovered_t": float(sim.cu_recovered_t),
+                "cu_tailings_t": float(sim.cu_tailings_t),
+                "fe_dug_t": float(sim.fe_dug_t),
+                "fe_ore_t": float(sim.fe_ore_t),
+                "fe_waste_t": float(sim.fe_waste_t),
+                "fe_processed_t": float(sim.fe_processed_t),
+                "fe_recovered_t": float(sim.fe_recovered_t),
+                "fe_tailings_t": float(sim.fe_tailings_t),
                 "ore_processed_t": float(sim.ore_processed_t),
                 "gold_processed_g": float(sim.gold_processed_g),
                 "gold_recovered_g": float(sim.gold_recovered_g),
@@ -247,6 +281,13 @@ def _serialize_world(world: World, name: str) -> dict:
                     "dewater_to_tsf_m3": float(wb.dewater_to_tsf_m3),
                     "pit_water_m3": float(wb.pit_water_m3),
                     "uncontained_tailings_t": float(wb.uncontained_tailings_t),
+                    "naf_waste_t": float(wb.naf_waste_t),
+                    "paf_waste_segregated_t": float(wb.paf_waste_segregated_t),
+                    "paf_waste_unsegregated_t": float(wb.paf_waste_unsegregated_t),
+                    "ard_acidity_kg": float(wb.ard_acidity_kg),
+                    "ard_neutralized_kg": float(wb.ard_neutralized_kg),
+                    "ard_untreated_kg": float(wb.ard_untreated_kg),
+                    "lime_consumed_kg": float(wb.lime_consumed_kg),
                 },
             },
         }
@@ -328,6 +369,7 @@ def _restore_world(world: World, data: dict) -> None:
                 dd["lift_height"],
                 tip_xy=tip_xy,
                 kind=dd.get("kind", "waste"),
+                waste_class=dd.get("waste_class"),
             )
             dump.base = orig_flat[dump.order].copy()
             dump.lift = int(dd["lift"])
@@ -335,6 +377,11 @@ def _restore_world(world: World, data: dict) -> None:
             dump.placed_loose_m3 = float(dd["placed_loose_m3"])
             dump.placed_tonnes = float(dd["placed_tonnes"])
             dump.placed_gold_g = float(dd["placed_gold_g"])
+            dump.placed_cu_t = float(dd.get("placed_cu_t", 0.0))
+            dump.placed_fe_t = float(dd.get("placed_fe_t", 0.0))
+            dump.placed_paf_t = float(dd.get("placed_paf_t", 0.0))
+            if "placed_domains" in dd:
+                dump.placed_domains = {k: float(v) for k, v in dd["placed_domains"].items()}
             layout.add_dump(dump, tip_point=tp, dump_id=int(dd["id"]))
 
         for pld in ld.get("plants", []):
@@ -342,12 +389,21 @@ def _restore_world(world: World, data: dict) -> None:
                 rect=tuple(pld["rect"]),
                 throughput_tpd=pld["throughput_tpd"],
                 recovery=pld["recovery"],
+                route=pld.get("route", "cil"),
+                unit_cost_usd_t=pld.get("unit_cost_usd_t"),
                 state=pld["state"],
                 ore_processed_t=pld["ore_processed_t"],
                 gold_processed_g=pld["gold_processed_g"],
                 gold_recovered_g=pld["gold_recovered_g"],
                 gold_tailings_g=pld["gold_tailings_g"],
+                cu_processed_t=pld.get("cu_processed_t", 0.0),
+                cu_recovered_t=pld.get("cu_recovered_t", 0.0),
+                cu_tailings_t=pld.get("cu_tailings_t", 0.0),
+                fe_processed_t=pld.get("fe_processed_t", 0.0),
+                fe_recovered_t=pld.get("fe_recovered_t", 0.0),
+                fe_tailings_t=pld.get("fe_tailings_t", 0.0),
                 tailings_solids_t=pld["tailings_solids_t"],
+                processing_cost_usd=pld.get("processing_cost_usd", 0.0),
                 active_time_s=pld["active_time_s"],
             )
             layout.add_plant(plant, plant_id=int(pld["id"]))
@@ -369,6 +425,8 @@ def _restore_world(world: World, data: dict) -> None:
             layout.add_drillhole(
                 dhd["x"], dhd["y"], dhd["collar_z"], dhd["depth_m"],
                 dhd["intervals"], hole_id=int(dhd["id"]),
+                primary_element=dhd.get("primary_element", "Au"),
+                unit=dhd.get("unit", "g/t"),
             )
 
         layout._next_pit_id = int(ld["next_pit_id"])
@@ -392,6 +450,7 @@ def _restore_world(world: World, data: dict) -> None:
         sim.cutoff_grade_gt = float(sd["cutoff_grade_gt"])
         sim.auto_blast = bool(sd["auto_blast"])
         sim.dewatering_on = bool(sd["dewatering_on"])
+        sim.ard_treatment_on = bool(sd.get("ard_treatment_on", True))
         sim.excavator_busy_s = float(sd["excavator_busy_s"])
         sim.dug_t = float(sd["dug_t"])
         sim.dumped_t = float(sd["dumped_t"])
@@ -402,6 +461,18 @@ def _restore_world(world: World, data: dict) -> None:
         sim.gold_dug_g = float(sd["gold_dug_g"])
         sim.gold_ore_g = float(sd["gold_ore_g"])
         sim.gold_waste_g = float(sd["gold_waste_g"])
+        sim.cu_dug_t = float(sd.get("cu_dug_t", 0.0))
+        sim.cu_ore_t = float(sd.get("cu_ore_t", 0.0))
+        sim.cu_waste_t = float(sd.get("cu_waste_t", 0.0))
+        sim.cu_processed_t = float(sd.get("cu_processed_t", 0.0))
+        sim.cu_recovered_t = float(sd.get("cu_recovered_t", 0.0))
+        sim.cu_tailings_t = float(sd.get("cu_tailings_t", 0.0))
+        sim.fe_dug_t = float(sd.get("fe_dug_t", 0.0))
+        sim.fe_ore_t = float(sd.get("fe_ore_t", 0.0))
+        sim.fe_waste_t = float(sd.get("fe_waste_t", 0.0))
+        sim.fe_processed_t = float(sd.get("fe_processed_t", 0.0))
+        sim.fe_recovered_t = float(sd.get("fe_recovered_t", 0.0))
+        sim.fe_tailings_t = float(sd.get("fe_tailings_t", 0.0))
         sim.ore_processed_t = float(sd["ore_processed_t"])
         sim.gold_processed_g = float(sd["gold_processed_g"])
         sim.gold_recovered_g = float(sd["gold_recovered_g"])
@@ -418,6 +489,7 @@ def _restore_world(world: World, data: dict) -> None:
                 int(sd["active_pit_id"]),
                 int(sd["active_dump_id"]),
                 stockpile_id=int(sd["active_stockpile_id"]) if sd["active_stockpile_id"] is not None else None,
+                paf_dump_id=int(sd["active_paf_dump_id"]) if sd.get("active_paf_dump_id") is not None else None,
                 spawn_trucks=False,
             )
 
@@ -427,6 +499,10 @@ def _restore_world(world: World, data: dict) -> None:
                 id=int(td_tr["id"]),
                 payload_t=float(td_tr["payload_t"]),
                 gold_g=float(td_tr["gold_g"]),
+                cu_t=float(td_tr.get("cu_t", 0.0)),
+                fe_t=float(td_tr.get("fe_t", 0.0)),
+                paf_t=float(td_tr.get("paf_t", 0.0)),
+                domains={k: float(v) for k, v in td_tr.get("domains", {"overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0}).items()},
                 material=str(td_tr.get("material", "waste")),
                 loads=int(td_tr["loads"]),
                 queue_time_s=float(td_tr["queue_time_s"]),
