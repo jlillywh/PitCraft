@@ -100,3 +100,11 @@ Done (2026-12-18):
 - Processing routes & multi-metal ledger (`mine/plant.py`, `mine/terrain.py`, `mine/haulage.py`): `cil` (CIL/CIP gold mill), `heap_leach` (oxide heap leach, zero slurry tailings), `flotation` (sulfide concentrator), and `beneficiation` (iron crush-screen, 25% tailings reject) with domain-weighted recoveries, route-specific unit opex, multi-metal revenue, and exact per-element metal balances (`Au`, `Cu`, `Fe`).
 - PAF/ARD waste rock & lime neutralization (`mine/water.py`, `mine/haulage.py`, `mine/tools.py`, `[water]`): engineered `PAF Dump` (`propose_paf_dump` / `paf dump here`), 4-destination `assign PIT DUMP [SP] [PAF]` routing, 90% ARD reduction on encapsulated PAF dumps vs. unsegregated waste dumps, hydrated-lime neutralization (`0.74 kg/kg` CaCO3 eq, `$0.25/kg`), `ard treat on|off`, and closed waste-split + acidity balances.
 - Save/load (`mine/save.py`), blast dust plume VFX, and browser UI (`web/`): top-bar **Deposit** selector, **Plant** route selector with distinct 3D industrial silhouettes per route, **PAF Dump** toolbar tool & purple containment visuals, multi-commodity & PAF/ARD HUD stats, and lossless save/load round-trip across all Phase 8 state.
+
+## ✅ Phase 9 – Subsurface 3D orebody visualization
+Visualize the 3D ore model in place below ground using Three.js `MarchingCubes` smooth grade shells,
+`InstancedMesh` 5×5×5 m voxel blocks, interactive cross-section clipping slices, and 3D drillhole interpolation.
+
+Done (2026-12-18):
+- Subsurface engine (`mine/subsurface.py`, `GET /api/orebody`): masks `BlockModel` cells to unmined rock still in place (so excavating a pit visibly carves into the 3D orebody) and adds vectorized 3D anisotropic Inverse Distance Weighting (`IDW²`) resource estimation strictly from exploration drillholes (keeping `/api/state` and `/api/tick` leak-free).
+- Browser **Subsurface 3D** viewer (`web/`): Three.js `MarchingCubes` nested grade-shell isosurfaces + `THREE.InstancedMesh` block model, X-ray ground opacity & wireframe with unlocked underground camera orbit, WebGL `THREE.Plane` cross-section slicing (E–W / N–S / Depth), true-depth underground drillhole traces, Grade / Ore Domain / PAF–NAF color modes, and a live cutoff slider with real-time in-place tonnage, grade, and contained-metal calculations.

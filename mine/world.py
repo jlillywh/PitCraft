@@ -14,6 +14,7 @@ import threading
 from .config import load_config, merged
 from .haulage import MineSim
 from .layout import MineLayout
+from .subsurface import build_orebody_payload
 from .terrain import Terrain
 
 MAX_CLICKS = 10
@@ -123,6 +124,23 @@ class World:
                 "layout": self.sim.layout(),
                 **self.state(),
             }
+
+    def orebody(
+        self,
+        source: str = "true",
+        cutoff: float | None = None,
+        include_mined: bool = False,
+    ) -> dict:
+        """Return the 3D subsurface orebody payload (true block model or drillhole IDW)."""
+        with self.lock:
+            payload = build_orebody_payload(
+                self.sim,
+                source=source,
+                cutoff=cutoff,
+                include_mined=include_mined,
+            )
+            payload["scenario"] = self.scenario
+            return payload
 
 
 _world: World | None = None

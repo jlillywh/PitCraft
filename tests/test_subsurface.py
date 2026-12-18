@@ -1,0 +1,202 @@
+"""Tests for 3D subsurface orebody modelling, IDW drillhole interpolation, HTTP API, and browser UI."""
+import base64
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import django
+import numpy as np
+import pytest
+
+import mine.world as mw
+from mine import tools
+from mine.config import load_config, merged
+from mine.geology import DEPOSIT_PRESETS
+from mine.subsurface import (
+    build_orebody_payload,
+    in_place_block_mask,
+    interpolate_drillholes_idw,
+)
+from mine.world import World
+
+ROOT = Path(__file__).resolve().parent.parent
+APP_JS = ROOT / "web" / "static" / "web" / "js" / "app.js"
+APP_CSS = ROOT / "web" / "static" / "web" / "css" / "app.css"
+
+
+@pytest.fixture
+def bare_client(monkeypatch):
+    django.setup()
+    from django.test import Client
+
+    world = World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    monkeypatch.setattr(mw, "_world", world)
+    return Client(enforce_csrf_checks=False), world
+
+
+def test_in_place_mask_carves_out_mined_pit():
+    cfg = merged(load_config(), {"scenario": {"start": "demo"}})
+    world = World(cfg)
+    bm = world.sim.block_model
+
+    before = in_place_block_mask(bm, world.sim.terrain)
+    assert int((~before).sum()) == 0
+
+    # Dig the entire Phase 1 demo pit (80x60x15 m = 16x12x3 = 576 blocks)
+    world.sim.run_for(10 * 24 * 3600)
+    assert world.sim.pit.complete
+
+    after = in_place_block_mask(bm, world.sim.terrain)
+    mined_count = int((~after).sum())
+    assert mined_count == 16 * 12 * 3
+
+    p_in_place = build_orebody_payload(world.sim, source="true", include_mined=False)
+    p_all = build_orebody_payload(world.sim, source="true", include_mined=True)
+    assert p_in_place["summary"]["mined_blocks"] == mined_count
+    assert p_all["summary"]["in_place_blocks"] >= p_in_place["summary"]["in_place_blocks"]
+
+
+def test_idw_interpolation_zero_leak_and_converges_near_drillholes():
+    world = World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    bm = world.sim.block_model
+
+    # Before drilling: zero grade and zero support everywhere
+    g0, d0, p0, sup0 = interpolate_drillholes_idw(bm, [])
+    assert float(g0.max()) == 0.0
+    assert int(sup0.sum()) == 0
+
+    # Drill straight through Zone 1 centre
+    z1 = bm.zones[0]
+    res = tools.drill(world, x=z1.cx, y=z1.cy, depth_m=60.0)
+    assert res["ok"] is True
+
+    g1, d1, p1, sup1 = interpolate_drillholes_idw(bm, list(world.layout.drillholes.values()))
+    assert int(sup1.sum()) > 0
+
+    # Check interpolated grade at the zone centre closely tracks true sampled grade
+    ix = min(max(int(z1.cx / bm.block_xy), 0), bm.nx - 1)
+    jy = min(max(int(z1.cy / bm.block_xy), 0), bm.ny - 1)
+    kz = min(max(int(z1.depth_m / bm.block_z), 0), bm.nz - 1)
+    true_g = float(bm.grades_gt[kz, jy, ix])
+    assert sup1[kz, jy, ix]
+    assert g1[kz, jy, ix] == pytest.approx(true_g, rel=0.15)
+
+    # Blocks far outside search radius remain unsupported & zero (no wild extrapolation)
+    far_ix = bm.nx - 1 if ix < bm.nx // 2 else 0
+    far_jy = bm.ny - 1 if jy < bm.ny // 2 else 0
+    assert not sup1[kz, far_jy, far_ix]
+    assert float(g1[kz, far_jy, far_ix]) == 0.0
+
+
+@pytest.mark.parametrize("deposit", list(DEPOSIT_PRESETS.keys()))
+def test_orebody_payload_shapes_and_grade_tonnage_monotonicity(deposit):
+    cfg = merged(load_config(), {"scenario": {"start": "bare"}, "geology": {"deposit": deposit}})
+    world = World(cfg)
+    co = float(DEPOSIT_PRESETS[deposit]["default_cutoff"])
+
+    p_low = build_orebody_payload(world.sim, source="true", cutoff=co)
+    p_high = build_orebody_payload(world.sim, source="true", cutoff=co * 1.2)
+
+    n = p_low["nx"] * p_low["ny"] * p_low["nz"]
+    grades = np.frombuffer(base64.b64decode(p_low["grade_b64"]), dtype="<f4")
+    domains = np.frombuffer(base64.b64decode(p_low["domain_b64"]), dtype=np.uint8)
+    flags = np.frombuffer(base64.b64decode(p_low["flags_b64"]), dtype=np.uint8)
+    assert grades.size == n
+    assert domains.size == n
+    assert flags.size == n
+
+    assert p_low["summary"]["in_place_blocks"] > 0
+    assert p_low["summary"]["in_place_tonnes"] > 0.0
+    assert p_low["summary"]["in_place_metal"] > 0.0
+
+    # Higher cutoff -> fewer or equal tonnes, higher or equal average grade
+    assert p_high["summary"]["in_place_tonnes"] <= p_low["summary"]["in_place_tonnes"]
+    if p_high["summary"]["in_place_blocks"] > 0:
+        assert p_high["summary"]["in_place_avg_grade"] >= p_low["summary"]["in_place_avg_grade"]
+
+
+def test_http_api_orebody_and_state_secrecy(bare_client):
+    c, world = bare_client
+
+    # /api/state still never leaks hidden block model
+    st = c.get("/api/state").json()
+    assert "block_model" not in st
+    assert "grades_gt" not in st
+    assert "zones" not in st
+
+    # /api/orebody?source=true works
+    r_true = c.get("/api/orebody?source=true")
+    assert r_true.status_code == 200
+    d_true = r_true.json()
+    assert d_true["source"] == "true"
+    assert d_true["summary"]["in_place_blocks"] > 0
+
+    # /api/orebody?source=drilled returns 0 blocks before any drilling
+    r_d0 = c.get("/api/orebody?source=drilled")
+    assert r_d0.status_code == 200
+    d_d0 = r_d0.json()
+    assert d_d0["drillhole_count"] == 0
+    assert d_d0["summary"]["in_place_blocks"] == 0
+
+    # Drill one hole at Zone 1 and verify /api/orebody?source=drilled updates
+    z1 = world.sim.block_model.zones[0]
+    tools.drill(world, x=z1.cx, y=z1.cy, depth_m=55.0)
+    r_d1 = c.get("/api/orebody?source=drilled")
+    assert r_d1.status_code == 200
+    d_d1 = r_d1.json()
+    assert d_d1["drillhole_count"] == 1
+    assert d_d1["summary"]["in_place_blocks"] > 0
+
+    # Bad query params return 400
+    assert c.get("/api/orebody?source=bogus").status_code == 400
+    assert c.get("/api/orebody?cutoff=notanumber").status_code == 400
+
+
+def test_browser_subsurface_ui_and_js_syntax(bare_client):
+    c, _ = bare_client
+    html = c.get("/").content.decode("utf-8")
+    for elem_id in (
+        "btn-subsurface",
+        "subsurface-panel",
+        "sel-sub-source",
+        "sel-sub-mode",
+        "sel-sub-color",
+        "rng-sub-cutoff",
+        "rng-sub-opacity",
+        "rng-sub-slice-x",
+        "rng-sub-slice-y",
+        "rng-sub-slice-z",
+        "chk-sub-traces",
+        "chk-sub-wire",
+        "chk-sub-mined",
+        "sub-legend",
+        "sub-summary",
+    ):
+        assert f'id="{elem_id}"' in html
+
+    css = APP_CSS.read_text(encoding="utf-8")
+    assert "#subsurface-panel" in css
+    assert "#btn-subsurface" in css
+
+    js = APP_JS.read_text(encoding="utf-8")
+    for token in (
+        "MarchingCubes",
+        "InstancedMesh",
+        "localClippingEnabled",
+        "/api/orebody",
+        "buildMarchingCubesShell",
+        "buildSubsurfaceBlocks",
+        "setSubsurfaceOpen",
+    ):
+        assert token in js
+
+    node = shutil.which("node")
+    if node is not None:
+        proc = subprocess.run(
+            [node, "--input-type=module", "--check"],
+            stdin=APP_JS.open("rb"),
+            capture_output=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")

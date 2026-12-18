@@ -33,6 +33,7 @@
     </label>
     <button id="btn-drill" type="button" title="Drill an exploration hole at the last clicked point">Drill</button>
     <label class="toggle" title="Show or hide 3D drillhole sticks and assay labels"><input id="chk-drillholes" type="checkbox" checked> Drillholes</label>
+    <button id="btn-subsurface" type="button" title="Visualize the 3D subsurface orebody in place (blocks, smooth grade shells, cross-sections)">Subsurface 3D</button>
     <button id="btn-blast" type="button" title="Blast the next shot of in-situ rock">Blast</button>
     <label class="toggle"><input id="chk-autoblast" type="checkbox" checked> Auto-blast</label>
     <label>Deposit
@@ -67,6 +68,74 @@
       <button id="btn-load-go" type="button">Load</button>
       <button id="btn-save-close" type="button">Close</button>
     </div>
+  </section>
+
+  <section id="subsurface-panel" class="panel" hidden aria-label="Subsurface 3D Orebody Controls">
+    <div class="sub-header">
+      <h2>Subsurface 3D Orebody</h2>
+      <button id="btn-sub-close" type="button" title="Close subsurface 3D view">×</button>
+    </div>
+    <div class="sub-row">
+      <label for="sel-sub-source">Model</label>
+      <select id="sel-sub-source">
+        <option value="true" selected>True Model (X-Ray)</option>
+        <option value="drilled">Drilled Estimate (3D IDW)</option>
+      </select>
+    </div>
+    <div class="sub-row">
+      <label for="sel-sub-mode">Display</label>
+      <select id="sel-sub-mode">
+        <option value="shell_blocks" selected>Grade Shell + Blocks</option>
+        <option value="shell">Grade Shell (Smooth)</option>
+        <option value="blocks">Block Model (Voxels)</option>
+      </select>
+    </div>
+    <div class="sub-row">
+      <label for="sel-sub-color">Color by</label>
+      <select id="sel-sub-color">
+        <option value="grade" selected>Grade</option>
+        <option value="domain">Ore Domain</option>
+        <option value="paf">PAF / NAF Geochem</option>
+      </select>
+    </div>
+    <div class="sub-slider">
+      <div class="sub-slider-head"><span>Cutoff</span><span id="val-sub-cutoff">0.80 g/t</span></div>
+      <input id="rng-sub-cutoff" type="range" min="0" max="4" step="0.05" value="0.8">
+    </div>
+    <div class="sub-slider">
+      <div class="sub-slider-head"><span>Ground opacity</span><span id="val-sub-opacity">30%</span></div>
+      <input id="rng-sub-opacity" type="range" min="0.08" max="1" step="0.02" value="0.30">
+    </div>
+    <hr class="opt-sep">
+    <div class="sub-slider">
+      <div class="sub-slider-head"><span>E–W Slice (X)</span><span id="val-sub-sx">500 m</span></div>
+      <input id="rng-sub-slice-x" type="range" min="10" max="500" step="5" value="500">
+    </div>
+    <div class="sub-slider">
+      <div class="sub-slider-head"><span>N–S Slice (Y)</span><span id="val-sub-sy">400 m</span></div>
+      <input id="rng-sub-slice-y" type="range" min="10" max="400" step="5" value="400">
+    </div>
+    <div class="sub-slider">
+      <div class="sub-slider-head"><span>Depth Cut (Z)</span><span id="val-sub-sz">0 m</span></div>
+      <input id="rng-sub-slice-z" type="range" min="0" max="95" step="5" value="0">
+    </div>
+    <div class="sub-checks">
+      <label class="toggle"><input id="chk-sub-traces" type="checkbox" checked> Downhole traces</label>
+      <label class="toggle"><input id="chk-sub-wire" type="checkbox"> Ground wireframe</label>
+      <label class="toggle"><input id="chk-sub-mined" type="checkbox"> Include mined rock</label>
+    </div>
+    <div class="opt-actions">
+      <button id="btn-sub-refresh" type="button">Refresh</button>
+      <button id="btn-sub-reset" type="button">Reset slices</button>
+    </div>
+    <div id="sub-legend"></div>
+    <dl id="sub-summary">
+      <dt>In-place ore</dt><dd id="sub-tonnes">–</dd>
+      <dt>Avg grade</dt><dd id="sub-grade">–</dd>
+      <dt>Contained metal</dt><dd id="sub-metal">–</dd>
+      <dt>PAF share</dt><dd id="sub-paf">–</dd>
+    </dl>
+    <div id="sub-note" class="muted"></div>
   </section>
 
   <aside id="toolbar" class="panel" aria-label="Map tools">

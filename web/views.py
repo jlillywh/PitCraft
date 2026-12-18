@@ -22,6 +22,25 @@ def api_state(request):
     return JsonResponse(get_world().full_state())
 
 
+@require_GET
+def api_orebody(request):
+    """Subsurface 3D orebody grid (true block model or drillhole IDW estimate)."""
+    source = request.GET.get("source", "true")
+    raw_cutoff = request.GET.get("cutoff")
+    cutoff = None
+    if raw_cutoff not in (None, ""):
+        try:
+            cutoff = float(raw_cutoff)
+        except ValueError:
+            return HttpResponseBadRequest("cutoff must be a number")
+    include_mined = str(request.GET.get("include_mined", "0")).lower() in ("1", "true", "yes")
+    try:
+        payload = get_world().orebody(source=source, cutoff=cutoff, include_mined=include_mined)
+    except ValueError as e:
+        return HttpResponseBadRequest(str(e))
+    return JsonResponse(payload)
+
+
 @require_POST
 def api_tick(request):
     """Advance by real elapsed seconds (scaled by speed) and return changes."""

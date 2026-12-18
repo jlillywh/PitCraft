@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 100;
@@ -28,6 +29,7 @@ async function post(url, body) {
 const view = $('view');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.localClippingEnabled = true;
 view.appendChild(renderer.domElement);
 
 const labelRenderer = new CSS2DRenderer();
@@ -73,6 +75,30 @@ const S = {
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null,
   simTime: 0, passTime: 30,
+  sub: {
+    open: false,
+    source: 'true',
+    mode: 'shell_blocks',
+    colorBy: 'grade',
+    cutoff: null,
+    groundOpacity: 0.30,
+    wireframe: false,
+    sliceX: 500,
+    sliceY: 400,
+    sliceZ: 0,
+    showTraces: true,
+    includeMined: false,
+    data: null,
+    group: null,
+    planes: [
+      new THREE.Plane(new THREE.Vector3(-1, 0, 0), 500),
+      new THREE.Plane(new THREE.Vector3(0, 0, 1), 400),
+      new THREE.Plane(new THREE.Vector3(0, -1, 0), 100),
+    ],
+    fetching: false,
+    lastDrillCount: -1,
+    lastPitRemoved: -1,
+  },
 };
 const toV = (x, y, z) => new THREE.Vector3(x, z - S.zRef, -y);
 
@@ -96,6 +122,13 @@ function decodeFloat32(b64) {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new Float32Array(bytes.buffer);
+}
+
+function decodeUint8(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
 }
 
 function isInRects(k, rects) {
@@ -198,6 +231,7 @@ function buildTerrain(t) {
   geo.computeVertexNormals();
   S.terrain = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
   scene.add(S.terrain);
+  applyTerrainSubsurfaceStyle();
 }
 
 function applyTerrainDiff(diff) {
@@ -696,6 +730,428 @@ function updateDrillholes(drillholes) {
   S.drillholesGroup = g;
 }
 
+// ---------------------------------------------------------------- subsurface 3D orebody
+const SUB_DOMAIN_HEX = [0xa8a29e, 0xf59e0b, 0x14b8a6, 0xa855f7];
+const SUB_GRADE_STOPS = [
+  [0.0, [0.18, 0.83, 0.75]],   // teal (cutoff)
+  [0.33, [0.98, 0.80, 0.08]],  // gold yellow
+  [0.66, [0.98, 0.45, 0.09]],  // vivid orange
+  [1.0, [0.94, 0.25, 0.30]],   // crimson bonanza core
+];
+
+function applyTerrainSubsurfaceStyle() {
+  const open = S.sub.open;
+  controls.maxPolarAngle = open ? (Math.PI - 0.05) : (Math.PI / 2 - 0.03);
+  if (!S.terrain) return;
+  const mat = S.terrain.material;
+  const op = open ? S.sub.groundOpacity : 1.0;
+  mat.transparent = open && op < 0.99;
+  mat.opacity = op;
+  mat.wireframe = open && S.sub.wireframe;
+  mat.side = open ? THREE.DoubleSide : THREE.FrontSide;
+  mat.depthWrite = !(open && op < 0.99);
+  mat.needsUpdate = true;
+}
+
+function updateSubsurfaceClipPlanes() {
+  const d = S.sub.data;
+  const zTop = d ? d.ground_elevation_m : S.zRef;
+  const zRef = d ? d.z_ref : S.zRef;
+  S.sub.planes[0].set(new THREE.Vector3(-1, 0, 0), S.sub.sliceX + 0.05);
+  S.sub.planes[1].set(new THREE.Vector3(0, 0, 1), S.sub.sliceY + 0.05);
+  const zBuf = S.sub.sliceZ <= 0.01 ? 8.0 : 0.05;
+  S.sub.planes[2].set(new THREE.Vector3(0, -1, 0), (zTop - zRef) - S.sub.sliceZ + zBuf);
+}
+
+function gradeToColor(val, minG, maxG, out) {
+  const span = Math.max(maxG - minG, 1e-6);
+  const t = Math.min(1, Math.max(0, (val - minG) / span));
+  for (let i = 0; i < SUB_GRADE_STOPS.length - 1; i++) {
+    const [t0, c0] = SUB_GRADE_STOPS[i];
+    const [t1, c1] = SUB_GRADE_STOPS[i + 1];
+    if (t <= t1 || i === SUB_GRADE_STOPS.length - 2) {
+      const f = (t - t0) / Math.max(t1 - t0, 1e-6);
+      out.setRGB(
+        c0[0] + (c1[0] - c0[0]) * f,
+        c0[1] + (c1[1] - c0[1]) * f,
+        c0[2] + (c1[2] - c0[2]) * f
+      );
+      return out;
+    }
+  }
+  return out.setRGB(0.94, 0.25, 0.30);
+}
+
+function sampleTrilinear(grades, nx, ny, nz, fx, fy, fz) {
+  const x0 = Math.floor(fx), y0 = Math.floor(fy), z0 = Math.floor(fz);
+  const tx = fx - x0, ty = fy - y0, tz = fz - z0;
+  const ix0 = Math.min(Math.max(x0, 0), nx - 1);
+  const ix1 = Math.min(Math.max(x0 + 1, 0), nx - 1);
+  const iy0 = Math.min(Math.max(y0, 0), ny - 1);
+  const iy1 = Math.min(Math.max(y0 + 1, 0), ny - 1);
+  const iz0 = Math.min(Math.max(z0, 0), nz - 1);
+  const iz1 = Math.min(Math.max(z0 + 1, 0), nz - 1);
+  const strideZ = ny * nx;
+  const g000 = grades[iz0 * strideZ + iy0 * nx + ix0];
+  const g100 = grades[iz0 * strideZ + iy0 * nx + ix1];
+  const g010 = grades[iz0 * strideZ + iy1 * nx + ix0];
+  const g110 = grades[iz0 * strideZ + iy1 * nx + ix1];
+  const g001 = grades[iz1 * strideZ + iy0 * nx + ix0];
+  const g101 = grades[iz1 * strideZ + iy0 * nx + ix1];
+  const g011 = grades[iz1 * strideZ + iy1 * nx + ix0];
+  const g111 = grades[iz1 * strideZ + iy1 * nx + ix1];
+  const c00 = g000 + (g100 - g000) * tx;
+  const c10 = g010 + (g110 - g010) * tx;
+  const c01 = g001 + (g101 - g001) * tx;
+  const c11 = g011 + (g111 - g011) * tx;
+  const c0 = c00 + (c10 - c00) * ty;
+  const c1 = c01 + (c11 - c01) * ty;
+  return c0 + (c1 - c0) * tz;
+}
+
+function buildMarchingCubesShell(data, isolationVal, colorHex, opacity, planes) {
+  const res = 40;
+  const mat = new THREE.MeshPhongMaterial({
+    color: colorHex,
+    shininess: 35,
+    transparent: opacity < 0.99,
+    opacity,
+    side: THREE.DoubleSide,
+    depthWrite: opacity >= 0.8,
+    clippingPlanes: planes,
+  });
+  const mc = new MarchingCubes(res, mat, false, false, 70000);
+  mc.isolation = isolationVal;
+  mc.field.fill(0);
+
+  const { grades, nx, ny, nz, width_m: W, length_m: L, max_depth_m: D, ground_elevation_m: zTop, z_ref: zRef } = data;
+  const inner = res - 3;
+  const size2 = res * res;
+  for (let gz = 1; gz < res - 1; gz++) {
+    const v = (gz - 1) / inner;         // 0 at north (Z = -L, y = L), 1 at south (Z = 0, y = 0)
+    const fy = (1 - v) * ny - 0.5;
+    const zOff = gz * size2;
+    for (let gy = 1; gy < res - 1; gy++) {
+      const w = (gy - 1) / inner;       // 0 at bottom (depth = D), 1 at surface (depth = 0)
+      const fz = (1 - w) * nz - 0.5;
+      const yOff = zOff + gy * res;
+      for (let gx = 1; gx < res - 1; gx++) {
+        const u = (gx - 1) / inner;     // 0 at west (x = 0), 1 at east (x = W)
+        const fx = u * nx - 0.5;
+        mc.field[yOff + gx] = sampleTrilinear(grades, nx, ny, nz, fx, fy, fz);
+      }
+    }
+  }
+
+  // Exact mapping of MarchingCubes interior indices [1 .. res-2] onto mine bounds [0,W] x [zTop-D,zTop] x [-L,0]
+  const cLocal = -1 / res;
+  const sLocal = 2 - 6 / res;
+  mc.scale.set(W / sLocal, D / sLocal, L / sLocal);
+  mc.position.set(
+    W * 0.5 - cLocal * (W / sLocal),
+    (zTop - zRef - D * 0.5) - cLocal * (D / sLocal),
+    -L * 0.5 - cLocal * (L / sLocal)
+  );
+  mc.update();
+  return mc;
+}
+
+function buildSubsurfaceBlocks(data, cutoff, colorBy, planes) {
+  const { grades, domains, flags, nx, ny, nz, block_xy: bxy, block_z: bz, ground_elevation_m: zTop, z_ref: zRef } = data;
+  const strideZ = ny * nx;
+  const total = grades.length;
+
+  // First pass: count matching blocks so we can allocate an exact InstancedMesh (capped for WebGL smoothness)
+  let matchCount = 0;
+  for (let idx = 0; idx < total; idx++) {
+    if (grades[idx] >= cutoff - 1e-6 && (flags[idx] & 4)) matchCount++;
+  }
+  if (!matchCount) return null;
+
+  const MAX_INST = 24000;
+  const step = matchCount > MAX_INST ? Math.ceil(matchCount / MAX_INST) : 1;
+  const renderCount = Math.ceil(matchCount / step);
+
+  const geo = new THREE.BoxGeometry(bxy * 0.94, bz * 0.94, bxy * 0.94);
+  const mat = new THREE.MeshLambertMaterial({
+    color: 0xffffff,
+    clippingPlanes: planes,
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, renderCount);
+  const dummy = new THREE.Matrix4();
+  const color = new THREE.Color();
+  const maxG = Math.max(data.max_grade, cutoff + 0.1);
+
+  let seen = 0;
+  let outIdx = 0;
+  for (let kz = 0; kz < nz; kz++) {
+    const wy = (zTop - (kz + 0.5) * bz) - zRef;
+    const zOff = kz * strideZ;
+    for (let jy = 0; jy < ny; jy++) {
+      const wz = -((jy + 0.5) * bxy);
+      const yOff = zOff + jy * nx;
+      for (let ix = 0; ix < nx; ix++) {
+        const idx = yOff + ix;
+        const g = grades[idx];
+        if (g < cutoff - 1e-6 || !(flags[idx] & 4)) continue;
+        if (seen++ % step !== 0) continue;
+        if (outIdx >= renderCount) break;
+        const wx = (ix + 0.5) * bxy;
+        dummy.makeTranslation(wx, wy, wz);
+        mesh.setMatrixAt(outIdx, dummy);
+        if (colorBy === 'domain') {
+          color.setHex(SUB_DOMAIN_HEX[domains[idx]] ?? 0xa8a29e);
+        } else if (colorBy === 'paf') {
+          color.setHex((flags[idx] & 2) ? 0xc026d3 : 0x22c55e);
+        } else {
+          gradeToColor(g, cutoff, maxG, color);
+        }
+        mesh.setColorAt(outIdx, color);
+        outIdx++;
+      }
+    }
+  }
+  mesh.count = outIdx;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  return mesh;
+}
+
+function buildSubsurfaceBoxAndTraces(data, colorBy, cutoff, planes) {
+  const g = new THREE.Group();
+  const { width_m: W, length_m: L, max_depth_m: D, ground_elevation_m: zTop, z_ref: zRef } = data;
+  const yTop = zTop - zRef;
+  const yBot = yTop - D;
+
+  // Subsurface depth wireframe bounding box
+  const boxGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(W, D, L));
+  const boxMat = new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.45 });
+  const box = new THREE.LineSegments(boxGeo, boxMat);
+  box.position.set(W / 2, (yTop + yBot) / 2, -L / 2);
+  g.add(box);
+
+  // Depth ticks along SW corner vertical edge
+  for (let d = 25; d <= D; d += 25) {
+    const tick = label(`-${d} m`, 'label label-dh');
+    tick.position.set(-8, yTop - d, 4);
+    g.add(tick);
+  }
+
+  // True-depth downhole drillhole traces extending straight down into the orebody
+  const drillholes = S.lastLayout?.drillholes || [];
+  if (S.sub.showTraces && drillholes.length) {
+    const maxG = Math.max(data.max_grade, cutoff + 0.1);
+    const col = new THREE.Color();
+    const domMap = { overburden: 0, oxide: 1, transition: 2, sulfide: 3 };
+    for (const dh of drillholes) {
+      const intervals = Array.isArray(dh.intervals) ? dh.intervals : [];
+      const collarZ = Number(dh.collar_z ?? zTop);
+      for (const iv of intervals) {
+        const len = Math.max(0.2, Number(iv.to_m) - Number(iv.from_m));
+        const zMid = collarZ - 0.5 * (Number(iv.from_m) + Number(iv.to_m));
+        const gr = Number(iv.grade_gt || 0);
+        const isOre = gr >= cutoff - 1e-6;
+        if (colorBy === 'domain') {
+          col.setHex(SUB_DOMAIN_HEX[domMap[iv.domain] ?? 0]);
+        } else if (colorBy === 'paf') {
+          col.setHex(iv.paf ? 0xc026d3 : 0x22c55e);
+        } else if (isOre) {
+          gradeToColor(gr, cutoff, maxG, col);
+        } else {
+          col.setHex(0x64748b);
+        }
+        const radius = isOre ? 1.35 : 0.65;
+        const seg = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius, radius, len, 8),
+          new THREE.MeshLambertMaterial({ color: col.getHex(), clippingPlanes: planes })
+        );
+        seg.position.copy(toV(dh.x, dh.y, zMid));
+        g.add(seg);
+      }
+    }
+  }
+  return g;
+}
+
+function updateSubsurfaceLegend(data, cutoff, colorBy) {
+  const el = $('sub-legend');
+  if (!el || !data) return;
+  if (colorBy === 'domain') {
+    el.innerHTML = '<div class="legend-swatches">' +
+      '<span class="legend-swatch"><span class="legend-dot" style="background:#a8a29e"></span>Overburden</span>' +
+      '<span class="legend-swatch"><span class="legend-dot" style="background:#f59e0b"></span>Oxide</span>' +
+      '<span class="legend-swatch"><span class="legend-dot" style="background:#14b8a6"></span>Transition</span>' +
+      '<span class="legend-swatch"><span class="legend-dot" style="background:#a855f7"></span>Sulfide</span>' +
+      '</div>';
+  } else if (colorBy === 'paf') {
+    el.innerHTML = '<div class="legend-swatches">' +
+      '<span class="legend-swatch"><span class="legend-dot" style="background:#22c55e"></span>NAF (non-acid)</span>' +
+      '<span class="legend-swatch"><span class="legend-dot" style="background:#c026d3"></span>PAF (sulfide ARD)</span>' +
+      '</div>';
+  } else {
+    const unit = data.unit || 'g/t';
+    const mid = (cutoff + data.max_grade) * 0.5;
+    el.innerHTML = `<div class="legend-bar"></div><div class="legend-ticks">` +
+      `<span>${cutoff.toFixed(2)} ${unit}</span>` +
+      `<span>${mid.toFixed(2)}</span>` +
+      `<span>${data.max_grade.toFixed(2)}</span></div>`;
+  }
+}
+
+function updateSubsurfaceSummary(data, cutoff) {
+  if (!data) return;
+  const { grades, flags, block_tonnes: bt, primary_element: pe, deposit } = data;
+  let blocks = 0;
+  let gradeSum = 0;
+  let pafBlocks = 0;
+  for (let i = 0; i < grades.length; i++) {
+    const g = grades[i];
+    if (g >= cutoff - 1e-6 && (flags[i] & 4)) {
+      blocks++;
+      gradeSum += g;
+      if (flags[i] & 2) pafBlocks++;
+    }
+  }
+  const tonnes = blocks * bt;
+  const avg = blocks > 0 ? gradeSum / blocks : 0;
+  const pafPct = blocks > 0 ? (100 * pafBlocks / blocks) : 0;
+  let metalTxt = '–';
+  if (blocks > 0) {
+    if (pe === 'Au') {
+      const oz = (tonnes * avg) / 31.1034768;
+      metalTxt = `${fmt(oz, 0)} ${deposit === 'gold' ? 'oz Au' : 'oz AuEq'}`;
+    } else if (pe === 'Cu') {
+      metalTxt = `${fmt(tonnes * avg / 100, 0)} t Cu`;
+    } else {
+      metalTxt = `${fmt(tonnes * avg / 100, 0)} t Fe`;
+    }
+  }
+  const dec = pe === 'Fe' ? 1 : 2;
+  $('sub-tonnes').textContent = blocks ? `${fmt(tonnes)} t (${fmt(blocks)} blk)` : '0 t';
+  $('sub-grade').textContent = blocks ? `${avg.toFixed(dec)} ${data.unit}` : '–';
+  $('sub-metal').textContent = metalTxt;
+  $('sub-paf').textContent = blocks ? `${pafPct.toFixed(0)}%` : '–';
+
+  const note = $('sub-note');
+  if (note) {
+    if (data.source === 'drilled' && data.drillhole_count === 0) {
+      note.textContent = 'No drillholes yet. Drill exploration holes to build a 3D IDW estimate, or switch to True Model (X-Ray).';
+    } else if (data.source === 'drilled') {
+      note.textContent = `3D IDW estimate interpolated from ${data.drillhole_count} drillhole${data.drillhole_count === 1 ? '' : 's'}. Orbit freely below ground.`;
+    } else {
+      note.textContent = `${data.deposit_label} block model (${data.nx}×${data.ny}×${data.nz}). Orbit freely below ground or drag slices.`;
+    }
+  }
+}
+
+function clearSubsurfaceMeshes() {
+  if (S.sub.group) {
+    removeGroup(S.sub.group);
+    S.sub.group = null;
+  }
+}
+
+function rebuildSubsurfaceMeshes() {
+  clearSubsurfaceMeshes();
+  if (!S.sub.open || !S.sub.data) return;
+  const d = S.sub.data;
+  const cutoff = S.sub.cutoff != null ? S.sub.cutoff : d.cutoff;
+  updateSubsurfaceClipPlanes();
+
+  const g = new THREE.Group();
+  const mode = S.sub.mode;
+  const colorBy = S.sub.colorBy;
+  const planes = S.sub.planes;
+
+  const shellHue = d.deposit === 'copper'
+    ? [0x2dd4bf, 0x0ea5e9]
+    : (d.deposit === 'iron' ? [0xf97316, 0xdc2626] : [0xfacc15, 0xf97316]);
+
+  const iso = cutoff > 0 ? cutoff : Math.max(0.01, d.cutoff * 0.25);
+  if (mode === 'shell' || mode === 'shell_blocks') {
+    const outerOp = mode === 'shell' ? 0.38 : 0.22;
+    g.add(buildMarchingCubesShell(d, iso, shellHue[0], outerOp, planes));
+    if (mode === 'shell') {
+      const highIso = iso + 0.45 * Math.max(d.max_grade - iso, 0.1);
+      if (highIso < d.max_grade * 0.98) {
+        g.add(buildMarchingCubesShell(d, highIso, shellHue[1], 0.86, planes));
+      }
+    }
+  }
+  if (mode === 'blocks' || mode === 'shell_blocks') {
+    const blocksMesh = buildSubsurfaceBlocks(d, cutoff, colorBy, planes);
+    if (blocksMesh) g.add(blocksMesh);
+  }
+  g.add(buildSubsurfaceBoxAndTraces(d, colorBy, cutoff, planes));
+
+  scene.add(g);
+  S.sub.group = g;
+  updateSubsurfaceLegend(d, cutoff, colorBy);
+  updateSubsurfaceSummary(d, cutoff);
+}
+
+async function fetchSubsurfaceOrebody({ preserveCutoff = false } = {}) {
+  if (!S.sub.open || S.sub.fetching) return;
+  S.sub.fetching = true;
+  try {
+    const qs = new URLSearchParams({
+      source: S.sub.source,
+      include_mined: S.sub.includeMined ? '1' : '0',
+    });
+    const r = await fetch(`/api/orebody?${qs.toString()}`);
+    if (!r.ok) throw new Error(`/api/orebody: HTTP ${r.status}`);
+    const payload = await r.json();
+    payload.grades = decodeFloat32(payload.grade_b64);
+    payload.domains = decodeUint8(payload.domain_b64);
+    payload.flags = decodeUint8(payload.flags_b64);
+    S.sub.data = payload;
+    S.sub.lastDrillCount = payload.drillhole_count;
+
+    // Configure slider ranges for the active deposit & map bounds
+    const maxG = Math.max(payload.max_grade, payload.cutoff * 1.5, 0.5);
+    const step = maxG >= 20 ? 1.0 : (maxG >= 2 ? 0.05 : 0.02);
+    const rngCo = $('rng-sub-cutoff');
+    if (rngCo) {
+      rngCo.min = '0';
+      rngCo.max = maxG.toFixed(2);
+      rngCo.step = String(step);
+    }
+    if (!preserveCutoff || S.sub.cutoff == null || S.sub.cutoff > maxG) {
+      S.sub.cutoff = payload.cutoff;
+    }
+    if (rngCo) rngCo.value = String(S.sub.cutoff);
+    const valCo = $('val-sub-cutoff');
+    if (valCo) valCo.textContent = `${Number(S.sub.cutoff).toFixed(payload.primary_element === 'Fe' ? 1 : 2)} ${payload.unit}`;
+
+    const rngX = $('rng-sub-slice-x');
+    const rngY = $('rng-sub-slice-y');
+    const rngZ = $('rng-sub-slice-z');
+    if (rngX) { rngX.max = String(payload.width_m); if (S.sub.sliceX > payload.width_m) S.sub.sliceX = payload.width_m; rngX.value = String(S.sub.sliceX); }
+    if (rngY) { rngY.max = String(payload.length_m); if (S.sub.sliceY > payload.length_m) S.sub.sliceY = payload.length_m; rngY.value = String(S.sub.sliceY); }
+    if (rngZ) { rngZ.max = String(Math.max(5, payload.max_depth_m - 5)); rngZ.value = String(S.sub.sliceZ); }
+
+    rebuildSubsurfaceMeshes();
+  } catch (e) {
+    log(`Subsurface load failed: ${e.message}`);
+  } finally {
+    S.sub.fetching = false;
+  }
+}
+
+function setSubsurfaceOpen(open) {
+  S.sub.open = Boolean(open);
+  const panel = $('subsurface-panel');
+  const btn = $('btn-subsurface');
+  if (panel) panel.hidden = !S.sub.open;
+  if (btn) btn.classList.toggle('active', S.sub.open);
+  applyTerrainSubsurfaceStyle();
+  if (S.sub.open) {
+    fetchSubsurfaceOrebody({ preserveCutoff: false });
+  } else {
+    clearSubsurfaceMeshes();
+  }
+}
+
 function updateLayout(layout) {
   if (!layout) return;
   S.lastLayout = layout;
@@ -1147,6 +1603,74 @@ $('chk-drillholes')?.addEventListener('change', (e) => {
   S.showDrillholes = Boolean(e.target.checked);
   S.drillholesKey = '';
   updateDrillholes(S.lastLayout?.drillholes || []);
+});
+$('btn-subsurface')?.addEventListener('click', () => setSubsurfaceOpen(!S.sub.open));
+$('btn-sub-close')?.addEventListener('click', () => setSubsurfaceOpen(false));
+$('sel-sub-source')?.addEventListener('change', (e) => {
+  S.sub.source = e.target.value;
+  fetchSubsurfaceOrebody({ preserveCutoff: true });
+});
+$('sel-sub-mode')?.addEventListener('change', (e) => {
+  S.sub.mode = e.target.value;
+  rebuildSubsurfaceMeshes();
+});
+$('sel-sub-color')?.addEventListener('change', (e) => {
+  S.sub.colorBy = e.target.value;
+  rebuildSubsurfaceMeshes();
+});
+$('rng-sub-cutoff')?.addEventListener('input', (e) => {
+  S.sub.cutoff = Number(e.target.value);
+  const d = S.sub.data;
+  const dec = d && d.primary_element === 'Fe' ? 1 : 2;
+  const unit = d ? d.unit : S.gradeUnit;
+  if ($('val-sub-cutoff')) $('val-sub-cutoff').textContent = `${S.sub.cutoff.toFixed(dec)} ${unit}`;
+  rebuildSubsurfaceMeshes();
+});
+$('rng-sub-opacity')?.addEventListener('input', (e) => {
+  S.sub.groundOpacity = Number(e.target.value);
+  if ($('val-sub-opacity')) $('val-sub-opacity').textContent = `${Math.round(S.sub.groundOpacity * 100)}%`;
+  applyTerrainSubsurfaceStyle();
+});
+$('rng-sub-slice-x')?.addEventListener('input', (e) => {
+  S.sub.sliceX = Number(e.target.value);
+  if ($('val-sub-sx')) $('val-sub-sx').textContent = `${S.sub.sliceX} m`;
+  updateSubsurfaceClipPlanes();
+});
+$('rng-sub-slice-y')?.addEventListener('input', (e) => {
+  S.sub.sliceY = Number(e.target.value);
+  if ($('val-sub-sy')) $('val-sub-sy').textContent = `${S.sub.sliceY} m`;
+  updateSubsurfaceClipPlanes();
+});
+$('rng-sub-slice-z')?.addEventListener('input', (e) => {
+  S.sub.sliceZ = Number(e.target.value);
+  if ($('val-sub-sz')) $('val-sub-sz').textContent = `${S.sub.sliceZ} m`;
+  updateSubsurfaceClipPlanes();
+});
+$('chk-sub-traces')?.addEventListener('change', (e) => {
+  S.sub.showTraces = Boolean(e.target.checked);
+  rebuildSubsurfaceMeshes();
+});
+$('chk-sub-wire')?.addEventListener('change', (e) => {
+  S.sub.wireframe = Boolean(e.target.checked);
+  applyTerrainSubsurfaceStyle();
+});
+$('chk-sub-mined')?.addEventListener('change', (e) => {
+  S.sub.includeMined = Boolean(e.target.checked);
+  fetchSubsurfaceOrebody({ preserveCutoff: true });
+});
+$('btn-sub-refresh')?.addEventListener('click', () => fetchSubsurfaceOrebody({ preserveCutoff: true }));
+$('btn-sub-reset')?.addEventListener('click', () => {
+  const d = S.sub.data;
+  S.sub.sliceX = d ? d.width_m : 500;
+  S.sub.sliceY = d ? d.length_m : 400;
+  S.sub.sliceZ = 0;
+  if ($('rng-sub-slice-x')) $('rng-sub-slice-x').value = String(S.sub.sliceX);
+  if ($('rng-sub-slice-y')) $('rng-sub-slice-y').value = String(S.sub.sliceY);
+  if ($('rng-sub-slice-z')) $('rng-sub-slice-z').value = '0';
+  if ($('val-sub-sx')) $('val-sub-sx').textContent = `${S.sub.sliceX} m`;
+  if ($('val-sub-sy')) $('val-sub-sy').textContent = `${S.sub.sliceY} m`;
+  if ($('val-sub-sz')) $('val-sub-sz').textContent = '0 m';
+  updateSubsurfaceClipPlanes();
 });
 $('btn-blast').addEventListener('click', () => command('blast'));
 $('chk-autoblast').addEventListener('change', async (e) => {
@@ -1766,6 +2290,10 @@ async function loadFull() {
   setTargets(full);
   updateHud(full);
   S.simTime = full.time;
+  S.sub.lastPitRemoved = Number(full.stats?.pit_removed_bank_m3 || 0);
+  if (S.sub.open) {
+    fetchSubsurfaceOrebody({ preserveCutoff: false });
+  }
   if (first) {
     // Frame built pits/dumps, or the centre of the terrain on a bare start.
     const rects = [...(full.layout.pits || []), ...(full.layout.dumps || [])].map((o) => o.rect);
@@ -1803,6 +2331,19 @@ async function poll() {
       setTargets(state);
       updateHud(state);
       S.simTime = state.time;
+      if (S.sub.open) {
+        const dhCount = Array.isArray(state.layout?.drillholes) ? state.layout.drillholes.length : 0;
+        const pitRem = Number(state.stats?.pit_removed_bank_m3 || 0);
+        if (S.sub.source === 'drilled' && dhCount !== S.sub.lastDrillCount) {
+          fetchSubsurfaceOrebody({ preserveCutoff: true });
+        } else if (!S.sub.includeMined && Math.abs(pitRem - S.sub.lastPitRemoved) >= 5000) {
+          S.sub.lastPitRemoved = pitRem;
+          fetchSubsurfaceOrebody({ preserveCutoff: true });
+        } else if (S.sub.source === 'true' && S.sub.showTraces && dhCount !== S.sub.lastDrillCount) {
+          S.sub.lastDrillCount = dhCount;
+          rebuildSubsurfaceMeshes();
+        }
+      }
     }
   } catch (e) {
     console.warn(e);
@@ -1833,7 +2374,7 @@ function animate() {
   requestAnimationFrame(animate);
 }
 
-log('Welcome to PitCraft (Phase 7). Switch Flat/Valley DEM, draw tools on the left, speak with Voice, or ask the AI in plain English.');
+log('Welcome to PitCraft. Pick a deposit preset, click Subsurface 3D to inspect the orebody in place, draw tools on the left, or ask the AI.');
 await loadFull();
 lastPoll = performance.now();
 poll();
