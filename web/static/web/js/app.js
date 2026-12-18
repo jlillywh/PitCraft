@@ -60,7 +60,7 @@ resize();
 
 // ---------------------------------------------------------------- state
 const S = {
-  scenario: null, zRef: 0, nx: 0, ny: 0, cell: 1,
+  scenario: null, zRef: 0, zMaxOrig: 0, nx: 0, ny: 0, cell: 1,
   heights: null, original: null, blasted: null, noise: null,
   terrain: null, layout: null, layoutKey: '', lastLayout: null,
   orePadRects: [], tsfRects: [], cutoffGrade: 0.8,
@@ -80,11 +80,19 @@ function heightAt(x, y) {
 }
 
 // ---------------------------------------------------------------- terrain
-const GROUND = [0.47, 0.55, 0.31], ROCK_TOP = [0.66, 0.55, 0.42], ROCK_DEEP = [0.40, 0.38, 0.37];
+const GROUND = [0.47, 0.55, 0.31], GROUND_HIGH = [0.60, 0.58, 0.38];
+const ROCK_TOP = [0.66, 0.55, 0.42], ROCK_DEEP = [0.40, 0.38, 0.37];
 const BLASTED = [0.84, 0.62, 0.36];
 const WASTE = [0.58, 0.52, 0.46];
 const ORE_PILE = [0.78, 0.65, 0.28];
 const TAILINGS = [0.73, 0.71, 0.65];
+
+function decodeFloat32(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Float32Array(bytes.buffer);
+}
 
 function isInRects(k, rects) {
   if (!rects.length) return false;
@@ -115,7 +123,13 @@ function colourVertex(k, colours) {
         : (isInRects(k, S.tsfRects) ? TAILINGS : WASTE);
       c = base.map((v) => v + f);
     } else {
-      c = GROUND;
+      const span = S.zMaxOrig - S.zRef;
+      if (span > 1.0) {
+        const ef = Math.min(Math.max((S.original[k] - S.zRef) / span, 0), 1);
+        c = [0, 1, 2].map((n) => GROUND[n] + (GROUND_HIGH[n] - GROUND[n]) * ef);
+      } else {
+        c = GROUND;
+      }
     }
   }
   const n = isBlasted ? (0.85 + 0.30 * S.noise[k]) : (0.9 + 0.2 * S.noise[k]);
@@ -126,13 +140,21 @@ function colourVertex(k, colours) {
 
 function buildTerrain(t) {
   if (S.terrain) { scene.remove(S.terrain); S.terrain.geometry.dispose(); }
-  const bin = atob(t.heights_b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   Object.assign(S, { nx: t.nx, ny: t.ny, cell: t.cell, zRef: t.z_ref });
-  S.heights = new Float32Array(bytes.buffer);
+  S.heights = decodeFloat32(t.heights_b64);
   const n = S.nx * S.ny;
-  S.original = new Float32Array(n).fill(S.zRef);
+  S.original = t.original_b64 ? decodeFloat32(t.original_b64) : new Float32Array(n).fill(S.zRef);
+  let zMax = S.zRef;
+  for (let k = 0; k < n; k++) {
+    if (S.original[k] > zMax) zMax = S.original[k];
+  }
+  S.zMaxOrig = zMax;
+  const selTerrain = $('sel-terrain');
+  if (selTerrain) {
+    const dp = String(t.dem_path || '');
+    if (dp === 'sample') selTerrain.value = 'sample';
+    else if (!dp) selTerrain.value = 'flat';
+  }
   S.blasted = new Uint8Array(n);
   if (Array.isArray(t.blasted)) {
     for (const k of t.blasted) {
@@ -230,10 +252,20 @@ function removeGroup(group, disposeMaterials = true) {
   scene.remove(group);
 }
 
-function outline(rect, colour, lift = 0.4) {
+function outline(rect, colour, lift = 0.5) {
   const [x, y, w, l] = rect;
-  const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
-    .map(([px, py]) => toV(px, py, S.original[0] + lift));
+  const corners = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]];
+  const pts = [];
+  for (let c = 0; c < corners.length - 1; c++) {
+    const [x0, y0] = corners[c], [x1, y1] = corners[c + 1];
+    const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 5));
+    for (let s = 0; s < steps; s++) {
+      const f = s / steps;
+      const px = x0 + (x1 - x0) * f, py = y0 + (y1 - y0) * f;
+      pts.push(toV(px, py, heightAt(px, py) + lift));
+    }
+  }
+  pts.push(toV(x, y, heightAt(x, y) + lift));
   return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
     new THREE.LineBasicMaterial({ color: colour }));
 }
@@ -849,6 +881,7 @@ $('cmd-form').addEventListener('submit', (e) => {
 });
 $('btn-play').addEventListener('click', () => command($('btn-play').textContent === 'Start' ? 'start' : 'pause'));
 $('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
+$('sel-terrain')?.addEventListener('change', (e) => command(e.target.value === 'sample' ? 'dem sample' : 'dem flat'));
 $('btn-drill').addEventListener('click', () => command('drill'));
 $('btn-blast').addEventListener('click', () => command('blast'));
 $('chk-autoblast').addEventListener('change', async (e) => {
@@ -1098,6 +1131,63 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
+// Voice input via browser Web Speech API (Phase 7).
+(function initVoice() {
+  const btn = $('btn-voice');
+  if (!btn) return;
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    btn.disabled = true;
+    btn.title = 'Voice input requires a browser supporting Web Speech API (Chrome / Edge).';
+    return;
+  }
+  const rec = new SpeechRec();
+  rec.lang = 'en-US';
+  rec.interimResults = true;
+  rec.continuous = false;
+  let active = false;
+
+  const setListening = (on) => {
+    active = on;
+    btn.classList.toggle('listening', on);
+    btn.textContent = on ? 'Listening…' : 'Voice';
+  };
+
+  rec.addEventListener('result', (ev) => {
+    let transcript = '';
+    let isFinal = false;
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      transcript += ev.results[i][0].transcript;
+      if (ev.results[i].isFinal) isFinal = true;
+    }
+    $('cmd').value = transcript.trim();
+    if (isFinal && transcript.trim()) {
+      const spoken = transcript.trim();
+      $('cmd').value = '';
+      say(spoken);
+    }
+  });
+  rec.addEventListener('error', (ev) => {
+    log(`Voice error: ${ev.error}`);
+    setListening(false);
+  });
+  rec.addEventListener('end', () => setListening(false));
+
+  btn.addEventListener('click', () => {
+    if (active) {
+      rec.stop();
+    } else {
+      try {
+        rec.start();
+        setListening(true);
+      } catch (e) {
+        log(`Voice error: ${e.message}`);
+        setListening(false);
+      }
+    }
+  });
+})();
+
 // Cursor readout, click coordinates, and graphical map drawing.
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -1106,8 +1196,15 @@ function pick(ev) {
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  const hit = new THREE.Vector3();
-  if (!raycaster.ray.intersectPlane(groundPlane, hit)) return null;
+  let hit = null;
+  if (S.terrain) {
+    const hits = raycaster.intersectObject(S.terrain, false);
+    if (hits.length) hit = hits[0].point;
+  }
+  if (!hit) {
+    hit = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(groundPlane, hit)) return null;
+  }
   const x = hit.x, y = -hit.z;
   if (x < 0 || y < 0 || x > S.nx * S.cell || y > S.ny * S.cell) return null;
   return { x, y, z: heightAt(x, y) };
@@ -1308,7 +1405,7 @@ function animate() {
   requestAnimationFrame(animate);
 }
 
-log('Welcome to PitCraft (Phase 4). Click the map to drill for gold, build a pit, waste dump and ore stockpile, or ask the AI in plain English.');
+log('Welcome to PitCraft (Phase 7). Switch Flat/Valley DEM, draw tools on the left, speak with Voice, or ask the AI in plain English.');
 await loadFull();
 lastPoll = performance.now();
 poll();

@@ -34,6 +34,12 @@
     <button id="btn-drill" type="button" title="Drill an exploration hole at the last clicked point">Drill</button>
     <button id="btn-blast" type="button" title="Blast the next shot of in-situ rock">Blast</button>
     <label class="toggle"><input id="chk-autoblast" type="checkbox" checked> Auto-blast</label>
+    <label>Terrain
+      <select id="sel-terrain">
+        <option value="flat">Flat</option>
+        <option value="sample">Valley DEM</option>
+      </select>
+    </label>
     <button id="btn-reset" type="button">Reset</button>
     <span id="clock">Day 1 00:00:00</span>
     <span id="cursor" class="muted">x –, y –</span>
@@ -169,6 +175,7 @@
     </div>
     <form id="cmd-form" autocomplete="off">
       <input id="cmd" type="text" placeholder="Type a command or plain English (e.g. pit here 100 80 20, dump here 120 100, or ask the AI)">
+      <button id="btn-voice" type="button" title="Speak a command or plain-English request (Web Speech API)">Voice</button>
       <button type="submit">Send</button>
       <button id="btn-clear-clicks" type="button" title="Clear clicked map points">Clear points</button>
     </form>

@@ -25,6 +25,8 @@ button, select, input { font: inherit; color: var(--text); background: #2a323d;
   border: 1px solid #3b4552; border-radius: 5px; padding: 4px 10px; }
 button { cursor: pointer; }
 button:hover { background: #36404d; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+#btn-voice.listening { background: #8c2626; border-color: #f87171; color: #fff; }
 #btn-play.running { background: #6b4f12; border-color: var(--accent); }
 #btn-drill { background: #1e4b5a; border-color: #4fc3f7; }
 #btn-drill:hover { background: #266074; }
