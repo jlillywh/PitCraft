@@ -50,6 +50,7 @@ class World:
             self.speed = float(self.cfg["simulation"]["default_speed"])
             self.pending: dict | None = None
             self.clicks: list[list[float]] = []
+            self.agent_history: list[dict] = []
             self.scenario += 1
 
     def set_speed(self, speed: float) -> float:

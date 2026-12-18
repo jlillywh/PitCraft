@@ -76,6 +76,13 @@ Keep the two in step.
 | simulation.max_speed | 3600× | One sim hour per real second. |
 | simulation.max_step_s | 3600 s | Bound on one server step so a request stays quick. |
 
+## Agent
+| Key | Value | Reason |
+|---|---|---|
+| agent.model | `"claude-sonnet-5-5"` | Strong tool-use accuracy at lower cost than Opus. |
+| agent.max_turns | 8 | Caps tool-use loops per user message so a runaway turn stops cleanly. |
+| agent.max_tokens | 1024 | Enough for concise replies and tool calls while keeping latency low. |
+
 ## Sanity check (default config)
 - Excavator-limited rate: 89.7 t ÷ (45 + 4 × 30 s) = **1,957 t/h**.
 - Truck cycle with no queue: 165 + 78 + 60 + 45 ≈ 348 s; one truck ≈ 930 t/h, so 3 trucks (2,790 t/h) are more than the excavator can load: expect queueing and about 1,900 t/h.
