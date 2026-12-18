@@ -12,7 +12,7 @@ import math
 from typing import Callable, Sequence
 
 from . import commands
-from .plant import ProcessingPlant
+from .plant import PROCESSING_ROUTES, ProcessingPlant
 from .roads import RoadNetwork
 from .terrain import Dump, Pit
 from .water import TailingsFacility
@@ -451,14 +451,25 @@ def propose_plant(
     cy: float | None = None,
     throughput_tpd: float | None = None,
     recovery: float | None = None,
+    route: str | None = None,
 ) -> dict:
-    """Propose a gold processing plant footprint for confirmation."""
+    """Propose a processing plant ('cil', 'heap_leach', 'flotation', or 'beneficiation') for confirmation."""
     pl = world.cfg.get("plant", {})
+    default_route = world.sim.block_model.preset.get("default_route", "cil")
+    rt = default_route if route is None else str(route).strip().lower().replace("-", "_")
+    if rt not in PROCESSING_ROUTES:
+        return {
+            "ok": False,
+            "message": f"Unknown processing route {route!r}. Choose from: {', '.join(PROCESSING_ROUTES)}.",
+        }
+    spec = PROCESSING_ROUTES[rt]
     try:
         w = float(pl.get("default_width_m", 60.0)) if width is None else _to_float(width, "width")
         l = float(pl.get("default_length_m", 40.0)) if length is None else _to_float(length, "length")
-        tpd = float(pl.get("throughput_tpd", 4000.0)) if throughput_tpd is None else _to_float(throughput_tpd, "throughput_tpd")
-        rec = float(pl.get("recovery", 0.92)) if recovery is None else _to_float(recovery, "recovery")
+        default_tpd = float(pl.get("throughput_tpd", spec["default_tpd"])) if rt == "cil" else float(spec["default_tpd"])
+        default_rec = float(pl.get("recovery", spec["default_recovery"])) if rt == "cil" else float(spec["default_recovery"])
+        tpd = default_tpd if throughput_tpd is None else _to_float(throughput_tpd, "throughput_tpd")
+        rec = default_rec if recovery is None else _to_float(recovery, "recovery")
         rect = _resolve_rect(x, y, cx, cy, w, l)
     except ValueError as e:
         return {"ok": False, "message": str(e)}
@@ -470,6 +481,7 @@ def propose_plant(
     if not (0.0 < rec <= 1.0):
         return {"ok": False, "message": "Plant recovery must be between 0 and 1."}
 
+    unit_cost = float(world.cfg.get("economics", {}).get("processing_cost_usd_t", spec["cost_usd_t"])) if rt == "cil" else float(spec["cost_usd_t"])
     with world.lock:
         err = _check_footprint_free(world, rect, "processing plant")
         if err:
@@ -477,17 +489,19 @@ def propose_plant(
         x0, y0, w, l = rect
         proposal = {
             "type": "plant",
+            "route": rt,
             "rect": [x0, y0, w, l],
             "throughput_tpd": tpd,
             "recovery": rec,
+            "unit_cost_usd_t": unit_cost,
         }
         world.pending = proposal
 
     return {
         "ok": True,
         "message": (
-            f"Proposed processing plant {w:g} x {l:g} m at SW ({x0:g}, {y0:g}) "
-            f"({tpd:,.0f} t/day, {rec:.0%} recovery). Confirm to build or cancel."
+            f"Proposed processing plant {w:g} x {l:g} m ({spec['label']}) at SW ({x0:g}, {y0:g}) "
+            f"({tpd:,.0f} t/day, {rec:.0%} base recovery, ${unit_cost:g}/t). Confirm to build or cancel."
         ),
         "proposal": proposal,
     }
@@ -675,6 +689,8 @@ def confirm_build(world: World) -> dict:
                 rect=rect,
                 throughput_tpd=proposal["throughput_tpd"],
                 recovery=proposal["recovery"],
+                route=proposal.get("route", "cil"),
+                unit_cost_usd_t=proposal.get("unit_cost_usd_t"),
             )
             plant_id = layout.add_plant(plant)
             world.sim.ensure_plant_process()
@@ -682,11 +698,12 @@ def confirm_build(world: World) -> dict:
             return {
                 "ok": True,
                 "message": (
-                    f"Built processing plant {plant_id} ({w:g} x {l:g} m, "
-                    f"{plant.throughput_tpd:,.0f} t/day, {plant.recovery:.0%} recovery)."
+                    f"Built processing plant {plant_id} ({plant.route_spec['label']}, {w:g} x {l:g} m, "
+                    f"{plant.throughput_tpd:,.0f} t/day)."
                 ),
                 "id": plant_id,
                 "type": "plant",
+                "route": plant.route,
             }
 
         if kind == "tsf":
@@ -1780,8 +1797,12 @@ TOOL_SPECS: list[dict] = [
                 "cy": {"type": "number", "description": "Plant centre northing (m). Use with cx."},
                 "width": {"type": "number", "description": "Optional east-west width in metres (default 60)."},
                 "length": {"type": "number", "description": "Optional north-south length in metres (default 40)."},
-                "throughput_tpd": {"type": "number", "description": "Optional milling rate in tonnes/day (default 4000)."},
-                "recovery": {"type": "number", "description": "Optional metallurgical recovery fraction (0-1, default 0.92)."},
+                "throughput_tpd": {"type": "number", "description": "Optional milling rate in tonnes/day."},
+                "recovery": {"type": "number", "description": "Optional metallurgical recovery fraction (0-1)."},
+                "route": {
+                    "type": "string",
+                    "description": "Processing route: 'cil', 'heap_leach', 'flotation', or 'beneficiation'.",
+                },
             },
             "required": [],
         },

@@ -15,9 +15,9 @@ from dataclasses import dataclass, field
 import simpy
 
 from .config import bucket_payload_t, kmh_to_ms
-from .geology import BlockModel, Drillhole, grams_to_oz
+from .geology import TROY_OZ_G, BlockModel, Drillhole, grams_to_oz
 from .layout import MineLayout
-from .plant import ProcessingPlant, compute_economics
+from .plant import PROCESSING_ROUTES, ProcessingPlant, compute_economics
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
 from .water import TailingsFacility, WaterBalance
@@ -29,6 +29,12 @@ class Truck:
     state: str = "queue"
     payload_t: float = 0.0
     gold_g: float = 0.0
+    cu_t: float = 0.0
+    fe_t: float = 0.0
+    paf_t: float = 0.0
+    domains: dict[str, float] = field(
+        default_factory=lambda: {"overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0}
+    )
     material: str = "waste"
     t0: float = 0.0          # start of current activity (s)
     t1: float = 0.0          # planned end of current activity (s)
@@ -144,6 +150,18 @@ class MineSim:
         self.gold_dug_g = 0.0
         self.gold_ore_g = 0.0
         self.gold_waste_g = 0.0
+        self.cu_dug_t = 0.0
+        self.cu_ore_t = 0.0
+        self.cu_waste_t = 0.0
+        self.cu_processed_t = 0.0
+        self.cu_recovered_t = 0.0
+        self.cu_tailings_t = 0.0
+        self.fe_dug_t = 0.0
+        self.fe_ore_t = 0.0
+        self.fe_waste_t = 0.0
+        self.fe_processed_t = 0.0
+        self.fe_recovered_t = 0.0
+        self.fe_tailings_t = 0.0
         self.ore_processed_t = 0.0
         self.gold_processed_g = 0.0
         self.gold_recovered_g = 0.0
@@ -257,19 +275,23 @@ class MineSim:
             self._last_plant_t = self.env.now
             self.env.process(self._plant_loop())
 
-    def _reclaim_ore_for_plant(self, want_t: float) -> tuple[float, float]:
+    def _reclaim_ore_for_plant(self, want_t: float) -> tuple[float, dict[str, float], dict[str, float]]:
         taken_t = 0.0
-        taken_g = 0.0
+        metals = {"Au_g": 0.0, "Cu_t": 0.0, "Fe_t": 0.0}
+        domains = {"overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0}
         for _, dump in sorted(self.mine_layout.dumps.items()):
             if dump.kind != "ore" or dump.placed_tonnes <= EPS:
                 continue
             need = want_t - taken_t
             if need <= EPS:
                 break
-            t_got, g_got = dump.reclaim(need, self.density, self.swell)
+            t_got, m_got, d_got = dump.reclaim_multi(need, self.density, self.swell)
             taken_t += t_got
-            taken_g += g_got
-        return taken_t, taken_g
+            for k in metals:
+                metals[k] += m_got[k]
+            for k in domains:
+                domains[k] += d_got[k]
+        return taken_t, metals, domains
 
     def _primary_tsf(self) -> TailingsFacility | None:
         if not self.mine_layout.tsfs:
@@ -390,15 +412,22 @@ class MineSim:
             return
         for _, plant in sorted(self.mine_layout.plants.items()):
             want_t = plant.rate_t_per_s * dt
-            ore_t, gold_g = self._reclaim_ore_for_plant(want_t)
-            res = plant.process(ore_t, gold_g, dt)
+            ore_t, metals, domains = self._reclaim_ore_for_plant(want_t)
+            res = plant.process_multi(ore_t, metals, domains, dt)
             if res["ore_t"] > EPS:
                 self.ore_processed_t += res["ore_t"]
-                self.gold_processed_g += gold_g
+                self.gold_processed_g += metals["Au_g"]
                 self.gold_recovered_g += res["gold_recovered_g"]
                 self.gold_tailings_g += res["gold_tailings_g"]
+                self.cu_processed_t += metals["Cu_t"]
+                self.cu_recovered_t += res["cu_recovered_t"]
+                self.cu_tailings_t += res["cu_tailings_t"]
+                self.fe_processed_t += metals["Fe_t"]
+                self.fe_recovered_t += res["fe_recovered_t"]
+                self.fe_tailings_t += res["fe_tailings_t"]
                 self.tailings_solids_t += res["tailings_t"]
-                self._on_tailings_generated(res["tailings_t"], dt)
+                if res["tailings_t"] > EPS and res["generates_slurry"]:
+                    self._on_tailings_generated(res["tailings_t"], dt)
 
     def _plant_loop(self):
         step = max(1.0, self.plant_step_s)
@@ -411,6 +440,11 @@ class MineSim:
     def economics(self) -> dict:
         """Compute live revenue, operating costs, net cashflow, and unit cash cost."""
         drilled_m = sum(dh.depth_m for dh in self.mine_layout.drillholes.values())
+        proc_override = (
+            sum(p.processing_cost_usd for p in self.mine_layout.plants.values())
+            if self.mine_layout.plants
+            else None
+        )
         return compute_economics(
             self.cfg,
             sim_time_s=self.env.now,
@@ -420,6 +454,10 @@ class MineSim:
             ore_processed_t=self.ore_processed_t,
             gold_recovered_g=self.gold_recovered_g,
             drilled_metres=drilled_m,
+            cu_recovered_t=self.cu_recovered_t,
+            fe_recovered_t=self.fe_recovered_t,
+            processing_cost_override_usd=proc_override,
+            lime_consumed_kg=getattr(self.water, "lime_consumed_kg", 0.0),
         )
 
     # --- blasting ---------------------------------------------------------
@@ -494,19 +532,31 @@ class MineSim:
             unit=self.block_model.unit,
         )
 
-    def _dig_bucket_m3_and_gold(self, pit: Pit, want_m3: float) -> tuple[float, float]:
-        got, gold_g = pit.dig_with_gold(want_m3, self.block_model, self.density, blasted_only=True)
+    def _dig_bucket_geology(
+        self, pit: Pit, want_m3: float
+    ) -> tuple[float, dict[str, float], dict[str, float], float]:
+        got, metals, domains, paf_t = pit.dig_with_geology(
+            want_m3, self.block_model, self.density, blasted_only=True
+        )
         while want_m3 - got > EPS and not pit.complete and self.auto_blast:
             if self._auto_blast(pit) <= EPS:
                 break
-            more, more_gold = pit.dig_with_gold(
+            more, more_m, more_d, more_paf = pit.dig_with_geology(
                 want_m3 - got, self.block_model, self.density, blasted_only=True
             )
             if more <= EPS:
                 break
             got += more
-            gold_g += more_gold
-        return got, gold_g
+            for k in metals:
+                metals[k] += more_m[k]
+            for k in domains:
+                domains[k] += more_d[k]
+            paf_t += more_paf
+        return got, metals, domains, paf_t
+
+    def _dig_bucket_m3_and_gold(self, pit: Pit, want_m3: float) -> tuple[float, float]:
+        got, metals, _, _ = self._dig_bucket_geology(pit, want_m3)
+        return got, metals["Au_g"]
 
     def _dig_bucket_m3(self, pit: Pit, want_m3: float) -> float:
         got, _ = self._dig_bucket_m3_and_gold(pit, want_m3)
@@ -646,7 +696,7 @@ class MineSim:
                         if in_pit_load and not pit.complete:
                             prev_bench = pit.bench
                             cur_ex = self._excavator_xyz(pit, route)
-                        got_m3, got_gold_g = self._dig_bucket_m3_and_gold(pit, self.bucket_t / self.density)
+                        got_m3, got_m, got_d, got_paf = self._dig_bucket_geology(pit, self.bucket_t / self.density)
                         if got_m3 <= 0:
                             break
                         if in_pit_load:
@@ -656,9 +706,16 @@ class MineSim:
                                 truck.ramp_ex = cur_ex
                         got_t = got_m3 * self.density
                         truck.payload_t += got_t
-                        truck.gold_g += got_gold_g
+                        truck.gold_g += got_m["Au_g"]
+                        truck.cu_t += got_m["Cu_t"]
+                        truck.fe_t += got_m["Fe_t"]
+                        truck.paf_t += got_paf
+                        for dk, dv in got_d.items():
+                            truck.domains[dk] = truck.domains.get(dk, 0.0) + dv
                         self.dug_t += got_t
-                        self.gold_dug_g += got_gold_g
+                        self.gold_dug_g += got_m["Au_g"]
+                        self.cu_dug_t += got_m["Cu_t"]
+                        self.fe_dug_t += got_m["Fe_t"]
                         truck.t1 = env.now + pass_time
                         yield env.timeout(pass_time)
                         self.excavator_busy_s += pass_time
@@ -673,12 +730,12 @@ class MineSim:
                         return
                     continue
 
-            # Classify load as ore or waste by cutoff grade and pick destination & haul route
+            # Classify load as ore or waste by deposit primary grade (or AuEq for gold_copper)
             route_waste = self._resolve_route() or truck.route
             self.route = route_waste
             route_ore = self._resolve_ore_route()
             self.route_ore = route_ore
-            load_grade_gt = truck.gold_g / truck.payload_t
+            load_grade_gt = self._truck_cutoff_grade(truck)
             if (
                 self.stockpile is not None
                 and route_ore is not None
@@ -720,23 +777,53 @@ class MineSim:
                 truck.payload_t / self.density * self.swell,
                 tonnes=truck.payload_t,
                 gold_g=truck.gold_g,
+                cu_t=truck.cu_t,
+                fe_t=truck.fe_t,
+                domains=truck.domains,
+                paf_t=truck.paf_t,
             )
             self.haul_tkm += truck.payload_t * (haul_route.length + leg_up) / 1000.0
             self.dumped_t += truck.payload_t
             if truck.material == "ore":
                 self.ore_dumped_t += truck.payload_t
                 self.gold_ore_g += truck.gold_g
+                self.cu_ore_t += truck.cu_t
+                self.fe_ore_t += truck.fe_t
             else:
                 self.waste_dumped_t += truck.payload_t
                 self.gold_waste_g += truck.gold_g
+                self.cu_waste_t += truck.cu_t
+                self.fe_waste_t += truck.fe_t
             truck.payload_t = 0.0
             truck.gold_g = 0.0
+            truck.cu_t = 0.0
+            truck.fe_t = 0.0
+            truck.paf_t = 0.0
+            truck.domains = {"overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0}
             truck.material = "waste"
             truck.loads += 1
             self.loads_dumped += 1
 
             truck.set("return", env.now, haul_route.length / self.v_empty)
             yield env.timeout(truck.t1 - truck.t0)
+
+    def _truck_cutoff_grade(self, truck: Truck) -> float:
+        """Return the truck's primary grade in cutoff units (Au g/t, AuEq g/t, Cu %, or Fe %)."""
+        if truck.payload_t <= EPS:
+            return 0.0
+        dep = self.block_model.deposit
+        if dep == "copper":
+            return (truck.cu_t / truck.payload_t) * 100.0
+        if dep == "iron":
+            return (truck.fe_t / truck.payload_t) * 100.0
+        au_gt = truck.gold_g / truck.payload_t
+        if dep == "gold_copper":
+            ec = self.cfg.get("economics", {})
+            au_usd_g = float(ec.get("gold_price_usd_oz", 2600.0)) / TROY_OZ_G
+            cu_usd_t = float(ec.get("copper_price_usd_t", 9000.0))
+            cu_frac = truck.cu_t / truck.payload_t
+            return au_gt + (cu_frac * cu_usd_t / au_usd_g if au_usd_g > EPS else 0.0)
+        return au_gt
 
     def _park(self, truck: Truck) -> None:
         parked = [t for t in self.trucks if t.state == "parked"]
@@ -771,8 +858,12 @@ class MineSim:
     def mass_balance(self) -> dict:
         on_trucks = sum(t.payload_t for t in self.trucks)
         gold_on_trucks = sum(t.gold_g for t in self.trucks)
+        cu_on_trucks = sum(t.cu_t for t in self.trucks)
+        fe_on_trucks = sum(t.fe_t for t in self.trucks)
         ore_stockpiled_t = sum(d.placed_tonnes for d in self.mine_layout.dumps.values() if d.kind == "ore")
         gold_stockpiled_g = sum(d.placed_gold_g for d in self.mine_layout.dumps.values() if d.kind == "ore")
+        cu_stockpiled_t = sum(d.placed_cu_t for d in self.mine_layout.dumps.values() if d.kind == "ore")
+        fe_stockpiled_t = sum(d.placed_fe_t for d in self.mine_layout.dumps.values() if d.kind == "ore")
         pits_ledger: dict[int, dict] = {}
         pit_volume_error_m3 = 0.0
         for pid, p in self.mine_layout.pits.items():
@@ -798,6 +889,22 @@ class MineSim:
             - self.gold_recovered_g
             - self.gold_tailings_g
         )
+        cu_balance_error_t = (
+            self.cu_dug_t
+            - cu_on_trucks
+            - self.cu_waste_t
+            - cu_stockpiled_t
+            - self.cu_recovered_t
+            - self.cu_tailings_t
+        )
+        fe_balance_error_t = (
+            self.fe_dug_t
+            - fe_on_trucks
+            - self.fe_waste_t
+            - fe_stockpiled_t
+            - self.fe_recovered_t
+            - self.fe_tailings_t
+        )
         return {
             "dug_t": self.dug_t,
             "on_trucks_t": on_trucks,
@@ -820,6 +927,20 @@ class MineSim:
             "gold_tailings_g": self.gold_tailings_g,
             "gold_waste_g": self.gold_waste_g,
             "gold_balance_error_g": gold_balance_error_g,
+            "cu_dug_t": self.cu_dug_t,
+            "cu_on_trucks_t": cu_on_trucks,
+            "cu_stockpiled_t": cu_stockpiled_t,
+            "cu_recovered_t": self.cu_recovered_t,
+            "cu_tailings_t": self.cu_tailings_t,
+            "cu_waste_t": self.cu_waste_t,
+            "cu_balance_error_t": cu_balance_error_t,
+            "fe_dug_t": self.fe_dug_t,
+            "fe_on_trucks_t": fe_on_trucks,
+            "fe_stockpiled_t": fe_stockpiled_t,
+            "fe_recovered_t": self.fe_recovered_t,
+            "fe_tailings_t": self.fe_tailings_t,
+            "fe_waste_t": self.fe_waste_t,
+            "fe_balance_error_t": fe_balance_error_t,
             "blasted_bank_m3": self.blasted_bank_m3,
             "explosives_kg": self.explosives_kg,
             "in_situ_m3": sum(p["in_situ_m3"] for p in pits_ledger.values()),
@@ -986,9 +1107,18 @@ class MineSim:
             "gold_recovered_oz": econ["gold_recovered_oz"],
             "gold_tailings_oz": round(grams_to_oz(self.gold_tailings_g), 2),
             "gold_balance_error_g": mb["gold_balance_error_g"],
+            "cu_recovered_t": econ["cu_recovered_t"],
+            "fe_recovered_t": econ["fe_recovered_t"],
+            "cu_balance_error_t": mb["cu_balance_error_t"],
+            "fe_balance_error_t": mb["fe_balance_error_t"],
+            "ore_cu_pct": round((self.cu_ore_t / self.ore_dumped_t) * 100.0, 3) if self.ore_dumped_t > EPS else 0.0,
+            "ore_fe_pct": round((self.fe_ore_t / self.ore_dumped_t) * 100.0, 2) if self.ore_dumped_t > EPS else 0.0,
             "plant_state": plant_state,
             "plant_rate_tpd": round(plant_rate_tpd, 1),
             "tailings_solids_t": round(self.tailings_solids_t, 1),
+            "au_revenue_usd": econ["au_revenue_usd"],
+            "cu_revenue_usd": econ["cu_revenue_usd"],
+            "fe_revenue_usd": econ["fe_revenue_usd"],
             "revenue_usd": econ["revenue_usd"],
             "total_cost_usd": econ["total_cost_usd"],
             "net_cashflow_usd": econ["net_cashflow_usd"],

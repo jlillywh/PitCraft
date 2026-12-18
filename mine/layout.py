@@ -193,11 +193,15 @@ class MineLayout:
                 {
                     "id": did,
                     "kind": dump.kind,
+                    "waste_class": dump.waste_class,
                     "rect": list(dump.rect),
                     "lift_height": dump.lift_height,
                     "tonnes": round(dump.placed_tonnes, 1),
                     "gold_g": round(dump.placed_gold_g, 2),
                     "grade_gt": round(dump.avg_grade_gt, 3),
+                    "cu_pct": round(dump.avg_cu_pct, 3),
+                    "fe_pct": round(dump.avg_fe_pct, 2),
+                    "paf_t": round(dump.placed_paf_t, 1),
                     "tip_point": (
                         [round(self.tip_points[did][0], 3), round(self.tip_points[did][1], 3)]
                         if did in self.tip_points else None

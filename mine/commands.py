@@ -19,7 +19,7 @@ HELP = """Commands:
   pit here W L [D]              propose a pit centred on the last clicked point
   dump here W L [LIFT]          propose a waste dump centred on the last clicked point
   stockpile here W L [LIFT]     propose an ore stockpile centred on the last clicked point
-  plant here [W L]              propose a gold processing plant centred on the last clicked point
+  plant here [W L] [ROUTE]      propose a plant (cil|heap_leach|flotation|beneficiation)
   plant rate TPD                set processing plant throughput (tonnes/day)
   tsf here [W L [H]]            propose a Tailings Storage Facility centred on the last clicked point
   dewater on|off                toggle pit dewatering pumps
@@ -248,13 +248,21 @@ def run_command(world: World, text: str) -> str:
             w, l = _num(args[1]), _num(args[2])
             lh = _num(args[3]) if len(args) > 3 else None
             return tools.propose_stockpile(world, cx=cx, cy=cy, width=w, length=l, lift_height=lh)["message"]
-        if cmd == "plant" and args and args[0] == "here" and len(args) in (1, 3) and all(_is_num(a) for a in args[1:]):
+        if cmd == "plant" and args and args[0] == "here" and len(args) in (1, 2, 3, 4):
             if not world.clicks:
                 return "No clicked point yet. Click on the map first."
             cx, cy = _click_xy(world.clicks[-1])
-            w = _num(args[1]) if len(args) == 3 else None
-            l = _num(args[2]) if len(args) == 3 else None
-            return tools.propose_plant(world, cx=cx, cy=cy, width=w, length=l)["message"]
+            rest = args[1:]
+            w = l = route = None
+            if len(rest) == 1 and not _is_num(rest[0]):
+                route = rest[0]
+            elif len(rest) == 2 and all(_is_num(a) for a in rest):
+                w, l = _num(rest[0]), _num(rest[1])
+            elif len(rest) == 3 and _is_num(rest[0]) and _is_num(rest[1]) and not _is_num(rest[2]):
+                w, l, route = _num(rest[0]), _num(rest[1]), rest[2]
+            elif len(rest) != 0:
+                return "Bad arguments for 'plant here'. Use: plant here [W L] [cil|heap_leach|flotation|beneficiation]."
+            return tools.propose_plant(world, cx=cx, cy=cy, width=w, length=l, route=route)["message"]
         if cmd == "plant" and len(args) == 2 and args[0] == "rate" and _is_num(args[1]):
             return tools.set_plant_rate(world, _num(args[1]))["message"]
         if cmd in ("economics", "econ") and not args:

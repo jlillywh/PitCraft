@@ -401,13 +401,31 @@ class Pit:
         blasted_only: bool = False,
         block_model=None,
         density: float = 0.0,
-    ) -> tuple[float, float]:
-        """Remove up to volume_m3 of bank material; return (bank_m3, gold_g)."""
+    ) -> tuple[float, dict[str, float], dict[str, float], float]:
+        """Remove up to volume_m3 of bank material; return (bank_m3, metals, domains, paf_t)."""
         area = self.terrain.cell_area
         flat = self.terrain.flat
         want = float(volume_m3)
         got = 0.0
-        gold_g = 0.0
+        metals = {"Au_g": 0.0, "Cu_t": 0.0, "Fe_t": 0.0}
+        domains = {"overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0}
+        paf_t = 0.0
+
+        def _accum_geology(idx: int, slice_vol: float, z_mid: float) -> None:
+            nonlocal paf_t
+            if block_model is None or slice_vol <= 0.0:
+                return
+            cx, cy = self.terrain.cell_center(idx)
+            mass_t = slice_vol * density
+            el = block_model.element_grades_at(cx, cy, z_mid)
+            metals["Au_g"] += mass_t * el["Au"]
+            metals["Cu_t"] += mass_t * (el["Cu"] / 100.0)
+            metals["Fe_t"] += mass_t * (el["Fe"] / 100.0)
+            dom = block_model.domain_at(cx, cy, z_mid)
+            domains[dom] = domains.get(dom, 0.0) + mass_t
+            if block_model.is_paf_at(cx, cy, z_mid):
+                paf_t += mass_t
+
         while want - got > EPS and not self.complete:
             b = self.bench
             b_order = self.bench_orders[b]
@@ -448,10 +466,7 @@ class Pit:
                 z_after = z_before - take / area
                 self.terrain.set_flat(idx, z_after)
                 got += take
-                if block_model is not None:
-                    cx, cy = self.terrain.cell_center(idx)
-                    z_mid = 0.5 * (z_before + z_after)
-                    gold_g += take * density * block_model.grade_at(cx, cy, z_mid)
+                _accum_geology(idx, take, 0.5 * (z_before + z_after))
                 if blasted_avail > EPS:
                     used_b = min(blasted_avail, take)
                     b_blasted[k] = max(0.0, blasted_avail - used_b)
@@ -461,10 +476,7 @@ class Pit:
                     snap_vol = (z_cur - floor) * area
                     got += snap_vol
                     self.terrain.set_flat(idx, floor)
-                    if block_model is not None and snap_vol > 0.0:
-                        cx, cy = self.terrain.cell_center(idx)
-                        z_mid = 0.5 * (z_cur + floor)
-                        gold_g += snap_vol * density * block_model.grade_at(cx, cy, z_mid)
+                    _accum_geology(idx, snap_vol, 0.5 * (z_cur + floor))
                 if blasted_avail > EPS:
                     b_blasted[k] = 0.0
                     self._mark_cell_unblasted(idx)
@@ -475,7 +487,7 @@ class Pit:
                 b_blasted[k] = 0.0
                 self._mark_cell_unblasted(idx)
         self.removed_bank_m3 += got
-        return got, gold_g
+        return got, metals, domains, paf_t
 
     def dig(self, volume_m3: float, blasted_only: bool = False) -> float:
         """Remove up to volume_m3 of bank material; return what was removed.
@@ -483,7 +495,7 @@ class Pit:
         When ``blasted_only`` is True (used by the excavator), only blasted
         bank volume may be excavated.
         """
-        got, _ = self._dig_internal(volume_m3, blasted_only=blasted_only)
+        got, _, _, _ = self._dig_internal(volume_m3, blasted_only=blasted_only)
         return got
 
     def dig_with_gold(
@@ -494,6 +506,22 @@ class Pit:
         blasted_only: bool = False,
     ) -> tuple[float, float]:
         """Remove up to volume_m3 of bank material and return (bank_m3, gold_g)."""
+        got, metals, _, _ = self._dig_internal(
+            volume_m3,
+            blasted_only=blasted_only,
+            block_model=block_model,
+            density=float(density),
+        )
+        return got, metals["Au_g"]
+
+    def dig_with_geology(
+        self,
+        volume_m3: float,
+        block_model,
+        density: float,
+        blasted_only: bool = False,
+    ) -> tuple[float, dict[str, float], dict[str, float], float]:
+        """Remove up to volume_m3 and return (bank_m3, metals, domains, paf_t)."""
         return self._dig_internal(
             volume_m3,
             blasted_only=blasted_only,
@@ -514,16 +542,21 @@ class Pit:
 
 
 class Dump:
-    """A waste dump or ore stockpile built in lifts. Material spreads outward from the tip point."""
+    """A waste dump (NAF or engineered PAF) or ore stockpile built in lifts."""
 
     def __init__(self, terrain: Terrain, x: float, y: float, width: float, length: float,
-                 lift_height: float, tip_xy: tuple[float, float], kind: str = "waste"):
+                 lift_height: float, tip_xy: tuple[float, float], kind: str = "waste",
+                 waste_class: str | None = None):
         if kind not in ("waste", "ore"):
             raise ValueError(f"Unknown dump kind {kind!r}; expected 'waste' or 'ore'")
+        wc = ("ore" if kind == "ore" else "naf") if waste_class is None else str(waste_class).lower()
+        if wc not in ("naf", "paf", "ore"):
+            raise ValueError(f"Unknown waste_class {wc!r}; expected 'naf', 'paf', or 'ore'")
         self.terrain = terrain
         self.rect = (float(x), float(y), float(width), float(length))
         self.lift_height = float(lift_height)
         self.kind = kind
+        self.waste_class = wc
         cells = terrain.cells_in_rect(x, y, width, length)
         if cells.size == 0:
             raise ValueError("dump footprint is outside the terrain")
@@ -535,10 +568,24 @@ class Dump:
         self.placed_loose_m3 = 0.0
         self.placed_tonnes = 0.0
         self.placed_gold_g = 0.0
+        self.placed_cu_t = 0.0
+        self.placed_fe_t = 0.0
+        self.placed_paf_t = 0.0
+        self.placed_domains: dict[str, float] = {
+            "overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0,
+        }
 
     @property
     def avg_grade_gt(self) -> float:
         return self.placed_gold_g / self.placed_tonnes if self.placed_tonnes > EPS else 0.0
+
+    @property
+    def avg_cu_pct(self) -> float:
+        return (self.placed_cu_t / self.placed_tonnes) * 100.0 if self.placed_tonnes > EPS else 0.0
+
+    @property
+    def avg_fe_pct(self) -> float:
+        return (self.placed_fe_t / self.placed_tonnes) * 100.0 if self.placed_tonnes > EPS else 0.0
 
     def set_tip(self, tip_xy: tuple[float, float]) -> None:
         """Re-order placement cells from a new tip point (only before dumping starts)."""
@@ -554,7 +601,16 @@ class Dump:
     def current_cell(self) -> int:
         return int(self.order[self.ptr])
 
-    def place(self, volume_m3: float, tonnes: float = 0.0, gold_g: float = 0.0) -> float:
+    def place(
+        self,
+        volume_m3: float,
+        tonnes: float = 0.0,
+        gold_g: float = 0.0,
+        cu_t: float = 0.0,
+        fe_t: float = 0.0,
+        domains: dict[str, float] | None = None,
+        paf_t: float = 0.0,
+    ) -> float:
         """Place loose material; the dump grows a new lift when one is full."""
         area = self.terrain.cell_area
         flat = self.terrain.flat
@@ -580,20 +636,36 @@ class Dump:
         self.placed_loose_m3 += put
         self.placed_tonnes += float(tonnes)
         self.placed_gold_g += float(gold_g)
+        self.placed_cu_t += float(cu_t)
+        self.placed_fe_t += float(fe_t)
+        self.placed_paf_t += float(paf_t)
+        if domains:
+            for dname, dmass in domains.items():
+                self.placed_domains[dname] = self.placed_domains.get(dname, 0.0) + float(dmass)
         return put
 
-    def reclaim(self, tonnes: float, density: float, swell: float) -> tuple[float, float]:
-        """Reclaim up to ``tonnes`` from the stockpile; return (taken_t, taken_gold_g)."""
+    def reclaim_multi(
+        self,
+        tonnes: float,
+        density: float,
+        swell: float,
+    ) -> tuple[float, dict[str, float], dict[str, float]]:
+        """Reclaim up to ``tonnes``; return (taken_t, metals, domains)."""
         want_t = float(tonnes)
+        zero_m = {"Au_g": 0.0, "Cu_t": 0.0, "Fe_t": 0.0}
+        zero_d = {"overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0}
         if want_t <= EPS or self.placed_tonnes <= EPS:
-            return 0.0, 0.0
+            return 0.0, zero_m, zero_d
         take_t = min(want_t, self.placed_tonnes)
         exhausting = take_t >= self.placed_tonnes - EPS
-        take_gold_g = (
-            self.placed_gold_g
-            if exhausting
-            else (take_t / self.placed_tonnes) * self.placed_gold_g
-        )
+        frac = 1.0 if exhausting else (take_t / self.placed_tonnes)
+        take_gold_g = self.placed_gold_g if exhausting else frac * self.placed_gold_g
+        take_cu_t = self.placed_cu_t if exhausting else frac * self.placed_cu_t
+        take_fe_t = self.placed_fe_t if exhausting else frac * self.placed_fe_t
+        take_paf_t = self.placed_paf_t if exhausting else frac * self.placed_paf_t
+        take_domains = {
+            k: (v if exhausting else frac * v) for k, v in self.placed_domains.items()
+        }
         want_vol = (
             self.placed_loose_m3
             if exhausting
@@ -634,4 +706,14 @@ class Dump:
         self.placed_loose_m3 = 0.0 if exhausting else max(0.0, self.placed_loose_m3 - removed)
         self.placed_tonnes = 0.0 if exhausting else max(0.0, self.placed_tonnes - take_t)
         self.placed_gold_g = 0.0 if exhausting else max(0.0, self.placed_gold_g - take_gold_g)
-        return take_t, take_gold_g
+        self.placed_cu_t = 0.0 if exhausting else max(0.0, self.placed_cu_t - take_cu_t)
+        self.placed_fe_t = 0.0 if exhausting else max(0.0, self.placed_fe_t - take_fe_t)
+        self.placed_paf_t = 0.0 if exhausting else max(0.0, self.placed_paf_t - take_paf_t)
+        for k, taken_d in take_domains.items():
+            self.placed_domains[k] = 0.0 if exhausting else max(0.0, self.placed_domains[k] - taken_d)
+        return take_t, {"Au_g": take_gold_g, "Cu_t": take_cu_t, "Fe_t": take_fe_t}, take_domains
+
+    def reclaim(self, tonnes: float, density: float, swell: float) -> tuple[float, float]:
+        """Reclaim up to ``tonnes`` from the stockpile; return (taken_t, taken_gold_g)."""
+        take_t, metals, _ = self.reclaim_multi(tonnes, density, swell)
+        return take_t, metals["Au_g"]
