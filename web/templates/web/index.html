@@ -48,6 +48,7 @@
     <button class="tool-btn" data-tool="dump" type="button" title="Drag a rectangle on the map to propose a waste dump">Waste Dump</button>
     <button class="tool-btn" data-tool="stockpile" type="button" title="Drag a rectangle on the map to propose an ore stockpile">Ore Stockpile</button>
     <button class="tool-btn" data-tool="plant" type="button" title="Drag a rectangle on the map to propose a processing plant">Plant</button>
+    <button class="tool-btn" data-tool="tsf" type="button" title="Drag a rectangle on the map to propose a Tailings Storage Facility">TSF (Tailings)</button>
     <button class="tool-btn" data-tool="road" type="button" title="Click waypoints to draw a haul road (double-click or Enter to finish)">Haul Road</button>
     <button class="tool-btn" data-tool="blast_strip" type="button" title="Drag a box inside a pit to blast a strip">Blast Strip</button>
     <button class="tool-btn" data-tool="assign" type="button" title="Assign excavator and set ore cutoff grade">Assign &amp; Cutoff</button>
@@ -73,6 +74,9 @@
     <div class="opt-group" data-for="plant" hidden>
       <label>Rate (t/day) <input id="opt-plant-tpd" type="number" value="4000" min="100" max="50000" step="500"></label>
       <label>Recovery (%) <input id="opt-plant-rec" type="number" value="92" min="10" max="100" step="1"></label>
+    </div>
+    <div class="opt-group" data-for="tsf" hidden>
+      <label>Dam height (m) <input id="opt-tsf-dam" type="number" value="15" min="3" max="60" step="1"></label>
     </div>
     <div class="opt-group" data-for="road" hidden>
       <div class="muted" id="road-pts-count">0 waypoints</div>
@@ -140,6 +144,18 @@
       <dt>Net cashflow</dt><dd id="s-cashflow">$0</dd>
       <dt>Unit cost</dt><dd id="s-cpo">–</dd>
     </dl>
+    <h2>Water &amp; Tailings</h2>
+    <dl>
+      <dt>TSF solids</dt><dd id="s-tsf-solids">0 t</dd>
+      <dt>TSF pond</dt><dd id="s-tsf-pond">0 m³</dd>
+      <dt>Freeboard</dt><dd id="s-tsf-fb">–</dd>
+      <dt>Reclaim water</dt><dd id="s-reclaim">0 m³</dd>
+      <dt>Make-up water</dt><dd id="s-makeup">0 m³</dd>
+      <dt>Pit water</dt><dd id="s-pit-water">0 m³</dd>
+      <dt>River discharge</dt><dd id="s-river">0 m³</dd>
+      <dt>Water err</dt><dd id="s-w-err">0 m³</dd>
+    </dl>
+    <label class="toggle stats-toggle"><input id="chk-dewater" type="checkbox" checked> Pit dewatering</label>
     <h2>Fleet</h2>
     <ul id="fleet"></ul>
   </aside>

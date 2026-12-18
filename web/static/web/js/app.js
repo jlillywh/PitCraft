@@ -63,7 +63,7 @@ const S = {
   scenario: null, zRef: 0, nx: 0, ny: 0, cell: 1,
   heights: null, original: null, blasted: null, noise: null,
   terrain: null, layout: null, layoutKey: '', lastLayout: null,
-  orePadRects: [], cutoffGrade: 0.8,
+  orePadRects: [], tsfRects: [], cutoffGrade: 0.8,
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
   tool: 'orbit', dragStart: null, dragGroup: null,
@@ -84,14 +84,15 @@ const GROUND = [0.47, 0.55, 0.31], ROCK_TOP = [0.66, 0.55, 0.42], ROCK_DEEP = [0
 const BLASTED = [0.84, 0.62, 0.36];
 const WASTE = [0.58, 0.52, 0.46];
 const ORE_PILE = [0.78, 0.65, 0.28];
+const TAILINGS = [0.73, 0.71, 0.65];
 
-function isInOrePad(k) {
-  if (!S.orePadRects.length) return false;
+function isInRects(k, rects) {
+  if (!rects.length) return false;
   const i = k % S.nx;
   const j = Math.floor(k / S.nx);
   const cx = (i + 0.5) * S.cell;
   const cy = (j + 0.5) * S.cell;
-  for (const [x, y, w, l] of S.orePadRects) {
+  for (const [x, y, w, l] of rects) {
     if (cx >= x && cx <= x + w && cy >= y && cy <= y + l) return true;
   }
   return false;
@@ -109,7 +110,9 @@ function colourVertex(k, colours) {
       c = [0, 1, 2].map((n) => ROCK_TOP[n] + (ROCK_DEEP[n] - ROCK_TOP[n]) * f);
     } else if (dz > 0.05) {
       const f = Math.min(dz / 20, 1) * 0.12;
-      const base = isInOrePad(k) ? ORE_PILE : WASTE;
+      const base = isInRects(k, S.orePadRects)
+        ? ORE_PILE
+        : (isInRects(k, S.tsfRects) ? TAILINGS : WASTE);
       c = base.map((v) => v + f);
     } else {
       c = GROUND;
@@ -343,6 +346,42 @@ function buildLayout(layout) {
     g.add(plLabel);
   }
 
+  // Render Tailings Storage Facilities (perimeter embankments + translucent supernatant pond).
+  const tsfs = layout.tsfs || [];
+  S.tsfRects = tsfs.map((t) => t.rect);
+  const damMat = new THREE.MeshLambertMaterial({ color: 0x7c7060 });
+  const pondMat = new THREE.MeshLambertMaterial({ color: 0x0284c7, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+  for (const tsf of tsfs) {
+    g.add(outline(tsf.rect, 0x38bdf8));
+    const [tx, ty, tw, tl] = tsf.rect;
+    const baseZ = tsf.base_elevation_m ?? S.original[0];
+    const h = tsf.dam_height_m || 15;
+    const wallT = 4;
+    // South & North embankments
+    for (const wy of [ty, ty + tl]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(tw + wallT, h, wallT), damMat);
+      wall.position.copy(toV(tx + tw / 2, wy, baseZ + h / 2));
+      g.add(wall);
+    }
+    // West & East embankments
+    for (const wx of [tx, tx + tw]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, tl), damMat);
+      wall.position.copy(toV(wx, ty + tl / 2, baseZ + h / 2));
+      g.add(wall);
+    }
+    if (tsf.pond_volume_m3 > 1) {
+      const pond = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(1, tw - wallT), Math.max(1, tl - wallT)), pondMat);
+      pond.rotation.x = -Math.PI / 2;
+      pond.position.copy(toV(tx + tw / 2, ty + tl / 2, tsf.pond_elevation_m + 0.15));
+      g.add(pond);
+    }
+    const tsfLabel = label(
+      `TSF ${tsf.id} (${fmt(tsf.solids_t)} t · pond ${fmt(tsf.pond_volume_m3)} m³ · FB ${Number(tsf.freeboard_m).toFixed(1)} m)`
+    );
+    tsfLabel.position.copy(toV(tx + tw / 2, ty + tl + 6, baseZ + h + 3));
+    g.add(tsfLabel);
+  }
+
   // Render exploration drillholes as vertical colour-coded assay sticks at the collar.
   const drillholes = layout.drillholes || [];
   const cutoff = S.cutoffGrade;
@@ -471,6 +510,10 @@ function pendingSummary(pending) {
     const [, , w, l] = pending.rect;
     return `Pending plant (${w}×${l} m, ${fmt(pending.throughput_tpd)} t/day)`;
   }
+  if (pending.type === 'tsf') {
+    const [, , w, l] = pending.rect;
+    return `Pending TSF (${w}×${l} m, ${pending.dam_height_m} m dam)`;
+  }
   if (pending.type === 'road') {
     return `Pending haul road (${pending.points.length} points)`;
   }
@@ -492,11 +535,12 @@ function updatePending(pending) {
 
   const g = new THREE.Group();
   const lift = 0.8;
-  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile' || pending.type === 'plant') && Array.isArray(pending.rect)) {
+  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile' || pending.type === 'plant' || pending.type === 'tsf') && Array.isArray(pending.rect)) {
     const [x, y, w, l] = pending.rect;
     const colour = pending.type === 'pit'
       ? 0xf2b632
-      : (pending.type === 'stockpile' ? 0xffd54f : (pending.type === 'plant' ? 0x26c6da : 0xffffff));
+      : (pending.type === 'stockpile' ? 0xffd54f
+        : (pending.type === 'plant' ? 0x26c6da : (pending.type === 'tsf' ? 0x38bdf8 : 0xffffff)));
     const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
       .map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
     g.add(dashedLine(pts, colour));
@@ -648,6 +692,7 @@ function clock(t) {
 }
 
 let autoBlastPending = false;
+let dewaterPending = false;
 
 function stateLabel(st) {
   return String(st || '').replace(/_/g, ' ');
@@ -695,6 +740,20 @@ function updateHud(state) {
   cfEl.classList.toggle('pos', cf > 0);
   cfEl.classList.toggle('neg', cf < 0);
   $('s-cpo').textContent = s.cost_per_oz_usd != null ? `$${fmt(s.cost_per_oz_usd)}/oz` : '–';
+
+  $('s-tsf-solids').textContent = `${fmt(s.tsf_solids_t ?? 0)} t`;
+  $('s-tsf-pond').textContent = `${fmt(s.tsf_pond_m3 ?? 0)} m³`;
+  $('s-tsf-fb').textContent = s.tsf_freeboard_m != null ? `${fmt(s.tsf_freeboard_m, 1)} m` : '–';
+  $('s-reclaim').textContent = `${fmt(s.reclaim_water_m3 ?? 0)} m³`;
+  $('s-makeup').textContent = `${fmt(s.makeup_water_m3 ?? 0)} m³`;
+  $('s-pit-water').textContent = `${fmt(s.pit_water_m3 ?? 0)} m³`;
+  $('s-river').textContent = `${fmt(s.river_discharge_m3 ?? 0)} m³`;
+  const wErr = s.water_balance_error_m3 ?? 0;
+  $('s-w-err').textContent = `${Math.abs(wErr) < 1e-6 ? '0' : wErr.toExponential(1)} m³`;
+  const chkDew = $('chk-dewater');
+  if (chkDew && !dewaterPending && typeof s.dewatering_on === 'boolean') {
+    chkDew.checked = s.dewatering_on;
+  }
 
   const btn = $('btn-play');
   btn.textContent = state.running ? 'Pause' : 'Start';
@@ -800,6 +859,14 @@ $('chk-autoblast').addEventListener('change', async (e) => {
     autoBlastPending = false;
   }
 });
+$('chk-dewater')?.addEventListener('change', async (e) => {
+  dewaterPending = true;
+  try {
+    await command(e.target.checked ? 'dewater on' : 'dewater off');
+  } finally {
+    dewaterPending = false;
+  }
+});
 $('btn-reset').addEventListener('click', () => command('reset'));
 $('btn-confirm').addEventListener('click', () => command('confirm'));
 $('btn-cancel').addEventListener('click', () => command('cancel'));
@@ -814,7 +881,7 @@ $('btn-clear-clicks').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------- graphical map toolbar
-const RECT_TOOLS = new Set(['pit', 'dump', 'stockpile', 'plant', 'drill_grid', 'blast_strip']);
+const RECT_TOOLS = new Set(['pit', 'dump', 'stockpile', 'plant', 'tsf', 'drill_grid', 'blast_strip']);
 const TOOL_HINTS = {
   orbit: '',
   drill: 'Click anywhere on the map to drill an exploration hole. Right-drag to pan.',
@@ -823,6 +890,7 @@ const TOOL_HINTS = {
   dump: 'Left-drag a rectangle on the map to propose a waste dump. Esc to cancel.',
   stockpile: 'Left-drag a rectangle on the map to propose an ore stockpile. Esc to cancel.',
   plant: 'Left-drag a rectangle on the map to propose a gold processing plant. Esc to cancel.',
+  tsf: 'Left-drag a rectangle on the map to propose a Tailings Storage Facility. Esc to cancel.',
   road: 'Click waypoints on the map for a haul road; double-click or press Enter to propose.',
   blast_strip: 'Left-drag a rectangle inside a pit to blast a strip on its current bench.',
   assign: 'Choose a pit, waste dump, and optional ore stockpile to assign the excavator.',
@@ -832,6 +900,7 @@ const TOOL_COLORS = {
   dump: 0xffffff,
   stockpile: 0xffd54f,
   plant: 0x26c6da,
+  tsf: 0x38bdf8,
   drill_grid: 0x4fc3f7,
   blast_strip: 0xff7043,
   road: 0xffe082,
@@ -1100,6 +1169,11 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
         x, y, width, length,
         throughput_tpd: Number($('opt-plant-tpd').value || 4000),
         recovery: Number($('opt-plant-rec').value || 92) / 100,
+      });
+    } else if (S.tool === 'tsf') {
+      await callTool('propose_tsf', {
+        x, y, width, length,
+        dam_height_m: Number($('opt-tsf-dam').value || 15),
       });
     } else if (S.tool === 'drill_grid') {
       await callTool('drill_grid', {
