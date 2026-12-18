@@ -35,6 +35,16 @@ width_m = 80.0           # east-west
 length_m = 60.0          # north-south
 depth_m = 15.0
 bench_height_m = 5.0
+batter_angle_deg = 90.0  # vertical walls for the Phase 1 demo
+berm_width_m = 0.0
+ramp = false
+
+[pit_design]
+# Default bench geometry for pits built with propose_pit (Phase 3+).
+bench_height_m = 5.0     # vertical bench step
+batter_angle_deg = 70.0  # bench face angle from horizontal
+berm_width_m = 4.0       # catch berm width between batters
+ramp = true              # in-pit ramp haulage (used in Phase 3 task 3)
 
 [dump]
 x_m = 330.0

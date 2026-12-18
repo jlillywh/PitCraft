@@ -40,6 +40,9 @@ class MineLayout:
             p["x_m"], p["y_m"], p["width_m"], p["length_m"],
             p["depth_m"], p["bench_height_m"],
             start_xy=start_xy,
+            batter_angle_deg=p.get("batter_angle_deg", 90.0),
+            berm_width_m=p.get("berm_width_m", 0.0),
+            ramp=p.get("ramp", False),
         )
         layout.add_pit(pit, loading_point=start_xy)
 
@@ -126,6 +129,9 @@ class MineLayout:
                     "rect": list(pit.rect),
                     "depth": pit.depth,
                     "bench_height": pit.bench_height,
+                    "batter_angle_deg": pit.batter_angle_deg,
+                    "berm_width_m": pit.berm_width_m,
+                    "ramp": pit.ramp,
                     "loading_point": (
                         [round(self.loading_points[pid][0], 3), round(self.loading_points[pid][1], 3)]
                         if pid in self.loading_points else None

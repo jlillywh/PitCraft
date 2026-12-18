@@ -260,16 +260,29 @@ def propose_pit(
     cx: float | None = None,
     cy: float | None = None,
     bench_height: float | None = None,
+    batter_angle_deg: float | None = None,
+    berm_width_m: float | None = None,
 ) -> dict:
     """Propose a rectangular pit (does not build until confirm_build is called)."""
+    pd = world.cfg.get("pit_design", {})
     try:
         w = _to_float(width, "width")
         l = _to_float(length, "length")
         d = _to_float(depth, "depth")
         bh = (
-            float(world.cfg["pit"]["bench_height_m"])
+            float(pd.get("bench_height_m", world.cfg["pit"]["bench_height_m"]))
             if bench_height is None
             else _to_float(bench_height, "bench_height")
+        )
+        batter = (
+            float(pd.get("batter_angle_deg", 70.0))
+            if batter_angle_deg is None
+            else _to_float(batter_angle_deg, "batter_angle_deg")
+        )
+        berm = (
+            float(pd.get("berm_width_m", 4.0))
+            if berm_width_m is None
+            else _to_float(berm_width_m, "berm_width_m")
         )
         rect = _resolve_rect(x, y, cx, cy, w, l)
     except ValueError as e:
@@ -287,26 +300,45 @@ def propose_pit(
         }
     if bh <= 0 or bh > d:
         return {"ok": False, "message": f"Bench height must be positive and at most pit depth ({d:g} m)."}
+    if not (0.0 < batter <= 90.0):
+        return {"ok": False, "message": "Batter angle must be greater than 0 and at most 90 degrees."}
+    if berm < 0.0:
+        return {"ok": False, "message": "Berm width must be non-negative."}
 
+    ramp = bool(pd.get("ramp", True))
     with world.lock:
         err = _check_footprint_free(world, rect, "pit")
         if err:
             return {"ok": False, "message": err}
         x0, y0, w, l = rect
+        preview = Pit(
+            world.sim.terrain,
+            x0, y0, w, l, d, bh,
+            start_xy=(x0 + w / 2.0, y0 + l / 2.0),
+            batter_angle_deg=batter,
+            berm_width_m=berm,
+            ramp=ramp,
+        )
+        vol = preview.design_volume_m3
+        tonnes = vol * world.sim.density
         proposal = {
             "type": "pit",
             "rect": [x0, y0, w, l],
             "depth": d,
             "bench_height": bh,
+            "batter_angle_deg": batter,
+            "berm_width_m": berm,
+            "ramp": ramp,
+            "design_volume_m3": vol,
+            "design_tonnes": tonnes,
         }
         world.pending = proposal
 
-    vol = w * l * d
-    tonnes = vol * world.sim.density
     return {
         "ok": True,
         "message": (
-            f"Proposed pit {w:g} x {l:g} m, {d:g} m deep at SW ({x0:g}, {y0:g}) "
+            f"Proposed pit {w:g} x {l:g} m, {d:g} m deep "
+            f"(batter {batter:g} deg, berm {berm:g} m) at SW ({x0:g}, {y0:g}) "
             f"({vol:,.0f} bank m3, {tonnes:,.0f} t). Confirm to build or cancel."
         ),
         "proposal": proposal,
@@ -441,12 +473,16 @@ def confirm_build(world: World) -> dict:
             x0, y0, w, l = rect
             lp = _access_point_for_rect(layout.roads, rect, max_dist, offset, bounds)
             start_xy = lp if lp is not None else (x0 + w / 2.0, y0 + l / 2.0)
+            pd = world.cfg.get("pit_design", {})
             pit = Pit(
                 world.sim.terrain,
                 x0, y0, w, l,
                 proposal["depth"],
                 proposal["bench_height"],
                 start_xy=start_xy,
+                batter_angle_deg=proposal.get("batter_angle_deg", float(pd.get("batter_angle_deg", 70.0))),
+                berm_width_m=proposal.get("berm_width_m", float(pd.get("berm_width_m", 4.0))),
+                ramp=proposal.get("ramp", bool(pd.get("ramp", True))),
             )
             pit_id = layout.add_pit(pit, loading_point=lp)
             world.pending = None
@@ -725,6 +761,14 @@ TOOL_SPECS: list[dict] = [
                 "length": {"type": "number", "description": "North-south length in metres (10-400)."},
                 "depth": {"type": "number", "description": "Total pit depth in metres (5-100)."},
                 "bench_height": {"type": "number", "description": "Optional bench height in metres."},
+                "batter_angle_deg": {
+                    "type": "number",
+                    "description": "Optional bench face angle from horizontal in degrees (0-90; 90 is vertical).",
+                },
+                "berm_width_m": {
+                    "type": "number",
+                    "description": "Optional catch berm width between benches in metres (>= 0).",
+                },
             },
             "required": ["width", "length", "depth"],
         },

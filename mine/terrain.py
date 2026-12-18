@@ -88,41 +88,107 @@ def _order_by_distance(terrain: Terrain, cells: np.ndarray, x: float, y: float) 
     return cells[np.lexsort((cells, np.round(d2, 6)))]
 
 
+def bench_setback(bench_height: float, batter_angle_deg: float, berm_width_m: float) -> float:
+    """Horizontal setback per bench: bench_height / tan(batter) + berm (0 for 90 deg and berm 0)."""
+    batter = float(batter_angle_deg)
+    berm = float(berm_width_m)
+    if not (0.0 < batter <= 90.0):
+        raise ValueError("batter_angle_deg must be greater than 0 and at most 90 degrees")
+    if berm < 0.0:
+        raise ValueError("berm_width_m must be non-negative")
+    batter_offset = 0.0 if abs(batter - 90.0) <= EPS else float(bench_height) / math.tan(math.radians(batter))
+    return batter_offset + berm
+
+
 class Pit:
-    """A rectangular pit mined top-down in benches.
+    """A rectangular pit mined top-down in benches, with optional stepped walls.
 
     Within each bench the excavator works outward from the loading point, so
-    the face advances away from the trucks. Phase 1 pits have vertical walls
-    (no batters or berms yet; those come with bench design in Phase 3).
+    the face advances away from the trucks. Bench k (0-based) includes only
+    cells whose centres are at least k * setback from the pit's outer edge
+    (distance to the nearest rectangle side). When batter_angle_deg == 90 and
+    berm_width_m == 0, setback is 0 and walls are vertical (Phase 1 demo).
     """
 
-    def __init__(self, terrain: Terrain, x: float, y: float, width: float, length: float,
-                 depth: float, bench_height: float, start_xy: tuple[float, float]):
+    def __init__(
+        self,
+        terrain: Terrain,
+        x: float,
+        y: float,
+        width: float,
+        length: float,
+        depth: float,
+        bench_height: float,
+        start_xy: tuple[float, float],
+        batter_angle_deg: float = 90.0,
+        berm_width_m: float = 0.0,
+        ramp: bool = False,
+    ):
         self.terrain = terrain
         self.rect = (float(x), float(y), float(width), float(length))
         self.depth = float(depth)
         self.bench_height = float(bench_height)
+        self.batter_angle_deg = float(batter_angle_deg)
+        self.berm_width_m = float(berm_width_m)
+        self.ramp = bool(ramp)
+        self.setback = bench_setback(self.bench_height, self.batter_angle_deg, self.berm_width_m)
+
         cells = terrain.cells_in_rect(x, y, width, length)
         if cells.size == 0:
             raise ValueError("pit footprint is outside the terrain")
         self.cells = cells
-        self.order = _order_by_distance(terrain, cells, *start_xy)
-        self.surface = terrain.flat[self.order].copy()  # pre-mining elevation, in dig order
-        self.n_benches = max(1, int(math.ceil(self.depth / self.bench_height - EPS)))
+        self._max_benches = max(1, int(math.ceil(self.depth / self.bench_height - EPS)))
+        self._build_benches(start_xy)
         self.bench = 0
         self.ptr = 0
         self.removed_bank_m3 = 0.0
+
+    def _build_benches(self, start_xy: tuple[float, float]) -> None:
+        self.order = _order_by_distance(self.terrain, self.cells, *start_xy)
+        self.surface = self.terrain.flat[self.order].copy()  # pre-mining elevation, in dig order
+
+        x0, y0, w, l = self.rect
+        j, i = np.divmod(self.order, self.terrain.nx)
+        cx = (i + 0.5) * self.terrain.cell
+        cy = (j + 0.5) * self.terrain.cell
+        d_edge = np.minimum(
+            np.minimum(cx - x0, (x0 + w) - cx),
+            np.minimum(cy - y0, (y0 + l) - cy),
+        )
+
+        self.bench_orders: list[np.ndarray] = []
+        self.bench_surfaces: list[np.ndarray] = []
+        for k in range(self._max_benches):
+            inset = k * self.setback
+            if inset <= EPS:
+                b_order = self.order
+                b_surface = self.surface
+            else:
+                mask = d_edge >= inset - EPS
+                if not np.any(mask):
+                    break
+                b_order = self.order[mask]
+                b_surface = self.surface[mask]
+            self.bench_orders.append(b_order)
+            self.bench_surfaces.append(b_surface)
+
+        self.n_benches = len(self.bench_orders)
 
     def set_start(self, start_xy: tuple[float, float]) -> None:
         """Re-order dig cells from a new loading point (only before digging starts)."""
         if self.removed_bank_m3 > 0:
             return
-        self.order = _order_by_distance(self.terrain, self.cells, *start_xy)
-        self.surface = self.terrain.flat[self.order].copy()
+        self._build_benches(start_xy)
 
     @property
     def design_volume_m3(self) -> float:
-        return self.cells.size * self.terrain.cell_area * self.depth
+        area = self.terrain.cell_area
+        return float(
+            sum(
+                b_order.size * area * self.bench_thickness(k)
+                for k, b_order in enumerate(self.bench_orders)
+            )
+        )
 
     @property
     def complete(self) -> bool:
@@ -131,16 +197,21 @@ class Pit:
     def bench_floor_offset(self, bench: int) -> float:
         return min((bench + 1) * self.bench_height, self.depth)
 
+    def bench_thickness(self, bench: int) -> float:
+        top = min(bench * self.bench_height, self.depth)
+        return self.bench_floor_offset(bench) - top
+
     def current_cell(self) -> int | None:
         if self.complete:
             return None
-        return int(self.order[self.ptr])
+        return int(self.bench_orders[self.bench][self.ptr])
 
     def floor_elevation(self) -> float:
         """Elevation of the bench currently being mined (at the current cell)."""
         if self.complete:
-            return float(self.surface.min() - self.depth)
-        return float(self.surface[self.ptr] - self.bench_floor_offset(self.bench))
+            last = self.n_benches - 1
+            return float(self.bench_surfaces[last].min() - self.bench_floor_offset(last))
+        return float(self.bench_surfaces[self.bench][self.ptr] - self.bench_floor_offset(self.bench))
 
     def dig(self, volume_m3: float) -> float:
         """Remove up to volume_m3 of bank material; return what was removed."""
@@ -149,9 +220,11 @@ class Pit:
         want = float(volume_m3)
         got = 0.0
         while want - got > EPS and not self.complete:
+            b_order = self.bench_orders[self.bench]
+            b_surface = self.bench_surfaces[self.bench]
             k = self.ptr
-            idx = int(self.order[k])
-            floor = self.surface[k] - self.bench_floor_offset(self.bench)
+            idx = int(b_order[k])
+            floor = b_surface[k] - self.bench_floor_offset(self.bench)
             avail = (flat[idx] - floor) * area
             take = min(avail, want - got)
             if take > 0:
@@ -167,7 +240,7 @@ class Pit:
 
     def _advance(self) -> None:
         self.ptr += 1
-        if self.ptr >= self.order.size:
+        if self.ptr >= self.bench_orders[self.bench].size:
             self.ptr = 0
             self.bench += 1
 

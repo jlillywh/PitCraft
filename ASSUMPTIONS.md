@@ -42,9 +42,20 @@ Keep the two in step.
 | pit.x_m, y_m, width_m, length_m | (80, 160), 80 × 60 m | A starter pit west of the loading point. |
 | pit.depth_m | 15 m | Three benches; about 72,000 bank m³ (194,000 t). |
 | pit.bench_height_m | 5 m | Common bench height for selective gold mining. |
+| pit.batter_angle_deg | 90° | Vertical walls so the Phase 1 demo keeps its exact 72,000 m³ volume. |
+| pit.berm_width_m | 0 m | No catch berms in the Phase 1 demo. |
+| pit.ramp | `false` | Phase 1 demo loads at the rim with no in-pit ramp leg. |
 | *rule* build limits | 10–400 m sides, 5–100 m deep | Guardrails on proposed pits in Phase 2. |
-| *rule* walls | vertical | Batters and berms come with Phase 3. |
 | *rule* dig order | bench by bench, outward from the loading point | Simple face advance away from the trucks. |
+
+## Pit design (Phase 3 defaults for proposed pits)
+| Key | Value | Reason |
+|---|---|---|
+| pit_design.bench_height_m | 5 m | Default vertical bench step for pits built with `propose_pit`. |
+| pit_design.batter_angle_deg | 70° | Typical hard-rock bench face angle from horizontal. |
+| pit_design.berm_width_m | 4 m | Catch berm width between benches for rockfall containment. |
+| pit_design.ramp | `true` | Proposed pits use an in-pit haul ramp (activated in Phase 3 task 3). |
+| *derived* bench setback | 5.82 m | `bench_height / tan(batter) + berm` = 5 / tan(70°) + 4; horizontal inset per bench. |
 
 ## Dump
 | Key | Value | Reason |
