@@ -92,6 +92,25 @@ Keep the two in step.
 | drilling.default_grid_spacing_m | 40 m | Typical starter exploration grid spacing over a target area. |
 | drilling.max_grid_holes | 25 | Caps a single `drill_grid` call so the map stays readable and fast. |
 
+## Processing plant
+| Key | Value | Reason |
+|---|---|---|
+| plant.default_width_m × length_m | 60 × 40 m | Compact mill/CIL complex footprint that fits easily alongside stockpiles. |
+| plant.throughput_tpd | 4,000 t/day | Typical mid-tier open-pit CIL gold plant (~1.46 Mt/year). |
+| plant.recovery | 0.92 (92%) | Standard CIL/CIP metallurgical gold recovery for free-milling hard-rock ore. |
+| plant.step_s | 300 s | Continuous SimPy integration cadence (plus exact flush at the end of every `run_for`). |
+
+## Economics (USD)
+| Key | Value | Reason |
+|---|---|---|
+| economics.gold_price_usd_oz | $2,600 /oz | Broad recent realized gold price assumption. |
+| economics.mining_cost_usd_t | $3.20 /t | Open-pit excavation & pit operations unit cost per total tonne mined. |
+| economics.haul_cost_usd_tkm | $0.35 /t-km | Rigid haul truck fuel, tyres, and maintenance per tonne-km (including ramp legs). |
+| economics.explosives_cost_usd_kg | $1.50 /kg | Bulk ANFO/emulsion and accessories cost per kg of explosive. |
+| economics.processing_cost_usd_t | $18.00 /t | Crushing, grinding, cyanide leach, power, and reagents per tonne ore milled. |
+| economics.ga_cost_usd_day | $15,000 /day | Site general & administrative overhead (~$5.5 M/yr) once active. |
+| economics.drilling_cost_usd_m | $120 /m | Typical exploration RC/diamond drilling + assaying cost per metre drilled. |
+
 ## Dump
 | Key | Value | Reason |
 |---|---|---|
@@ -140,3 +159,4 @@ Keep the two in step.
 - In-pit ramp at 10 m depth (10% grade): leg ≥ 100 m adds 18 s empty down (20 km/h) + 36 s loaded up (10 km/h) = **+54 s** per cycle.
 - Blasting 5,000 bank m³: 13,500 t of rock, **6,500 loose m³** of rubble (× 1.30 swell), **3,375 kg** of explosives (× 0.25 kg/t).
 - Contained gold: 100,000 t of ore at 1.50 g/t = 150,000 g = **4,822.6 troy oz** (`÷ 31.1034768`).
+- Plant feed: 4,000 t/day at 1.50 g/t and 92% recovery pours **177.5 oz/day** ($461k/day revenue at $2,600/oz) and generates 4,000 t/day of tailings solids.

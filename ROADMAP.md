@@ -60,10 +60,17 @@ Done (2026-12-18):
 - Structured tool endpoint (`POST /api/tool`) dispatching directly to `mine.tools` without mutating clicked waypoints.
 - Left-side `#toolbar` mode dock (`Orbit`, `Drill`, `Drill Grid`, `Pit`, `Waste Dump`, `Ore Stockpile`, `Haul Road`, `Blast Strip`, `Assign & Cutoff`) with live 3D rubber-band previews (`W × L m`, hole count, polyline length), inline tool parameters, and `Esc`/`Enter` shortcuts.
 
-## 🔜 Phase 5 – Processing and economics
+## ✅ Phase 5 – Processing and economics
+Step-by-step plan: `docs/phase5-plan.md`.
 Plant throughput and recovery, gold produced, costs and revenue dashboard.
 
-## ⬜ Phase 6 – Water and tailings
+Done (2026-12-18):
+- Gold processing plant (`mine/plant.py`, `[plant]`): `ProcessingPlant` footprint, continuous SimPy stockpile reclaim (`Dump.reclaim` keeping terrain volume exact), configurable throughput (4,000 t/day) and metallurgical recovery (92%), poured gold (g & oz), tailings solids generation, and closed mass + metal balances (`gold_dug_g = on_trucks + waste + stockpiled + recovered + tailings`).
+- Operating economics (`mine/plant.py`, `mine/haulage.py`, `[economics]`): gold revenue ($2,600/oz) vs. mining ($3.20/t), haulage ($0.35/t-km), blasting ($1.50/kg), processing ($18/t), drilling ($120/m), and G&A ($15,000/day), net cashflow, and unit cash cost ($/oz).
+- Tools & commands: `propose_plant` / `plant here [W L]`, `set_plant_rate` / `plant rate TPD`, `economics_summary` / `economics`.
+- Browser UI (`web/`): 3D processing plant complex (mill hall + 4 CIL leach tanks), **Plant** graphical map toolbar tool, and live **Plant & Economics** HUD panel.
+
+## 🔜 Phase 6 – Water and tailings
 Slurry to the tailings facility, solids settling into a beach, pond level, reclaim to the plant,
 pit dewatering, discharge to the river. Full water and solids balance checks.
 

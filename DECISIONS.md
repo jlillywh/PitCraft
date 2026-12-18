@@ -48,3 +48,6 @@ Choices made without asking, with the simpler option picked. Newest at the botto
 
 ## Phase 4b (2026-12-18)
 35. **Structured `/api/tool` endpoint for the graphical map toolbar.** Added `POST /api/tool` (`{"name", "args"}`) dispatching directly to `mine.tools.TOOLS` so click-and-drag footprints, road polylines, drill holes/grids, blast strips, and dropdown assignments share the exact same validation and confirmation flow as typed commands and the AI agent without mutating `world.clicks`. While a drawing mode is active in `app.js`, `controls.enableRotate` is disabled so left-drag draws rubber-band 3D previews while right-drag pan and scroll zoom remain active.
+
+## Phase 5 (2026-12-18)
+36. **Exact continuous plant integration and reverse-order stockpile reclaim.** `MineSim` advances the processing plant via a 300 s SimPy loop AND flushes any trailing `env.now - _last_plant_t` at the end of `run_for()`, so both browser ticks and exact 24 h test windows integrate smoothly without missing fractional steps. `Dump.reclaim()` removes loose volume in reverse placement order so stockpile terrain volume always equals `placed_tonnes / density * swell`. Haulage operating cost tracks cumulative `haul_tkm` including in-pit ramp legs.
