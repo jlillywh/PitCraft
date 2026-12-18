@@ -122,6 +122,8 @@ class MineLayout:
         depth_m: float,
         intervals: list[dict],
         hole_id: int | None = None,
+        primary_element: str = "Au",
+        unit: str = "g/t",
     ) -> Drillhole:
         if hole_id is None:
             hole_id = self._next_drillhole_id
@@ -133,6 +135,8 @@ class MineLayout:
             collar_z=float(collar_z),
             depth_m=float(depth_m),
             intervals=[dict(iv) for iv in intervals],
+            primary_element=str(primary_element),
+            unit=str(unit),
         )
         self.drillholes[hole_id] = dh
         return dh

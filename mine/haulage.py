@@ -488,7 +488,11 @@ class MineSim:
             raise ValueError(f"Drill depth must be between 0 and {self.max_drill_depth_m:g} m")
         intervals = self.block_model.sample_drillhole(x, y, d, interval_m=self.drill_interval_m)
         collar_z = self.terrain.height_at(float(x), float(y))
-        return self.mine_layout.add_drillhole(x, y, collar_z, d, intervals)
+        return self.mine_layout.add_drillhole(
+            x, y, collar_z, d, intervals,
+            primary_element=self.block_model.primary_element,
+            unit=self.block_model.unit,
+        )
 
     def _dig_bucket_m3_and_gold(self, pit: Pit, want_m3: float) -> tuple[float, float]:
         got, gold_g = pit.dig_with_gold(want_m3, self.block_model, self.density, blasted_only=True)
@@ -961,6 +965,11 @@ class MineSim:
             "bucket_t": round(self.bucket_t, 2),
             "trucks": self.active_trucks,
             "drillholes": len(self.mine_layout.drillholes),
+            "deposit": self.block_model.deposit,
+            "deposit_label": self.block_model.preset["label"],
+            "primary_element": self.block_model.primary_element,
+            "grade_unit": self.block_model.unit,
+            "default_route": self.block_model.preset["default_route"],
             "cutoff_grade_gt": round(self.cutoff_grade_gt, 3),
             "ore_dug_t": round(self.ore_dug_t, 1),
             "waste_dug_t": round(self.waste_dug_t, 1),

@@ -25,6 +25,7 @@ HELP = """Commands:
   dewater on|off                toggle pit dewatering pumps
   water                         show site-wide water and tailings balance
   dem flat|sample|PATH          load flat terrain, sample valley DEM, or a DEM file; resets
+  deposit gold|gold_copper|copper|iron  switch mineral deposit preset; resets
   save [NAME]                   save the current mine project (default name: project)
   load NAME                     load a saved mine project
   saves                         list saved mine projects
@@ -274,6 +275,8 @@ def run_command(world: World, text: str) -> str:
             return tools.water_balance_summary(world)["message"]
         if cmd == "dem" and len(args) == 1:
             return tools.load_dem(world, args[0])["message"]
+        if cmd == "deposit" and len(args) == 1:
+            return tools.set_deposit(world, args[0])["message"]
         if cmd == "save" and len(args) <= 1:
             from . import save as save_mod
 

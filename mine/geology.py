@@ -1,9 +1,13 @@
-"""Synthetic 3D gold block model (Phase 4 geology).
+"""Synthetic 3D mineral block model with ore domains and multi-commodity presets (Phase 4 + Phase 8).
 
-The deposit is a deterministic, seeded 3D grid of gold grades (g/t Au) below the
-original ground surface, containing two ellipsoidal mineralized zones whose
-grade falls off smoothly away from their centres. The un-drilled model stays
-hidden on the server; players discover ore by drilling exploration holes.
+Supports four realistic open-pit deposit presets:
+- ``gold``: Gold-only deposit (Au g/t, CIL / heap leach)
+- ``gold_copper``: Polymetallic Au-Cu porphyry (shallow Au cap + deeper Cu-Au sulfide core)
+- ``copper``: Copper porphyry deposit (Cu %, flotation / oxide leach)
+- ``iron``: Banded iron / hematitic ironstone deposit (Fe %, crush-screen & beneficiation)
+
+Every block also carries a weathering/lithology domain (0=overburden, 1=oxide,
+2=transition, 3=sulfide) and an acid-forming (PAF vs. NAF) classification.
 """
 from __future__ import annotations
 
@@ -14,6 +18,52 @@ import numpy as np
 
 TROY_OZ_G = 31.1034768  # exact grams per troy ounce
 EPS = 1e-9
+
+DOMAIN_OVERBURDEN = 0
+DOMAIN_OXIDE = 1
+DOMAIN_TRANSITION = 2
+DOMAIN_SULFIDE = 3
+
+DOMAIN_NAMES: tuple[str, ...] = ("overburden", "oxide", "transition", "sulfide")
+
+DEPOSIT_PRESETS: dict[str, dict] = {
+    "gold": {
+        "label": "Gold (Au)",
+        "primary_element": "Au",
+        "elements": ("Au",),
+        "unit": "g/t",
+        "default_cutoff": 0.8,
+        "default_route": "cil",
+        "paf_sulfide": True,
+    },
+    "gold_copper": {
+        "label": "Gold-Copper Porphyry (Au + Cu)",
+        "primary_element": "Au",
+        "elements": ("Au", "Cu"),
+        "unit": "g/t Au / % Cu",
+        "default_cutoff": 0.6,
+        "default_route": "flotation",
+        "paf_sulfide": True,
+    },
+    "copper": {
+        "label": "Copper Porphyry (Cu)",
+        "primary_element": "Cu",
+        "elements": ("Cu",),
+        "unit": "% Cu",
+        "default_cutoff": 0.35,
+        "default_route": "flotation",
+        "paf_sulfide": True,
+    },
+    "iron": {
+        "label": "Iron Ore (Fe)",
+        "primary_element": "Fe",
+        "elements": ("Fe",),
+        "unit": "% Fe",
+        "default_cutoff": 50.0,
+        "default_route": "beneficiation",
+        "paf_sulfide": False,
+    },
+}
 
 
 def grams_to_oz(grams: float) -> float:
@@ -32,17 +82,20 @@ class OreZone:
     ry: float
     rz: float
     peak_grade_gt: float
+    element: str = "Au"
 
 
 @dataclass
 class Drillhole:
-    """One vertical exploration drillhole with downhole gold assay intervals."""
+    """One vertical exploration drillhole with downhole assay & lithology intervals."""
     id: int
     x: float
     y: float
     collar_z: float
     depth_m: float
     intervals: list[dict]
+    primary_element: str = "Au"
+    unit: str = "g/t"
 
     @property
     def max_grade_gt(self) -> float:
@@ -60,6 +113,18 @@ class Drillhole:
             for iv in self.intervals
         )
         return weighted / total_len
+
+    @property
+    def max_cu_pct(self) -> float:
+        return max((float(iv.get("cu_pct", 0.0)) for iv in self.intervals), default=0.0)
+
+    @property
+    def max_fe_pct(self) -> float:
+        return max((float(iv.get("fe_pct", 0.0)) for iv in self.intervals), default=0.0)
+
+    @property
+    def has_paf(self) -> bool:
+        return any(bool(iv.get("paf", False)) for iv in self.intervals)
 
     @property
     def best_interval(self) -> dict | None:
@@ -82,15 +147,20 @@ class Drillhole:
             "y": round(self.y, 2),
             "collar_z": round(self.collar_z, 2),
             "depth_m": round(self.depth_m, 2),
+            "primary_element": self.primary_element,
+            "unit": self.unit,
             "max_grade_gt": round(self.max_grade_gt, 3),
             "avg_grade_gt": round(self.avg_grade_gt, 3),
+            "max_cu_pct": round(self.max_cu_pct, 3),
+            "max_fe_pct": round(self.max_fe_pct, 2),
+            "has_paf": self.has_paf,
             "ore_metres": round(self.ore_metres(cutoff_gt), 2),
             "intervals": [dict(iv) for iv in self.intervals],
         }
 
 
 class BlockModel:
-    """Seeded 3D gold grade block model (`grades_gt[kz, jy, ix]`, g/t Au)."""
+    """Seeded 3D multi-mineral and ore-domain block model (`[kz, jy, ix]`)."""
 
     def __init__(
         self,
@@ -102,7 +172,22 @@ class BlockModel:
         block_size_z_m: float = 5.0,
         max_depth_m: float = 100.0,
         background_grade_gt: float = 0.05,
+        deposit: str = "gold",
+        overburden_depth_m: float = 4.0,
+        oxide_depth_m: float = 18.0,
+        transition_depth_m: float = 26.0,
     ):
+        dep = str(deposit or "gold").strip().lower()
+        if dep not in DEPOSIT_PRESETS:
+            raise ValueError(
+                f"Unknown deposit preset {deposit!r}. Choose from: {', '.join(DEPOSIT_PRESETS)}"
+            )
+        self.deposit = dep
+        self.preset = DEPOSIT_PRESETS[dep]
+        self.primary_element: str = self.preset["primary_element"]
+        self.unit: str = self.preset["unit"]
+        self.paf_sulfide: bool = bool(self.preset["paf_sulfide"])
+
         self.width_m = float(width_m)
         self.length_m = float(length_m)
         self.ground_elevation_m = float(ground_elevation_m)
@@ -111,6 +196,9 @@ class BlockModel:
         self.block_z = float(block_size_z_m)
         self.max_depth_m = float(max_depth_m)
         self.background_grade_gt = float(background_grade_gt)
+        self.overburden_depth_m = float(overburden_depth_m)
+        self.oxide_depth_m = float(oxide_depth_m)
+        self.transition_depth_m = float(transition_depth_m)
 
         if self.block_xy <= 0.0 or self.block_z <= 0.0 or self.max_depth_m <= 0.0:
             raise ValueError("block sizes and max_depth_m must be positive")
@@ -121,9 +209,15 @@ class BlockModel:
         self.ny = max(1, int(math.ceil(self.length_m / self.block_xy - EPS)))
         self.nz = max(1, int(math.ceil(self.max_depth_m / self.block_z - EPS)))
 
+        # Primary RNG preserves exact Phase 4 gold grades bit-for-bit when deposit == "gold".
         rng = np.random.default_rng(self.seed)
         self.zones: tuple[OreZone, ...] = self._generate_zones(rng)
-        self.grades_gt: np.ndarray = self._build_grid(rng)
+        self.grades: dict[str, np.ndarray] = self._build_grade_grids(rng)
+        self.grades_gt: np.ndarray = self.grades[self.primary_element]
+
+        # Separate RNG for weathering horizons so gold grades stay untouched.
+        dom_rng = np.random.default_rng(self.seed + 1009)
+        self.domains: np.ndarray = self._build_domains(dom_rng)
 
     @classmethod
     def from_config(cls, cfg: dict) -> "BlockModel":
@@ -138,59 +232,150 @@ class BlockModel:
             block_size_z_m=float(g.get("block_size_z_m", 5.0)),
             max_depth_m=float(g.get("max_depth_m", 100.0)),
             background_grade_gt=float(g.get("background_grade_gt", 0.05)),
+            deposit=str(g.get("deposit", "gold")),
+            overburden_depth_m=float(g.get("overburden_depth_m", 4.0)),
+            oxide_depth_m=float(g.get("oxide_depth_m", 18.0)),
+            transition_depth_m=float(g.get("transition_depth_m", 26.0)),
         )
 
     def _generate_zones(self, rng: np.random.Generator) -> tuple[OreZone, ...]:
-        """Generate two separated ellipsoidal ore zones comfortably inside the map."""
+        """Generate two separated ellipsoidal ore zones for the active deposit preset."""
         w, l = self.width_m, self.length_m
         max_d = self.max_depth_m
 
-        # Main zone: shallow-to-moderate depth, higher peak grade (3.5-4.5 g/t)
-        cx1 = float(rng.uniform(0.22 * w, 0.46 * w))
-        cy1 = float(rng.uniform(0.28 * l, 0.72 * l))
-        d1 = float(rng.uniform(min(15.0, 0.20 * max_d), min(28.0, 0.35 * max_d)))
-        rx1 = float(rng.uniform(34.0, 46.0))
-        ry1 = float(rng.uniform(28.0, 40.0))
-        rz1 = float(rng.uniform(12.0, 17.0))
-        peak1 = float(rng.uniform(3.5, 4.5))
+        if self.deposit in ("gold", "gold_copper"):
+            # Identical RNG sequence to Phase 4 so seed=42 gold zones never shift.
+            cx1 = float(rng.uniform(0.22 * w, 0.46 * w))
+            cy1 = float(rng.uniform(0.28 * l, 0.72 * l))
+            d1 = float(rng.uniform(min(15.0, 0.20 * max_d), min(28.0, 0.35 * max_d)))
+            rx1 = float(rng.uniform(34.0, 46.0))
+            ry1 = float(rng.uniform(28.0, 40.0))
+            rz1 = float(rng.uniform(12.0, 17.0))
+            peak1 = float(rng.uniform(3.5, 4.5))
 
-        # Secondary zone: offset to the eastern half, slightly deeper (2.0-3.0 g/t)
+            cx2 = float(rng.uniform(0.56 * w, 0.78 * w))
+            cy2 = float(rng.uniform(0.25 * l, 0.75 * l))
+            d2 = float(rng.uniform(min(25.0, 0.30 * max_d), min(45.0, 0.55 * max_d)))
+            rx2 = float(rng.uniform(26.0, 36.0))
+            ry2 = float(rng.uniform(24.0, 34.0))
+            rz2 = float(rng.uniform(10.0, 15.0))
+            peak2 = float(rng.uniform(2.0, 3.0))
+
+            zones = [
+                OreZone("Main zone", cx1, cy1, d1, rx1, ry1, rz1, peak1, element="Au"),
+                OreZone("East zone", cx2, cy2, d2, rx2, ry2, rz2, peak2, element="Au"),
+            ]
+            if self.deposit == "gold_copper":
+                # Porphyry Cu core slightly deeper under each Au zone
+                zones.append(OreZone("Main Cu core", cx1 + 8.0, cy1 - 5.0, min(d1 + 10.0, 0.7 * max_d), rx1 * 1.15, ry1 * 1.1, rz1 * 1.2, 1.45, element="Cu"))
+                zones.append(OreZone("East Cu core", cx2 - 6.0, cy2 + 6.0, min(d2 + 8.0, 0.75 * max_d), rx2 * 1.15, ry2 * 1.1, rz2 * 1.2, 1.05, element="Cu"))
+            return tuple(zones)
+
+        if self.deposit == "copper":
+            cx1 = float(rng.uniform(0.22 * w, 0.46 * w))
+            cy1 = float(rng.uniform(0.28 * l, 0.72 * l))
+            d1 = float(rng.uniform(min(18.0, 0.25 * max_d), min(34.0, 0.42 * max_d)))
+            rx1 = float(rng.uniform(40.0, 55.0))
+            ry1 = float(rng.uniform(34.0, 48.0))
+            rz1 = float(rng.uniform(14.0, 20.0))
+            peak1 = float(rng.uniform(1.4, 2.2))
+
+            cx2 = float(rng.uniform(0.56 * w, 0.78 * w))
+            cy2 = float(rng.uniform(0.25 * l, 0.75 * l))
+            d2 = float(rng.uniform(min(26.0, 0.32 * max_d), min(46.0, 0.56 * max_d)))
+            rx2 = float(rng.uniform(32.0, 44.0))
+            ry2 = float(rng.uniform(28.0, 40.0))
+            rz2 = float(rng.uniform(12.0, 18.0))
+            peak2 = float(rng.uniform(0.9, 1.5))
+            return (
+                OreZone("Main Cu porphyry", cx1, cy1, d1, rx1, ry1, rz1, peak1, element="Cu"),
+                OreZone("East Cu zone", cx2, cy2, d2, rx2, ry2, rz2, peak2, element="Cu"),
+            )
+
+        # Iron ore: broad, shallow hematitic bedded lenses (58-66% Fe)
+        cx1 = float(rng.uniform(0.24 * w, 0.48 * w))
+        cy1 = float(rng.uniform(0.28 * l, 0.72 * l))
+        d1 = float(rng.uniform(min(10.0, 0.14 * max_d), min(20.0, 0.26 * max_d)))
+        rx1 = float(rng.uniform(50.0, 68.0))
+        ry1 = float(rng.uniform(42.0, 58.0))
+        rz1 = float(rng.uniform(12.0, 18.0))
+        peak1 = float(rng.uniform(58.0, 66.0))
+
         cx2 = float(rng.uniform(0.56 * w, 0.78 * w))
         cy2 = float(rng.uniform(0.25 * l, 0.75 * l))
-        d2 = float(rng.uniform(min(25.0, 0.30 * max_d), min(45.0, 0.55 * max_d)))
-        rx2 = float(rng.uniform(26.0, 36.0))
-        ry2 = float(rng.uniform(24.0, 34.0))
-        rz2 = float(rng.uniform(10.0, 15.0))
-        peak2 = float(rng.uniform(2.0, 3.0))
-
+        d2 = float(rng.uniform(min(14.0, 0.18 * max_d), min(26.0, 0.34 * max_d)))
+        rx2 = float(rng.uniform(38.0, 52.0))
+        ry2 = float(rng.uniform(34.0, 46.0))
+        rz2 = float(rng.uniform(10.0, 16.0))
+        peak2 = float(rng.uniform(52.0, 60.0))
         return (
-            OreZone("Main zone", cx1, cy1, d1, rx1, ry1, rz1, peak1),
-            OreZone("East zone", cx2, cy2, d2, rx2, ry2, rz2, peak2),
+            OreZone("Main Fe lens", cx1, cy1, d1, rx1, ry1, rz1, peak1, element="Fe"),
+            OreZone("East Fe lens", cx2, cy2, d2, rx2, ry2, rz2, peak2, element="Fe"),
         )
 
-    def _build_grid(self, rng: np.random.Generator) -> np.ndarray:
+    def _build_grade_grids(self, rng: np.random.Generator) -> dict[str, np.ndarray]:
         xs = (np.arange(self.nx, dtype=np.float64) + 0.5) * self.block_xy
         ys = (np.arange(self.ny, dtype=np.float64) + 0.5) * self.block_xy
         ds = (np.arange(self.nz, dtype=np.float64) + 0.5) * self.block_z
-
         zz, yy, xx = np.meshgrid(ds, ys, xs, indexing="ij")
-        mineral = np.zeros_like(xx, dtype=np.float64)
-        for z in self.zones:
-            r2 = (
-                ((xx - z.cx) / z.rx) ** 2
-                + ((yy - z.cy) / z.ry) ** 2
-                + ((zz - z.depth_m) / z.rz) ** 2
-            )
-            contrib = z.peak_grade_gt * np.exp(-0.5 * r2)
-            mineral = np.maximum(mineral, contrib)
 
-        # Subtle seeded geological variability (±5%) so radial falloff stays clear.
-        noise = np.clip(1.0 + rng.normal(0.0, 0.025, size=mineral.shape), 0.95, 1.05)
-        grades = np.maximum(self.background_grade_gt, (self.background_grade_gt + mineral) * noise)
-        return grades
+        zeros = np.zeros_like(xx, dtype=np.float64)
+        grids: dict[str, np.ndarray] = {"Au": zeros.copy(), "Cu": zeros.copy(), "Fe": zeros.copy()}
 
-    def grade_at(self, x: float, y: float, z: float) -> float:
-        """Gold grade (g/t Au) at world coordinates (x, y, z); 0.0 outside modelled bounds."""
+        def _fill_element(elem: str, bg: float, noise_rng: np.random.Generator, cap: float | None = None) -> np.ndarray:
+            mineral = np.zeros_like(xx, dtype=np.float64)
+            for z in self.zones:
+                if z.element != elem:
+                    continue
+                r2 = (
+                    ((xx - z.cx) / z.rx) ** 2
+                    + ((yy - z.cy) / z.ry) ** 2
+                    + ((zz - z.depth_m) / z.rz) ** 2
+                )
+                contrib = z.peak_grade_gt * np.exp(-0.5 * r2)
+                mineral = np.maximum(mineral, contrib)
+            noise = np.clip(1.0 + noise_rng.normal(0.0, 0.025, size=mineral.shape), 0.95, 1.05)
+            out = np.maximum(bg, (bg + mineral) * noise)
+            if cap is not None:
+                out = np.minimum(out, cap)
+            return out
+
+        if self.deposit == "gold":
+            grids["Au"] = _fill_element("Au", self.background_grade_gt, rng)
+        elif self.deposit == "gold_copper":
+            grids["Au"] = _fill_element("Au", self.background_grade_gt, rng)
+            cu_rng = np.random.default_rng(self.seed + 2027)
+            grids["Cu"] = _fill_element("Cu", 0.02, cu_rng, cap=10.0)
+        elif self.deposit == "copper":
+            grids["Cu"] = _fill_element("Cu", 0.02, rng, cap=10.0)
+        elif self.deposit == "iron":
+            grids["Fe"] = _fill_element("Fe", 12.0, rng, cap=69.5)
+
+        return grids
+
+    def _build_domains(self, rng: np.random.Generator) -> np.ndarray:
+        xs = (np.arange(self.nx, dtype=np.float64) + 0.5) * self.block_xy
+        ys = (np.arange(self.ny, dtype=np.float64) + 0.5) * self.block_xy
+        ds = (np.arange(self.nz, dtype=np.float64) + 0.5) * self.block_z
+        yy, xx = np.meshgrid(ys, xs, indexing="ij")
+
+        # Gentle undulating weathering contact (±1.5 m) so domain depths vary naturally across the map.
+        phase_x = float(rng.uniform(0.0, 2.0 * math.pi))
+        phase_y = float(rng.uniform(0.0, 2.0 * math.pi))
+        und = 1.5 * np.sin(xx / 75.0 + phase_x) * np.cos(yy / 70.0 + phase_y)
+
+        ob_lim = np.maximum(0.0, self.overburden_depth_m + 0.4 * und)
+        ox_lim = np.maximum(ob_lim + 1.0, self.oxide_depth_m + und)
+        tr_lim = np.maximum(ox_lim + 1.0, self.transition_depth_m + und)
+
+        zz = ds[:, None, None]
+        dom = np.full((self.nz, self.ny, self.nx), DOMAIN_SULFIDE, dtype=np.uint8)
+        dom[zz < tr_lim[None, :, :]] = DOMAIN_TRANSITION
+        dom[zz < ox_lim[None, :, :]] = DOMAIN_OXIDE
+        dom[zz < ob_lim[None, :, :]] = DOMAIN_OVERBURDEN
+        return dom
+
+    def _indices_at(self, x: float, y: float, z: float) -> tuple[int, int, int] | None:
         xf, yf, zf = float(x), float(y), float(z)
         depth = self.ground_elevation_m - zf
         if (
@@ -201,11 +386,50 @@ class BlockModel:
             or depth < -EPS
             or depth > self.max_depth_m + EPS
         ):
-            return 0.0
+            return None
         ix = min(max(int(xf / self.block_xy), 0), self.nx - 1)
         jy = min(max(int(yf / self.block_xy), 0), self.ny - 1)
         kz = min(max(int(depth / self.block_z), 0), self.nz - 1)
-        return float(self.grades_gt[kz, jy, ix])
+        return kz, jy, ix
+
+    def grade_at(self, x: float, y: float, z: float, element: str | None = None) -> float:
+        """Grade at world coordinates (x, y, z) for ``element`` (default primary element)."""
+        loc = self._indices_at(x, y, z)
+        if loc is None:
+            return 0.0
+        kz, jy, ix = loc
+        arr = self.grades_gt if element is None else self.grades[element]
+        return float(arr[kz, jy, ix])
+
+    def element_grades_at(self, x: float, y: float, z: float) -> dict[str, float]:
+        """Return ``{'Au': g/t, 'Cu': %, 'Fe': %}`` at (x, y, z)."""
+        loc = self._indices_at(x, y, z)
+        if loc is None:
+            return {"Au": 0.0, "Cu": 0.0, "Fe": 0.0}
+        kz, jy, ix = loc
+        return {
+            "Au": float(self.grades["Au"][kz, jy, ix]),
+            "Cu": float(self.grades["Cu"][kz, jy, ix]),
+            "Fe": float(self.grades["Fe"][kz, jy, ix]),
+        }
+
+    def domain_at(self, x: float, y: float, z: float) -> str:
+        """Lithology/weathering domain name at (x, y, z)."""
+        loc = self._indices_at(x, y, z)
+        if loc is None:
+            return "overburden"
+        kz, jy, ix = loc
+        return DOMAIN_NAMES[int(self.domains[kz, jy, ix])]
+
+    def is_paf_at(self, x: float, y: float, z: float) -> bool:
+        """True if rock at (x, y, z) is Potentially Acid Forming (sulfide in Au/Cu deposits)."""
+        if not self.paf_sulfide:
+            return False
+        loc = self._indices_at(x, y, z)
+        if loc is None:
+            return False
+        kz, jy, ix = loc
+        return int(self.domains[kz, jy, ix]) == DOMAIN_SULFIDE
 
     def sample_drillhole(
         self,
@@ -214,7 +438,7 @@ class BlockModel:
         depth_m: float,
         interval_m: float | None = None,
     ) -> list[dict]:
-        """Sample vertical downhole assay intervals from surface to ``depth_m``."""
+        """Sample vertical downhole assay & domain intervals from surface to ``depth_m``."""
         xf, yf, df = float(x), float(y), float(depth_m)
         step = self.block_z if interval_m is None else float(interval_m)
         if not (0.0 <= xf <= self.width_m and 0.0 <= yf <= self.length_m):
@@ -229,22 +453,31 @@ class BlockModel:
         while d0 < df - EPS:
             d1 = min(d0 + step, df)
             z_mid = self.ground_elevation_m - 0.5 * (d0 + d1)
-            grade = self.grade_at(xf, yf, z_mid)
+            el = self.element_grades_at(xf, yf, z_mid)
+            primary_val = el[self.primary_element]
             intervals.append(
                 {
                     "from_m": round(d0, 2),
                     "to_m": round(d1, 2),
                     "z_mid": round(z_mid, 2),
-                    "grade_gt": round(grade, 3),
+                    "grade_gt": round(primary_val, 3),
+                    "au_gt": round(el["Au"], 3),
+                    "cu_pct": round(el["Cu"], 3),
+                    "fe_pct": round(el["Fe"], 2),
+                    "domain": self.domain_at(xf, yf, z_mid),
+                    "paf": self.is_paf_at(xf, yf, z_mid),
                 }
             )
             d0 = d1
         return intervals
 
-    def true_summary(self, cutoff_grade_gt: float = 0.8) -> dict:
+    def true_summary(self, cutoff_grade_gt: float | None = None) -> dict:
         """Internal/test summary of the hidden block model (never sent to browser/agent)."""
-        ore_mask = self.grades_gt >= float(cutoff_grade_gt)
+        co = float(self.preset["default_cutoff"]) if cutoff_grade_gt is None else float(cutoff_grade_gt)
+        ore_mask = self.grades_gt >= co
         return {
+            "deposit": self.deposit,
+            "primary_element": self.primary_element,
             "seed": self.seed,
             "shape": (self.nz, self.ny, self.nx),
             "max_grade_gt": float(self.grades_gt.max()),
@@ -252,6 +485,7 @@ class BlockModel:
             "zones": [
                 {
                     "name": z.name,
+                    "element": z.element,
                     "cx": round(z.cx, 1),
                     "cy": round(z.cy, 1),
                     "depth_m": round(z.depth_m, 1),

@@ -58,12 +58,16 @@ default_blast_bank_m3 = 20000 # default shot volume (bank m3) for manual and aut
 auto_blast = true           # blast automatically when the excavator runs out of blasted rock
 
 [geology]
-seed = 42                   # random seed for the synthetic 3D gold block model
+deposit = "gold"            # mineral preset: "gold", "gold_copper", "copper", or "iron"
+seed = 42                   # random seed for the synthetic 3D block model
 block_size_xy_m = 5.0       # horizontal block size (east-west and north-south)
 block_size_z_m = 5.0        # vertical block height (matches bench height)
 max_depth_m = 100.0         # maximum depth modelled below original ground
-cutoff_grade_gt = 0.8       # gold cutoff grade (g/t Au) separating ore from waste
+cutoff_grade_gt = 0.8       # primary ore cutoff (Au g/t, Cu %, or Fe % depending on deposit)
 background_grade_gt = 0.05  # background gold grade (g/t Au) in barren host rock
+overburden_depth_m = 4.0    # average thickness of weathered overburden / alluvium (NAF)
+oxide_depth_m = 18.0        # average base of oxidized rock zone (NAF, heap-leachable)
+transition_depth_m = 26.0   # average base of transition zone (below this is fresh sulfide / PAF)
 
 [drilling]
 default_depth_m = 50.0      # default vertical exploration drillhole depth
@@ -81,6 +85,9 @@ step_s = 300.0              # plant feed simulation step interval (seconds)
 
 [economics]
 gold_price_usd_oz = 2600.0  # realized gold price (USD per troy ounce)
+copper_price_usd_t = 9000.0 # realized copper price (USD per tonne Cu)
+iron_price_usd_t = 110.0    # realized iron ore product price (USD per tonne Fe)
+lime_cost_usd_kg = 0.25     # hydrated lime cost for ARD neutralization (USD per kg)
 mining_cost_usd_t = 3.20    # excavation & pit ops cost (USD per tonne mined)
 haul_cost_usd_tkm = 0.35    # truck haulage cost (USD per tonne-km)
 explosives_cost_usd_kg = 1.50 # blasting consumables cost (USD per kg explosive)

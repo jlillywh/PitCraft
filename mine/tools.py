@@ -975,6 +975,36 @@ def load_dem(world: World, path: str) -> dict:
     }
 
 
+def set_deposit(world: World, preset: str) -> dict:
+    """Switch the hidden mineral deposit preset ('gold', 'gold_copper', 'copper', 'iron') and reset."""
+    from .geology import DEPOSIT_PRESETS
+
+    key = str(preset or "").strip().lower().replace("-", "_")
+    if key not in DEPOSIT_PRESETS:
+        return {
+            "ok": False,
+            "message": f"Unknown deposit preset {preset!r}. Choose from: {', '.join(DEPOSIT_PRESETS)}.",
+        }
+    info = DEPOSIT_PRESETS[key]
+    world.reset(
+        {
+            "geology": {
+                "deposit": key,
+                "cutoff_grade_gt": float(info["default_cutoff"]),
+            }
+        }
+    )
+    return {
+        "ok": True,
+        "message": (
+            f"Switched deposit to {info['label']} (default cutoff {info['default_cutoff']:g} {info['unit']}, "
+            f"typical route: {info['default_route']}). Scenario reset."
+        ),
+        "deposit": key,
+        "cutoff_grade_gt": float(info["default_cutoff"]),
+    }
+
+
 def set_fleet(world: World, count: int) -> dict:
     """Set the truck fleet size (0-50), reusing commands.set_fleet."""
     try:
@@ -1131,15 +1161,23 @@ def set_auto_blast(world: World, on: bool) -> dict:
 def _format_hole_line(dh, cutoff: float) -> str:
     ore_m = dh.ore_metres(cutoff)
     best = dh.best_interval
+    u = dh.unit if hasattr(dh, "unit") else "g/t"
+    extra = ""
+    if getattr(dh, "primary_element", "Au") == "Au" and getattr(dh, "max_cu_pct", 0.0) >= 0.25:
+        extra += f", peak {dh.max_cu_pct:.2f}% Cu"
+    if getattr(dh, "has_paf", False):
+        extra += " [PAF sulfide]"
     if ore_m > EPS and best is not None:
+        dom = best.get("domain", "")
+        dom_s = f" {dom}" if dom else ""
         return (
             f"DH{dh.id} at ({dh.x:g}, {dh.y:g}) to {dh.depth_m:g} m: "
-            f"peak {dh.max_grade_gt:.2f} g/t ({best['from_m']:g}-{best['to_m']:g} m), "
-            f"{ore_m:g} m ore (>= {cutoff:g} g/t)"
+            f"peak {dh.max_grade_gt:.2f} {u} ({best['from_m']:g}-{best['to_m']:g} m{dom_s}), "
+            f"{ore_m:g} m ore (>= {cutoff:g} {u}){extra}"
         )
     return (
         f"DH{dh.id} at ({dh.x:g}, {dh.y:g}) to {dh.depth_m:g} m: "
-        f"barren (max {dh.max_grade_gt:.2f} g/t, < {cutoff:g} g/t cutoff)"
+        f"barren (max {dh.max_grade_gt:.2f} {u}, < {cutoff:g} {u} cutoff){extra}"
     )
 
 
@@ -1424,6 +1462,7 @@ TOOLS: dict[str, Callable] = {
     "drill_grid": drill_grid,
     "exploration_summary": exploration_summary,
     "load_dem": load_dem,
+    "set_deposit": set_deposit,
 }
 
 TOOL_SPECS: list[dict] = [
@@ -1819,6 +1858,23 @@ TOOL_SPECS: list[dict] = [
                 "path": {"type": "string", "description": "'flat', 'sample', or path to a DEM file."},
             },
             "required": ["path"],
+        },
+    },
+    {
+        "name": "set_deposit",
+        "description": (
+            "Switch the mineral deposit preset ('gold', 'gold_copper', 'copper', or 'iron') "
+            "with its default cutoff grade and reset the scenario."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "preset": {
+                    "type": "string",
+                    "description": "Deposit preset: 'gold', 'gold_copper', 'copper', or 'iron'.",
+                },
+            },
+            "required": ["preset"],
         },
     },
 ]
