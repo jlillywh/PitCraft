@@ -107,7 +107,7 @@ no key → helpful message.
 
 ## Task 6: One console for both
 `POST /api/say {text}`: try `run_command`; if the reply starts with "Unknown command", send the
-text to `run_agent`. The console shows agent replies in a different colour and a "thinking…"
+text to `run_agent`. Also add the typed command `dump here W L [LIFT]` (centre on the last clicked point, calls `propose_dump`) to match `pit here`. The console shows agent replies in a different colour and a "thinking…"
 line while waiting. Update `help`.
 
 Tests: a known command never reaches the agent (fake agent asserts it isn't called); unknown text does.
