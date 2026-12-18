@@ -47,6 +47,7 @@
     <button class="tool-btn" data-tool="pit" type="button" title="Drag a rectangle on the map to propose a pit">Pit</button>
     <button class="tool-btn" data-tool="dump" type="button" title="Drag a rectangle on the map to propose a waste dump">Waste Dump</button>
     <button class="tool-btn" data-tool="stockpile" type="button" title="Drag a rectangle on the map to propose an ore stockpile">Ore Stockpile</button>
+    <button class="tool-btn" data-tool="plant" type="button" title="Drag a rectangle on the map to propose a processing plant">Plant</button>
     <button class="tool-btn" data-tool="road" type="button" title="Click waypoints to draw a haul road (double-click or Enter to finish)">Haul Road</button>
     <button class="tool-btn" data-tool="blast_strip" type="button" title="Drag a box inside a pit to blast a strip">Blast Strip</button>
     <button class="tool-btn" data-tool="assign" type="button" title="Assign excavator and set ore cutoff grade">Assign &amp; Cutoff</button>
@@ -68,6 +69,10 @@
     </div>
     <div class="opt-group" data-for="dump stockpile" hidden>
       <label>Lift height (m) <input id="opt-pad-lift" type="number" value="10" min="1" max="50" step="1"></label>
+    </div>
+    <div class="opt-group" data-for="plant" hidden>
+      <label>Rate (t/day) <input id="opt-plant-tpd" type="number" value="4000" min="100" max="50000" step="500"></label>
+      <label>Recovery (%) <input id="opt-plant-rec" type="number" value="92" min="10" max="100" step="1"></label>
     </div>
     <div class="opt-group" data-for="road" hidden>
       <div class="muted" id="road-pts-count">0 waypoints</div>
@@ -124,6 +129,16 @@
       <dt>Ore grade</dt><dd id="s-ore-grade">0.00 g/t</dd>
       <dt>Contained gold</dt><dd id="s-gold-oz">0.0 oz</dd>
       <dt>Gold balance error</dt><dd id="s-gold-err">0 g</dd>
+    </dl>
+    <h2>Plant &amp; Economics</h2>
+    <dl>
+      <dt>Plant</dt><dd id="s-plant-state">none</dd>
+      <dt>Ore milled</dt><dd id="s-milled">0 t</dd>
+      <dt>Gold poured</dt><dd id="s-poured-oz">0.0 oz</dd>
+      <dt>Revenue</dt><dd id="s-revenue">$0</dd>
+      <dt>Opex</dt><dd id="s-opex">$0</dd>
+      <dt>Net cashflow</dt><dd id="s-cashflow">$0</dd>
+      <dt>Unit cost</dt><dd id="s-cpo">–</dd>
     </dl>
     <h2>Fleet</h2>
     <ul id="fleet"></ul>

@@ -307,6 +307,42 @@ function buildLayout(layout) {
     g.add(dumpLabel);
   }
 
+  // Render processing plants as a 3D mill hall + CIL leach tanks.
+  const plants = layout.plants || [];
+  const padMat = new THREE.MeshLambertMaterial({ color: 0x6c757d });
+  const hallMat = new THREE.MeshLambertMaterial({ color: 0x3b6e8c });
+  const roofMat = new THREE.MeshLambertMaterial({ color: 0x9fb3c8 });
+  const tankMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+  for (const pl of plants) {
+    g.add(outline(pl.rect, 0x26c6da));
+    const [px, py, pw, plLen] = pl.rect;
+    const z0 = heightAt(px + pw / 2, py + plLen / 2);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.94, 0.8, plLen * 0.94), padMat);
+    pad.position.copy(toV(px + pw / 2, py + plLen / 2, z0 + 0.4));
+    g.add(pad);
+    // Main mill hall (western half of footprint)
+    const hallW = pw * 0.46, hallH = 12, hallL = plLen * 0.62;
+    const hall = new THREE.Mesh(new THREE.BoxGeometry(hallW, hallH, hallL), hallMat);
+    hall.position.copy(toV(px + pw * 0.28, py + plLen * 0.5, z0 + 0.8 + hallH / 2));
+    g.add(hall);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(hallW + 1, 1.0, hallL + 1), roofMat);
+    roof.position.copy(toV(px + pw * 0.28, py + plLen * 0.5, z0 + 0.8 + hallH + 0.5));
+    g.add(roof);
+    // 4 CIL leach tanks (eastern half)
+    const tankR = Math.min(pw * 0.08, plLen * 0.14, 5.5);
+    const tankH = 9;
+    for (let ti = 0; ti < 4; ti++) {
+      const tx = px + pw * (0.62 + (ti % 2) * 0.20);
+      const ty = py + plLen * (0.33 + Math.floor(ti / 2) * 0.34);
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(tankR, tankR, tankH, 14), tankMat);
+      tank.position.copy(toV(tx, ty, z0 + 0.8 + tankH / 2));
+      g.add(tank);
+    }
+    const plLabel = label(`Plant ${pl.id} (${fmt(pl.throughput_tpd)} t/d · ${pl.state} · ${fmt(pl.gold_recovered_oz, 1)} oz)`);
+    plLabel.position.copy(toV(px + pw / 2, py + plLen + 5, z0 + 15));
+    g.add(plLabel);
+  }
+
   // Render exploration drillholes as vertical colour-coded assay sticks at the collar.
   const drillholes = layout.drillholes || [];
   const cutoff = S.cutoffGrade;
@@ -431,6 +467,10 @@ function pendingSummary(pending) {
     const [, , w, l] = pending.rect;
     return `Pending ore stockpile (${w}×${l} m, ${pending.lift_height} m lifts)`;
   }
+  if (pending.type === 'plant') {
+    const [, , w, l] = pending.rect;
+    return `Pending plant (${w}×${l} m, ${fmt(pending.throughput_tpd)} t/day)`;
+  }
   if (pending.type === 'road') {
     return `Pending haul road (${pending.points.length} points)`;
   }
@@ -452,9 +492,11 @@ function updatePending(pending) {
 
   const g = new THREE.Group();
   const lift = 0.8;
-  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile') && Array.isArray(pending.rect)) {
+  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile' || pending.type === 'plant') && Array.isArray(pending.rect)) {
     const [x, y, w, l] = pending.rect;
-    const colour = pending.type === 'pit' ? 0xf2b632 : (pending.type === 'stockpile' ? 0xffd54f : 0xffffff);
+    const colour = pending.type === 'pit'
+      ? 0xf2b632
+      : (pending.type === 'stockpile' ? 0xffd54f : (pending.type === 'plant' ? 0x26c6da : 0xffffff));
     const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
       .map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
     g.add(dashedLine(pts, colour));
@@ -640,6 +682,20 @@ function updateHud(state) {
   const gErr = s.gold_balance_error_g ?? 0;
   $('s-gold-err').textContent = `${Math.abs(gErr) < 1e-6 ? '0' : gErr.toExponential(1)} g`;
 
+  const fmtUsd = (v) => `${v < 0 ? '-' : ''}$${fmt(Math.abs(v))}`;
+  $('s-plant-state').textContent = s.plant_state && s.plant_state !== 'none'
+    ? `${s.plant_state} (${fmt(s.plant_rate_tpd ?? 0)} t/d)` : 'none';
+  $('s-milled').textContent = `${fmt(s.ore_processed_t ?? 0)} t`;
+  $('s-poured-oz').textContent = `${fmt(s.gold_recovered_oz ?? 0, 1)} oz`;
+  $('s-revenue').textContent = fmtUsd(s.revenue_usd ?? 0);
+  $('s-opex').textContent = fmtUsd(s.total_cost_usd ?? 0);
+  const cf = s.net_cashflow_usd ?? 0;
+  const cfEl = $('s-cashflow');
+  cfEl.textContent = fmtUsd(cf);
+  cfEl.classList.toggle('pos', cf > 0);
+  cfEl.classList.toggle('neg', cf < 0);
+  $('s-cpo').textContent = s.cost_per_oz_usd != null ? `$${fmt(s.cost_per_oz_usd)}/oz` : '–';
+
   const btn = $('btn-play');
   btn.textContent = state.running ? 'Pause' : 'Start';
   btn.classList.toggle('running', state.running);
@@ -758,7 +814,7 @@ $('btn-clear-clicks').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------- graphical map toolbar
-const RECT_TOOLS = new Set(['pit', 'dump', 'stockpile', 'drill_grid', 'blast_strip']);
+const RECT_TOOLS = new Set(['pit', 'dump', 'stockpile', 'plant', 'drill_grid', 'blast_strip']);
 const TOOL_HINTS = {
   orbit: '',
   drill: 'Click anywhere on the map to drill an exploration hole. Right-drag to pan.',
@@ -766,6 +822,7 @@ const TOOL_HINTS = {
   pit: 'Left-drag a rectangle on the map to propose a stepped pit. Esc to cancel.',
   dump: 'Left-drag a rectangle on the map to propose a waste dump. Esc to cancel.',
   stockpile: 'Left-drag a rectangle on the map to propose an ore stockpile. Esc to cancel.',
+  plant: 'Left-drag a rectangle on the map to propose a gold processing plant. Esc to cancel.',
   road: 'Click waypoints on the map for a haul road; double-click or press Enter to propose.',
   blast_strip: 'Left-drag a rectangle inside a pit to blast a strip on its current bench.',
   assign: 'Choose a pit, waste dump, and optional ore stockpile to assign the excavator.',
@@ -774,6 +831,7 @@ const TOOL_COLORS = {
   pit: 0xf2b632,
   dump: 0xffffff,
   stockpile: 0xffd54f,
+  plant: 0x26c6da,
   drill_grid: 0x4fc3f7,
   blast_strip: 0xff7043,
   road: 0xffe082,
@@ -1037,6 +1095,12 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
       await callTool('propose_dump', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
     } else if (S.tool === 'stockpile') {
       await callTool('propose_stockpile', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
+    } else if (S.tool === 'plant') {
+      await callTool('propose_plant', {
+        x, y, width, length,
+        throughput_tpd: Number($('opt-plant-tpd').value || 4000),
+        recovery: Number($('opt-plant-rec').value || 92) / 100,
+      });
     } else if (S.tool === 'drill_grid') {
       await callTool('drill_grid', {
         x, y, width, length,
