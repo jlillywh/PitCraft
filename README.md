@@ -2,8 +2,9 @@
 
 [![tests](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml/badge.svg)](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml)
 
-A 3D gold mine simulator in the browser. Phase 2: start from bare ground, click the map,
-and build a pit, waste dump and haul roads with typed commands or an AI agent.
+A 3D gold mine simulator in the browser. Phase 3: start from bare ground, click the map to build
+stepped-wall pits, waste dumps and haul roads with typed commands or an AI agent, blast rock before
+digging, and watch trucks haul up in-pit ramps.
 See `ROADMAP.md` for where it is going and `ASSUMPTIONS.md` for the numbers.
 
 ## Run
@@ -47,7 +48,8 @@ or, with `GEMINI_API_KEY` set (or `ANTHROPIC_API_KEY` if using Anthropic), the p
 
 1. **Build a pit:** Left-click the ground near `(120, 200)` (`P1`), then type:
    `pit here 100 80 20` *(or: `"build a pit here, 100 by 80 m, 20 m deep"`)*
-   A dashed gold outline previews a 100 × 80 × 20 m pit (SW corner `(70, 160)`, 160,000 bank m³ / 432,000 t).
+   A dashed gold outline previews a 100 × 80 × 20 m stepped-wall pit (SW corner `(70, 160)`,
+   70° batter, 4 m berm, 106,380 bank m³ / 287,226 t).
    Type `confirm` (or click **Confirm**) to build **pit 1**.
 2. **Build a waste dump:** Left-click near `(380, 180)` (`P2`), then type:
    `dump here 120 100` *(or: `"build a dump here, 120 by 100 m"`)*
@@ -63,7 +65,25 @@ or, with `GEMINI_API_KEY` set (or `ANTHROPIC_API_KEY` if using Anthropic), the p
    `assign 1 1` *(or: `"assign the excavator to pit 1 and dump 1"`)*
    This connects pit 1 to dump 1 on the 185 m haul with the default 3 trucks. Type `start` (or click
    **Start**) to watch trucks haul and dump, or jump ahead with `advance 1 h` and `status`
-   (after 1 h: ~1,952 t dug, ~1,884 t dumped in 21 loads, 0 t mass balance error).
+   (after 1 h with auto-blast on: 1,952 t dug, 1,884 t dumped in 21 loads, 19,277 bank m³ blasted in place,
+   13,500 kg explosives, 0 t mass balance error).
+
+### Blast and dig walkthrough (manual blasting)
+To manage blasts manually instead of using auto-blast, follow steps 1–3 above, then:
+
+1. **Turn off auto-blast:** Uncheck **Auto-blast** in the top bar or type `autoblast off`.
+2. **Assign and try digging:** Type `assign 1 1` and `advance 10 min` (or click **Start**).
+   `EX1` waits in `waiting_for_blast` with `0 t` dug because no rock has been blasted yet.
+3. **Fire a production shot:** Type `blast 5000` *(or click **Blast** for the default 20,000 bank m³ shot)*:
+   blasts **5,000 bank m³** (13,500 t, 6,500 loose m³ of rubble) using **3,375 kg** of explosives (`0.25 kg/t`)
+   and colours the blasted cells orange-brown rubble on the pit bench.
+4. **Mine the shot:** Type `advance 8 h` and `status`: the fleet mines and dumps the entire shot
+   (**13,500 t dug and dumped in 151 loads**, 0 t mass balance error, 0 m³ pit volume error),
+   then `EX1` returns to `waiting_for_blast`.
+5. **Blast a strip or re-enable auto-blast:** Click **Clear points**, click two opposite corners inside
+   the pit (e.g. `(110, 170)` and `(165, 230)`), and type `blast strip` (blasts **12,875 bank m³** / 34,762 t
+   on the current bench using 8,691 kg explosives). Re-check **Auto-blast** (`autoblast on`) anytime to let
+   the excavator blast automatically down through the stepped benches as trucks drive `ramp down` / `ramp up`.
 
 *(To load the pre-placed Phase 1 starter mine instead of bare ground, set `start = "demo"` under
 `[scenario]` in `pitcraft.toml`.)*
@@ -87,11 +107,12 @@ Antigravity through `.agent/rules/`). Each phase has a step-by-step plan in `doc
 - Drag to orbit, right-drag to pan, scroll to zoom.
 - Left-click the ground to drop numbered markers (`P1`–`P10`); use **Clear points** in the console to remove them.
 - Pending build proposals appear as dashed outlines/lines with **Confirm** and **Cancel** buttons in the console.
-- **Start / Pause**, the **Speed** list and **Reset** are in the top bar.
+- **Start / Pause**, **Speed**, **Blast**, **Auto-blast**, and **Reset** are in the top bar.
 - Type commands or plain English in the console at the bottom left (`help` lists all commands):
   - Simulation: `start`, `pause`, `speed 300`, `advance 1 h`, `reset`, `status`, `help`
   - Fleet: `trucks 5`, `add truck [N]`, `remove truck [N]`
   - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `road`, `confirm`, `cancel`, `assign PIT DUMP`
+  - Blasting: `blast [VOLUME]`, `blast strip`, `autoblast on|off`
   - Demo pit tweaks (resets scenario): `pit W L [D]`, `depth D`
 
 ## License

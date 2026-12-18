@@ -116,4 +116,6 @@ Keep the two in step.
 
 ## Sanity check (default config)
 - Excavator-limited rate: 89.7 t ÷ (45 + 4 × 30 s) = **1,957 t/h**.
-- Truck cycle with no queue: 165 + 78 + 60 + 45 ≈ 348 s; one truck ≈ 930 t/h, so 3 trucks (2,790 t/h) are more than the excavator can load: expect queueing and about 1,900 t/h.
+- Truck cycle with no queue (Phase 1 demo, flat): 165 + 78 + 60 + 45 ≈ 348 s; one truck ≈ 930 t/h, so 3 trucks (2,790 t/h) are more than the excavator can load: expect queueing and about 1,900 t/h.
+- In-pit ramp at 10 m depth (10% grade): leg ≥ 100 m adds 18 s empty down (20 km/h) + 36 s loaded up (10 km/h) = **+54 s** per cycle.
+- Blasting 5,000 bank m³: 13,500 t of rock, **6,500 loose m³** of rubble (× 1.30 swell), **3,375 kg** of explosives (× 0.25 kg/t).

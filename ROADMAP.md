@@ -29,11 +29,18 @@ Done (2026-12-17):
 - Gemini tool-use agent adapter (`google-genai`, `gemini-3.8-flash`) set as the default provider via `GEMINI_API_KEY` (Google AI Studio free tier), with Anthropic optional via `pitcraft.toml`.
 - Unified console (`/api/say`) running typed commands first (`pit here`, `dump here`, `road`, `confirm`, `cancel`, `assign`) and routing plain English to the agent.
 
-## 🔜 Phase 3 – Blasting and swell
+## ✅ Phase 3 – Blasting and swell
+Step-by-step plan: `docs/phase3-plan.md`.
 Blast a strip to turn in-place rock into loose (blasted) material using the swell factor, then dig it.
 Bench-style pit walls (batter angle, berm width), ramps so trucks drive into the pit.
 
-## ⬜ Phase 4 – Geology and exploration
+Done (2026-12-18):
+- Stepped bench design (`mine/terrain.py`, `[pit_design]`): configurable bench height (5 m), batter angle (70°), and catch berm width (4 m) with inset bench footprints and stepped `design_volume_m3` preview/build calculations; Phase 1 demo keeps vertical walls and exact 72,000 m³ volume.
+- Blasting and pit volume ledger (`mine/terrain.py`, `mine/haulage.py`, `mine/tools.py`, `mine/commands.py`, `[blasting]`): `Pit.blast` (in dig order) and `Pit.blast_rect` (current-bench strips), `waiting_for_blast` excavator state, `auto_blast` toggle, explosives tracking (`powder_factor_kg_t = 0.25`), closed pit balance (`design = in-situ + blasted + dug`), and tools/commands (`blast [VOLUME]`, `blast strip`, `autoblast on|off`).
+- In-pit haul ramps (`mine/haulage.py`, `[ramp]`): `"ramp_down"` (empty, 20 km/h) and `"ramp_up"` (loaded, 10 km/h) legs sized by `max(horizontal, depth / 0.10)` with 3D rim-to-bench truck pose interpolation and in-pit loading/queueing.
+- Browser UI (`web/`): orange-brown blasted-rubble vertex colouring (via `terrain.blasted` and `terrain_diff.blasted`/`unblasted`), top-bar **Blast** button and **Auto-blast** checkbox, blasted bank/loose inventory and explosives stats, ramp and `waiting_for_blast` fleet badges, and pit batter/berm labels.
+
+## 🔜 Phase 4 – Geology and exploration
 Hidden synthetic ore body (seeded block model, one or two zones, grade decreasing from centre).
 Drilling reveals grades at drill holes. Ore vs waste routing by cutoff grade. Ore stockpile.
 
