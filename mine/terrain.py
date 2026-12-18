@@ -113,6 +113,13 @@ class Pit:
         self.ptr = 0
         self.removed_bank_m3 = 0.0
 
+    def set_start(self, start_xy: tuple[float, float]) -> None:
+        """Re-order dig cells from a new loading point (only before digging starts)."""
+        if self.removed_bank_m3 > 0:
+            return
+        self.order = _order_by_distance(self.terrain, self.cells, *start_xy)
+        self.surface = self.terrain.flat[self.order].copy()
+
     @property
     def design_volume_m3(self) -> float:
         return self.cells.size * self.terrain.cell_area * self.depth
@@ -182,6 +189,13 @@ class Dump:
         self.lift = 0
         self.ptr = 0
         self.placed_loose_m3 = 0.0
+
+    def set_tip(self, tip_xy: tuple[float, float]) -> None:
+        """Re-order placement cells from a new tip point (only before dumping starts)."""
+        if self.placed_loose_m3 > 0:
+            return
+        self.order = _order_by_distance(self.terrain, self.cells, *tip_xy)
+        self.base = self.terrain.flat[self.order].copy()
 
     @property
     def lift_capacity_m3(self) -> float:

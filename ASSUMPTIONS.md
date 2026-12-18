@@ -60,7 +60,9 @@ Keep the two in step.
 ## Roads
 | Key | Value | Reason |
 |---|---|---|
-| roads.snap_m | 15 m | End points within 15 m of an existing node or road vertex snap to it so clicked roads join cleanly. |
+| roads.snap_m | 15 m | End points within 15 m of an existing node/vertex join it; within 15 m of a segment interior split it into a T-junction. |
+| roads.access_m | 20 m | A road must come within 20 m of a pit or dump edge before an excavator can be assigned. |
+| roads.loading_offset_m | 5 m | Loading and tip points sit 5 m outside the pit/dump edge nearest to the serving road end. |
 
 ## Scenario
 | Key | Value | Reason |

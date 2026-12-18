@@ -1,0 +1,867 @@
+"""Build and control tools with proposals for PitCraft (used by commands and the agent).
+
+Each tool is a plain function taking ``world`` plus keyword arguments and
+returning ``{"ok": bool, "message": str, ...}``. Build tools store a proposal
+in ``world.pending`` (one at a time; a new valid proposal replaces the old)
+rather than modifying the layout directly. Call ``confirm_build`` to build it
+or ``cancel_build`` to drop it.
+"""
+from __future__ import annotations
+
+import math
+from typing import Callable, Sequence
+
+from . import commands
+from .roads import RoadNetwork
+from .terrain import Dump, Pit
+from .world import World
+
+MIN_SIDE_M = 10.0
+MAX_SIDE_M = 400.0
+MIN_DEPTH_M = 5.0
+MAX_DEPTH_M = 100.0
+MIN_LIFT_M = 1.0
+MAX_LIFT_M = 50.0
+DEFAULT_ACCESS_M = 20.0
+DEFAULT_LOADING_OFFSET_M = 5.0
+EPS = 1e-9
+
+
+# --- validation & geometry helpers ------------------------------------------
+def _to_float(val, name: str) -> float:
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{name} must be a number.")
+    f = float(val)
+    if not math.isfinite(f):
+        raise ValueError(f"{name} must be a finite number.")
+    return f
+
+
+def _to_int(val, name: str) -> int:
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{name} must be an integer.")
+    if isinstance(val, float) and not val.is_integer():
+        raise ValueError(f"{name} must be an integer.")
+    return int(val)
+
+
+def _map_bounds(world: World) -> tuple[float, float]:
+    t = world.sim.terrain
+    return t.nx * t.cell, t.ny * t.cell
+
+
+def _access_m(world: World) -> float:
+    return float(world.cfg.get("roads", {}).get("access_m", DEFAULT_ACCESS_M))
+
+
+def _loading_offset_m(world: World) -> float:
+    return float(world.cfg.get("roads", {}).get("loading_offset_m", DEFAULT_LOADING_OFFSET_M))
+
+
+def _resolve_rect(
+    x: float | None,
+    y: float | None,
+    cx: float | None,
+    cy: float | None,
+    width: float,
+    length: float,
+) -> tuple[float, float, float, float]:
+    has_sw = x is not None or y is not None
+    has_center = cx is not None or cy is not None
+    if has_sw and has_center:
+        raise ValueError("Provide either south-west corner (x, y) or centre (cx, cy), not both.")
+    if not has_sw and not has_center:
+        raise ValueError("Provide either south-west corner (x, y) or centre (cx, cy).")
+    if has_sw:
+        if x is None or y is None:
+            raise ValueError("Both x and y are required when specifying the south-west corner.")
+        x0, y0 = _to_float(x, "x"), _to_float(y, "y")
+    else:
+        if cx is None or cy is None:
+            raise ValueError("Both cx and cy are required when specifying the centre.")
+        x0 = _to_float(cx, "cx") - width / 2.0
+        y0 = _to_float(cy, "cy") - length / 2.0
+    return x0, y0, width, length
+
+
+def _rect_inside_map(rect: tuple[float, float, float, float], map_w: float, map_l: float) -> bool:
+    x0, y0, w, l = rect
+    return x0 >= -EPS and y0 >= -EPS and x0 + w <= map_w + EPS and y0 + l <= map_l + EPS
+
+
+def _rects_overlap(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> bool:
+    """True if two axis-aligned rectangles overlap with positive interior area."""
+    ax, ay, aw, al = a
+    bx, by, bw, bl = b
+    return (
+        ax < bx + bw - EPS
+        and ax + aw > bx + EPS
+        and ay < by + bl - EPS
+        and ay + al > by + EPS
+    )
+
+
+def _check_footprint_free(world: World, rect: tuple[float, float, float, float], kind: str) -> str | None:
+    map_w, map_l = _map_bounds(world)
+    if not _rect_inside_map(rect, map_w, map_l):
+        return f"Proposed {kind} extends outside the {map_w:g} x {map_l:g} m map."
+    layout = world.layout
+    for pid, pit in layout.pits.items():
+        if _rects_overlap(rect, pit.rect):
+            return f"Proposed {kind} overlaps existing pit {pid}."
+    for did, dump in layout.dumps.items():
+        if _rects_overlap(rect, dump.rect):
+            return f"Proposed {kind} overlaps existing dump {did}."
+    return None
+
+
+def _segment_crosses_rect(
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    rect: tuple[float, float, float, float],
+) -> bool:
+    """True if segment p0->p1 enters the open interior of rect (Liang-Barsky)."""
+    x0, y0 = p0
+    x1, y1 = p1
+    rx0, ry0, rw, rl = rect
+    rx1, ry1 = rx0 + rw, ry0 + rl
+    dx = x1 - x0
+    dy = y1 - y0
+    t_min, t_max = 0.0, 1.0
+
+    if abs(dx) <= EPS:
+        if not (rx0 + EPS < x0 < rx1 - EPS):
+            return False
+    else:
+        tx1 = (rx0 - x0) / dx
+        tx2 = (rx1 - x0) / dx
+        t_min = max(t_min, min(tx1, tx2))
+        t_max = min(t_max, max(tx1, tx2))
+
+    if abs(dy) <= EPS:
+        if not (ry0 + EPS < y0 < ry1 - EPS):
+            return False
+    else:
+        ty1 = (ry0 - y0) / dy
+        ty2 = (ry1 - y0) / dy
+        t_min = max(t_min, min(ty1, ty2))
+        t_max = min(t_max, max(ty1, ty2))
+
+    return t_max - t_min > EPS
+
+
+def _point_to_rect_distance(
+    px: float, py: float, rect: tuple[float, float, float, float]
+) -> float:
+    x0, y0, w, l = rect
+    cx = min(max(px, x0), x0 + w)
+    cy = min(max(py, y0), y0 + l)
+    return math.hypot(px - cx, py - cy)
+
+
+def _offset_outside_rect(
+    px: float,
+    py: float,
+    rect: tuple[float, float, float, float],
+    offset: float,
+    map_bounds: tuple[float, float] | None = None,
+) -> tuple[float, float]:
+    """Return the point ``offset`` m outside ``rect`` nearest to (px, py)."""
+    x0, y0, w, l = rect
+    x1, y1 = x0 + w, y0 + l
+    cx = min(max(px, x0), x1)
+    cy = min(max(py, y0), y1)
+    dx, dy = px - cx, py - cy
+    dist = math.hypot(dx, dy)
+    if dist > EPS:
+        ax = cx + offset * dx / dist
+        ay = cy + offset * dy / dist
+    else:
+        # Point lies on an edge or inside the rectangle; step outward from nearest edge.
+        edges = [
+            (px - x0, (x0 - offset, cy)),
+            (x1 - px, (x1 + offset, cy)),
+            (py - y0, (cx, y0 - offset)),
+            (y1 - py, (cx, y1 + offset)),
+        ]
+        _, (ax, ay) = min(edges, key=lambda item: item[0])
+    if map_bounds is not None:
+        map_w, map_l = map_bounds
+        ax = min(max(ax, 0.0), map_w)
+        ay = min(max(ay, 0.0), map_l)
+    return ax, ay
+
+
+def _access_point_for_rect(
+    roads: RoadNetwork,
+    rect: tuple[float, float, float, float],
+    max_dist: float,
+    offset: float,
+    map_bounds: tuple[float, float] | None = None,
+) -> tuple[float, float] | None:
+    """Find the access point ``offset`` m outside ``rect`` nearest to the first road end within ``max_dist``."""
+    # Prefer the first road (by creation order) that has an end point within max_dist.
+    for rid in sorted(roads.roads):
+        rnodes = roads.roads[rid]
+        if not rnodes:
+            continue
+        ends = [roads.nodes[rnodes[0]]]
+        if rnodes[-1] != rnodes[0]:
+            ends.append(roads.nodes[rnodes[-1]])
+        close = [
+            (_point_to_rect_distance(px, py, rect), px, py)
+            for px, py in ends
+            if _point_to_rect_distance(px, py, rect) <= max_dist + EPS
+        ]
+        if close:
+            _, px, py = min(close, key=lambda item: item[0])
+            return _offset_outside_rect(px, py, rect, offset, map_bounds)
+
+    # Fallback: any intermediate road vertex within max_dist.
+    best: tuple[float, float, float] | None = None
+    for px, py in roads.nodes.values():
+        d = _point_to_rect_distance(px, py, rect)
+        if d <= max_dist + EPS and (best is None or d < best[0]):
+            best = (d, px, py)
+    if best is not None:
+        return _offset_outside_rect(best[1], best[2], rect, offset, map_bounds)
+    return None
+
+
+def _refresh_access_points(world: World) -> None:
+    """Populate missing loading_point / tip_point on pits/dumps that now have a road within access_m."""
+    layout = world.layout
+    max_dist = _access_m(world)
+    offset = _loading_offset_m(world)
+    bounds = _map_bounds(world)
+    for pid, pit in layout.pits.items():
+        if pid not in layout.loading_points:
+            lp = _access_point_for_rect(layout.roads, pit.rect, max_dist, offset, bounds)
+            if lp is not None:
+                layout.set_loading_point(pid, lp)
+    for did, dump in layout.dumps.items():
+        if did not in layout.tip_points:
+            tp = _access_point_for_rect(layout.roads, dump.rect, max_dist, offset, bounds)
+            if tp is not None:
+                layout.set_tip_point(did, tp)
+
+
+# --- build tools (propose / confirm / cancel) -------------------------------
+def propose_pit(
+    world: World,
+    width: float,
+    length: float,
+    depth: float,
+    x: float | None = None,
+    y: float | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+    bench_height: float | None = None,
+) -> dict:
+    """Propose a rectangular pit (does not build until confirm_build is called)."""
+    try:
+        w = _to_float(width, "width")
+        l = _to_float(length, "length")
+        d = _to_float(depth, "depth")
+        bh = (
+            float(world.cfg["pit"]["bench_height_m"])
+            if bench_height is None
+            else _to_float(bench_height, "bench_height")
+        )
+        rect = _resolve_rect(x, y, cx, cy, w, l)
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+
+    if not (MIN_SIDE_M <= w <= MAX_SIDE_M and MIN_SIDE_M <= l <= MAX_SIDE_M):
+        return {
+            "ok": False,
+            "message": f"Pit width and length must be between {MIN_SIDE_M:g} and {MAX_SIDE_M:g} m.",
+        }
+    if not (MIN_DEPTH_M <= d <= MAX_DEPTH_M):
+        return {
+            "ok": False,
+            "message": f"Pit depth must be between {MIN_DEPTH_M:g} and {MAX_DEPTH_M:g} m.",
+        }
+    if bh <= 0 or bh > d:
+        return {"ok": False, "message": f"Bench height must be positive and at most pit depth ({d:g} m)."}
+
+    with world.lock:
+        err = _check_footprint_free(world, rect, "pit")
+        if err:
+            return {"ok": False, "message": err}
+        x0, y0, w, l = rect
+        proposal = {
+            "type": "pit",
+            "rect": [x0, y0, w, l],
+            "depth": d,
+            "bench_height": bh,
+        }
+        world.pending = proposal
+
+    vol = w * l * d
+    tonnes = vol * world.sim.density
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed pit {w:g} x {l:g} m, {d:g} m deep at SW ({x0:g}, {y0:g}) "
+            f"({vol:,.0f} bank m3, {tonnes:,.0f} t). Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
+def propose_dump(
+    world: World,
+    width: float,
+    length: float,
+    lift_height: float | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+) -> dict:
+    """Propose a rectangular waste dump (does not build until confirm_build is called)."""
+    try:
+        w = _to_float(width, "width")
+        l = _to_float(length, "length")
+        lh = (
+            float(world.cfg["dump"]["lift_height_m"])
+            if lift_height is None
+            else _to_float(lift_height, "lift_height")
+        )
+        rect = _resolve_rect(x, y, cx, cy, w, l)
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+
+    if not (MIN_SIDE_M <= w <= MAX_SIDE_M and MIN_SIDE_M <= l <= MAX_SIDE_M):
+        return {
+            "ok": False,
+            "message": f"Dump width and length must be between {MIN_SIDE_M:g} and {MAX_SIDE_M:g} m.",
+        }
+    if not (MIN_LIFT_M <= lh <= MAX_LIFT_M):
+        return {
+            "ok": False,
+            "message": f"Dump lift height must be between {MIN_LIFT_M:g} and {MAX_LIFT_M:g} m.",
+        }
+
+    with world.lock:
+        err = _check_footprint_free(world, rect, "dump")
+        if err:
+            return {"ok": False, "message": err}
+        x0, y0, w, l = rect
+        proposal = {
+            "type": "dump",
+            "rect": [x0, y0, w, l],
+            "lift_height": lh,
+        }
+        world.pending = proposal
+
+    lift_cap = w * l * lh
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed dump {w:g} x {l:g} m, {lh:g} m lifts at SW ({x0:g}, {y0:g}) "
+            f"({lift_cap:,.0f} loose m3 per lift). Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
+def propose_haul_road(world: World, points: Sequence[Sequence[float]]) -> dict:
+    """Propose a haul road polyline (does not build until confirm_build is called)."""
+    if not isinstance(points, Sequence) or isinstance(points, (str, bytes)) or len(points) < 2:
+        return {"ok": False, "message": "A haul road needs at least 2 [x, y] points."}
+
+    pts: list[list[float]] = []
+    for idx, p in enumerate(points):
+        if not isinstance(p, Sequence) or isinstance(p, (str, bytes)) or len(p) != 2:
+            return {"ok": False, "message": f"Road point {idx + 1} must be an [x, y] pair."}
+        try:
+            px, py = _to_float(p[0], f"points[{idx}][0]"), _to_float(p[1], f"points[{idx}][1]")
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        pts.append([px, py])
+
+    total_len = sum(
+        math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])
+    )
+    if total_len <= EPS:
+        return {"ok": False, "message": "Haul road must have positive length."}
+
+    with world.lock:
+        map_w, map_l = _map_bounds(world)
+        for px, py in pts:
+            if not (-EPS <= px <= map_w + EPS and -EPS <= py <= map_l + EPS):
+                return {
+                    "ok": False,
+                    "message": f"Road point ({px:g}, {py:g}) is outside the {map_w:g} x {map_l:g} m map.",
+                }
+        for pid, pit in world.layout.pits.items():
+            for a, b in zip(pts, pts[1:]):
+                if _segment_crosses_rect((a[0], a[1]), (b[0], b[1]), pit.rect):
+                    return {
+                        "ok": False,
+                        "message": f"Proposed haul road crosses pit {pid} footprint.",
+                    }
+        proposal = {"type": "road", "points": pts}
+        world.pending = proposal
+
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed haul road with {len(pts)} points ({total_len:.0f} m). "
+            "Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
+def confirm_build(world: World) -> dict:
+    """Build the currently pending proposal and clear world.pending."""
+    with world.lock:
+        proposal = world.pending
+        if proposal is None:
+            return {"ok": False, "message": "Nothing pending to confirm."}
+
+        kind = proposal["type"]
+        layout = world.layout
+        bounds = _map_bounds(world)
+        max_dist = _access_m(world)
+        offset = _loading_offset_m(world)
+
+        if kind == "pit":
+            rect = tuple(proposal["rect"])
+            err = _check_footprint_free(world, rect, "pit")
+            if err:
+                world.pending = None
+                return {"ok": False, "message": err}
+            x0, y0, w, l = rect
+            lp = _access_point_for_rect(layout.roads, rect, max_dist, offset, bounds)
+            start_xy = lp if lp is not None else (x0 + w / 2.0, y0 + l / 2.0)
+            pit = Pit(
+                world.sim.terrain,
+                x0, y0, w, l,
+                proposal["depth"],
+                proposal["bench_height"],
+                start_xy=start_xy,
+            )
+            pit_id = layout.add_pit(pit, loading_point=lp)
+            world.pending = None
+            return {
+                "ok": True,
+                "message": f"Built pit {pit_id} ({w:g} x {l:g} m, {proposal['depth']:g} m deep).",
+                "id": pit_id,
+                "type": "pit",
+            }
+
+        if kind == "dump":
+            rect = tuple(proposal["rect"])
+            err = _check_footprint_free(world, rect, "dump")
+            if err:
+                world.pending = None
+                return {"ok": False, "message": err}
+            x0, y0, w, l = rect
+            tp = _access_point_for_rect(layout.roads, rect, max_dist, offset, bounds)
+            tip_xy = tp if tp is not None else (x0 + w / 2.0, y0 + l / 2.0)
+            dump = Dump(
+                world.sim.terrain,
+                x0, y0, w, l,
+                proposal["lift_height"],
+                tip_xy=tip_xy,
+            )
+            dump_id = layout.add_dump(dump, tip_point=tp)
+            world.pending = None
+            return {
+                "ok": True,
+                "message": f"Built dump {dump_id} ({w:g} x {l:g} m, {proposal['lift_height']:g} m lifts).",
+                "id": dump_id,
+                "type": "dump",
+            }
+
+        if kind == "road":
+            pts = proposal["points"]
+            for pid, pit in layout.pits.items():
+                for a, b in zip(pts, pts[1:]):
+                    if _segment_crosses_rect((a[0], a[1]), (b[0], b[1]), pit.rect):
+                        world.pending = None
+                        return {
+                            "ok": False,
+                            "message": f"Proposed haul road crosses pit {pid} footprint.",
+                        }
+            road_id = layout.add_road(pts)
+            _refresh_access_points(world)
+            world.pending = None
+            return {
+                "ok": True,
+                "message": f"Built haul road {road_id} ({len(pts)} points).",
+                "id": road_id,
+                "type": "road",
+            }
+
+        world.pending = None
+        return {"ok": False, "message": f"Unknown proposal type: {kind!r}."}
+
+
+def cancel_build(world: World) -> dict:
+    """Drop the currently pending proposal."""
+    with world.lock:
+        if world.pending is None:
+            return {"ok": False, "message": "Nothing pending to cancel."}
+        kind = world.pending["type"]
+        world.pending = None
+    return {"ok": True, "message": f"Cancelled proposed {kind}."}
+
+
+# --- assignment & control tools ---------------------------------------------
+def assign_excavator(world: World, pit_id: int, dump_id: int) -> dict:
+    """Assign the excavator to dig pit_id and haul to dump_id along the road network."""
+    try:
+        pid = _to_int(pit_id, "pit_id")
+        did = _to_int(dump_id, "dump_id")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+
+    with world.lock:
+        layout = world.layout
+        if pid not in layout.pits:
+            return {"ok": False, "message": f"Pit {pid} does not exist."}
+        if did not in layout.dumps:
+            return {"ok": False, "message": f"Dump {did} does not exist."}
+
+        max_dist = _access_m(world)
+        offset = _loading_offset_m(world)
+        bounds = _map_bounds(world)
+
+        lp = layout.loading_points.get(pid)
+        if lp is None or layout.roads.nearest_node(lp[0], lp[1], layout.roads.snap_m) is None:
+            lp = _access_point_for_rect(layout.roads, layout.pits[pid].rect, max_dist, offset, bounds)
+            if lp is None:
+                return {
+                    "ok": False,
+                    "message": (
+                        f"No road within {max_dist:g} m of pit {pid}; "
+                        "a haul road is needed to access the pit."
+                    ),
+                }
+            layout.set_loading_point(pid, lp)
+
+        tp = layout.tip_points.get(did)
+        if tp is None or layout.roads.nearest_node(tp[0], tp[1], layout.roads.snap_m) is None:
+            tp = _access_point_for_rect(layout.roads, layout.dumps[did].rect, max_dist, offset, bounds)
+            if tp is None:
+                return {
+                    "ok": False,
+                    "message": (
+                        f"No road within {max_dist:g} m of dump {did}; "
+                        "a haul road is needed to access the dump."
+                    ),
+                }
+            layout.set_tip_point(did, tp)
+
+        try:
+            route = world.sim.assign_excavator(pid, did)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+
+        trucks = world.sim.active_trucks
+    return {
+        "ok": True,
+        "message": (
+            f"Assigned excavator to pit {pid} -> dump {did} "
+            f"({route.length:.0f} m haul, {trucks} trucks)."
+        ),
+        "pit_id": pid,
+        "dump_id": did,
+        "route_length_m": round(route.length, 1),
+        "trucks": trucks,
+    }
+
+
+def set_fleet(world: World, count: int) -> dict:
+    """Set the truck fleet size (0-50), reusing commands.set_fleet."""
+    try:
+        n = _to_int(count, "count")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    msg = commands.set_fleet(world, n)
+    ok = 0 <= n <= 50 and (n == 0 or world.sim.ready)
+    return {"ok": ok, "message": msg, "trucks": world.sim.active_trucks}
+
+
+def start(world: World) -> dict:
+    """Start (resume) the simulation."""
+    return {"ok": True, "message": commands.start(world)}
+
+
+def pause(world: World) -> dict:
+    """Pause the simulation."""
+    return {"ok": True, "message": commands.pause(world)}
+
+
+def set_speed(world: World, speed: float) -> dict:
+    """Set simulation speed (simulated seconds per real second)."""
+    try:
+        s = _to_float(speed, "speed")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    msg = commands.set_speed(world, s)
+    return {"ok": True, "message": msg, "speed": world.speed}
+
+
+def status(world: World) -> dict:
+    """Return current simulation statistics."""
+    return {"ok": True, "message": commands.status(world), "stats": world.sim.stats()}
+
+
+def describe_mine(world: World) -> dict:
+    """Return a short text summary of the mine (ids, sizes, positions, what is running)."""
+    with world.lock:
+        map_w, map_l = _map_bounds(world)
+        layout = world.layout
+        sim = world.sim
+        s = sim.stats()
+        state_str = "running" if world.running else "paused"
+        lines = [
+            f"Map: {map_w:g} x {map_l:g} m | {state_str} at {world.speed:g}x | t = {s['sim_time_s'] / 3600:.2f} h"
+        ]
+
+        if layout.pits:
+            pit_parts = []
+            for pid, pit in sorted(layout.pits.items()):
+                x, y, w, l = pit.rect
+                pct = (pit.removed_bank_m3 / pit.design_volume_m3) if pit.design_volume_m3 > 0 else 0.0
+                pit_parts.append(
+                    f"pit {pid}: {w:g}x{l:g}x{pit.depth:g} m at ({x:g}, {y:g}) ({pct:.0%} dug)"
+                )
+            lines.append("Pits: " + "; ".join(pit_parts))
+        else:
+            lines.append("Pits: none")
+
+        if layout.dumps:
+            dump_parts = []
+            for did, dump in sorted(layout.dumps.items()):
+                x, y, w, l = dump.rect
+                dump_parts.append(
+                    f"dump {did}: {w:g}x{l:g} m ({dump.lift_height:g} m lifts) at ({x:g}, {y:g}) "
+                    f"({dump.placed_loose_m3:,.0f} loose m3)"
+                )
+            lines.append("Dumps: " + "; ".join(dump_parts))
+        else:
+            lines.append("Dumps: none")
+
+        if layout.roads.roads:
+            road_parts = []
+            for rid, rnodes in sorted(layout.roads.roads.items()):
+                coords = [layout.roads.nodes[n] for n in rnodes]
+                length = sum(
+                    math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(coords, coords[1:])
+                )
+                p0, p1 = coords[0], coords[-1]
+                road_parts.append(
+                    f"road {rid}: ({p0[0]:g}, {p0[1]:g})->({p1[0]:g}, {p1[1]:g}) ({length:.0f} m)"
+                )
+            lines.append("Roads: " + "; ".join(road_parts))
+        else:
+            lines.append("Roads: none")
+
+        if sim.ready:
+            lines.append(
+                f"Excavator: pit {sim.active_pit_id} -> dump {sim.active_dump_id} "
+                f"({sim.route.length:.0f} m haul) | {sim.active_trucks} trucks | "
+                f"dug {s['tonnes_dug']:,.0f} t, dumped {s['tonnes_dumped']:,.0f} t ({s['loads']} loads)"
+            )
+        else:
+            lines.append("Excavator: unassigned (0 trucks)")
+
+        if world.pending is not None:
+            p = world.pending
+            if p["type"] == "pit":
+                x, y, w, l = p["rect"]
+                lines.append(f"Pending: pit {w:g}x{l:g}x{p['depth']:g} m at ({x:g}, {y:g})")
+            elif p["type"] == "dump":
+                x, y, w, l = p["rect"]
+                lines.append(f"Pending: dump {w:g}x{l:g} m at ({x:g}, {y:g})")
+            elif p["type"] == "road":
+                lines.append(f"Pending: road with {len(p['points'])} points")
+
+    return {"ok": True, "message": "\n".join(lines)}
+
+
+# --- tool registry & JSON-schema specs for the Anthropic agent (Task 5) -----
+TOOLS: dict[str, Callable] = {
+    "propose_pit": propose_pit,
+    "propose_dump": propose_dump,
+    "propose_haul_road": propose_haul_road,
+    "confirm_build": confirm_build,
+    "cancel_build": cancel_build,
+    "assign_excavator": assign_excavator,
+    "set_fleet": set_fleet,
+    "start": start,
+    "pause": pause,
+    "set_speed": set_speed,
+    "status": status,
+    "describe_mine": describe_mine,
+}
+
+TOOL_SPECS: list[dict] = [
+    {
+        "name": "propose_pit",
+        "description": (
+            "Propose a rectangular open pit for user confirmation (does not build immediately). "
+            "Provide either south-west corner (x, y) or centre (cx, cy), plus width (east-west), "
+            "length (north-south) and depth in metres."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "description": "South-west corner easting (m). Use with y."},
+                "y": {"type": "number", "description": "South-west corner northing (m). Use with x."},
+                "cx": {"type": "number", "description": "Pit centre easting (m). Use with cy."},
+                "cy": {"type": "number", "description": "Pit centre northing (m). Use with cx."},
+                "width": {"type": "number", "description": "East-west width in metres (10-400)."},
+                "length": {"type": "number", "description": "North-south length in metres (10-400)."},
+                "depth": {"type": "number", "description": "Total pit depth in metres (5-100)."},
+                "bench_height": {"type": "number", "description": "Optional bench height in metres."},
+            },
+            "required": ["width", "length", "depth"],
+        },
+    },
+    {
+        "name": "propose_dump",
+        "description": (
+            "Propose a rectangular waste dump for user confirmation (does not build immediately). "
+            "Provide either south-west corner (x, y) or centre (cx, cy), plus width and length in metres."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "description": "South-west corner easting (m). Use with y."},
+                "y": {"type": "number", "description": "South-west corner northing (m). Use with x."},
+                "cx": {"type": "number", "description": "Dump centre easting (m). Use with cy."},
+                "cy": {"type": "number", "description": "Dump centre northing (m). Use with cx."},
+                "width": {"type": "number", "description": "East-west width in metres (10-400)."},
+                "length": {"type": "number", "description": "North-south length in metres (10-400)."},
+                "lift_height": {"type": "number", "description": "Optional dump lift height in metres."},
+            },
+            "required": ["width", "length"],
+        },
+    },
+    {
+        "name": "propose_haul_road",
+        "description": (
+            "Propose a haul road polyline for user confirmation (does not build immediately). "
+            "Points must be inside the map and segments must not cross any pit footprint."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "points": {
+                    "type": "array",
+                    "description": "Ordered list of at least two [x, y] waypoints in metres.",
+                    "minItems": 2,
+                    "items": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "minItems": 2,
+                        "maxItems": 2,
+                    },
+                },
+            },
+            "required": ["points"],
+        },
+    },
+    {
+        "name": "confirm_build",
+        "description": "Build the currently pending pit, dump, or haul road proposal.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "cancel_build",
+        "description": "Cancel and discard the currently pending build proposal.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "assign_excavator",
+        "description": (
+            "Assign the excavator to dig a pit and haul material to a dump. "
+            "Both must exist and be connected by haul roads within 20 m of their edges."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pit_id": {"type": "integer", "description": "ID of the pit to excavate."},
+                "dump_id": {"type": "integer", "description": "ID of the waste dump to haul to."},
+            },
+            "required": ["pit_id", "dump_id"],
+        },
+    },
+    {
+        "name": "set_fleet",
+        "description": "Set the active haul truck fleet count (0-50).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "count": {"type": "integer", "description": "Desired number of haul trucks (0-50)."},
+            },
+            "required": ["count"],
+        },
+    },
+    {
+        "name": "start",
+        "description": "Start or resume the simulation.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "pause",
+        "description": "Pause the simulation.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "set_speed",
+        "description": "Set simulation speed in simulated seconds per real second.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "speed": {"type": "number", "description": "Simulation speed multiplier."},
+            },
+            "required": ["speed"],
+        },
+    },
+    {
+        "name": "status",
+        "description": "Return current simulation status and production numbers.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "describe_mine",
+        "description": "Return a short text summary of built pits, dumps, roads, pending proposals, and running state.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+]

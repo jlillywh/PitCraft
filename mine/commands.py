@@ -16,6 +16,10 @@ HELP = """Commands:
   advance N [s|min|h]           jump ahead N units of sim time (default minutes)
   trucks N                      set the fleet size
   add truck [N] | remove truck [N]
+  pit here W L [D]              propose a pit centred on the last clicked point
+  road                          propose a haul road through all clicked points
+  confirm | cancel              build or discard the pending proposal
+  assign PIT DUMP               assign excavator to pit and dump IDs (e.g. assign 1 1)
   pit W L [D]                   resize the pit (m); keeps its east edge at the loading point; resets
   depth D                       change pit depth (m); resets
   reset                         start the scenario again
@@ -114,7 +118,15 @@ def _num(tok: str) -> float:
     return float(tok.rstrip("mx"))
 
 
+def _click_xy(pt) -> tuple[float, float]:
+    if isinstance(pt, dict):
+        return float(pt["x"]), float(pt["y"])
+    return float(pt[0]), float(pt[1])
+
+
 def run_command(world: World, text: str) -> str:
+    from . import tools
+
     try:
         toks = shlex.split(text.strip().lower())
     except ValueError:
@@ -139,8 +151,24 @@ def run_command(world: World, text: str) -> str:
             return add_trucks(world, int(_num(args[1])) if len(args) > 1 else 1)
         if cmd == "remove" and args and args[0].startswith("truck"):
             return remove_trucks(world, int(_num(args[1])) if len(args) > 1 else 1)
-        if cmd == "pit" and len(args) >= 2:
+        if cmd == "pit" and args and args[0] == "here" and len(args) >= 3:
+            if not world.clicks:
+                return "No clicked point yet. Click on the map first."
+            cx, cy = _click_xy(world.clicks[-1])
+            w, l = _num(args[1]), _num(args[2])
+            d = _num(args[3]) if len(args) > 3 else float(world.cfg["pit"]["depth_m"])
+            return tools.propose_pit(world, cx=cx, cy=cy, width=w, length=l, depth=d)["message"]
+        if cmd == "pit" and len(args) >= 2 and args[0] != "here":
             return resize_pit(world, _num(args[0]), _num(args[1]), _num(args[2]) if len(args) > 2 else None)
+        if cmd == "road" and not args:
+            points = [_click_xy(p) for p in world.clicks]
+            return tools.propose_haul_road(world, points)["message"]
+        if cmd == "confirm" and not args:
+            return tools.confirm_build(world)["message"]
+        if cmd == "cancel" and not args:
+            return tools.cancel_build(world)["message"]
+        if cmd == "assign" and len(args) == 2:
+            return tools.assign_excavator(world, int(_num(args[0])), int(_num(args[1])))["message"]
         if cmd == "depth" and args:
             return set_depth(world, _num(args[0]))
         if cmd == "reset":

@@ -9,6 +9,22 @@ from typing import Sequence
 from .route import Route
 
 
+def _project_point_to_segment(
+    px: float, py: float, ax: float, ay: float, bx: float, by: float
+) -> tuple[float, float, float, float]:
+    """Return (proj_x, proj_y, dist, t) for projection of (px, py) onto segment (a, b)."""
+    dx = bx - ax
+    dy = by - ay
+    seg_len2 = dx * dx + dy * dy
+    if seg_len2 <= 1e-18:
+        return ax, ay, math.hypot(px - ax, py - ay), 0.0
+    t = ((px - ax) * dx + (py - ay) * dy) / seg_len2
+    t = min(max(t, 0.0), 1.0)
+    qx = ax + t * dx
+    qy = ay + t * dy
+    return qx, qy, math.hypot(px - qx, py - qy), t
+
+
 class RoadNetwork:
     """Graph of 2-D road nodes (x, y) and undirected edges weighted by length."""
 
@@ -49,25 +65,81 @@ class RoadNetwork:
         best_d = math.inf
         for nid, (nx, ny) in self.nodes.items():
             d = math.hypot(nx - x, ny - y)
-            if (max_dist is None or d <= max_dist) and d < best_d:
+            if (max_dist is None or d <= max_dist + 1e-9) and d < best_d:
                 best_d = d
                 best_id = nid
         return best_id
+
+    def split_at(self, x: float, y: float, max_dist: float | None = None) -> int | None:
+        """Split the nearest existing road segment within max_dist at its closest point to (x, y).
+
+        Returns the junction node id (reusing an existing endpoint if the closest
+        point coincides with a vertex), or None if no segment is within max_dist.
+        """
+        x, y = float(x), float(y)
+        limit = self.snap_m if max_dist is None else float(max_dist)
+
+        best: tuple[float, int, int, float, float] | None = None
+        seen_edges: set[tuple[int, int]] = set()
+        for u, nbrs in self.adj.items():
+            ux, uy = self.nodes[u]
+            for v in nbrs:
+                edge = (u, v) if u < v else (v, u)
+                if edge in seen_edges:
+                    continue
+                seen_edges.add(edge)
+                vx, vy = self.nodes[v]
+                qx, qy, dist, _ = _project_point_to_segment(x, y, ux, uy, vx, vy)
+                if dist <= limit + 1e-9 and (best is None or dist < best[0]):
+                    best = (dist, u, v, qx, qy)
+
+        if best is None:
+            return None
+
+        _, u, v, qx, qy = best
+        ux, uy = self.nodes[u]
+        vx, vy = self.nodes[v]
+        if math.hypot(qx - ux, qy - uy) <= 1e-6:
+            return u
+        if math.hypot(qx - vx, qy - vy) <= 1e-6:
+            return v
+
+        w = self._add_node(qx, qy)
+        self.adj[u].pop(v, None)
+        self.adj[v].pop(u, None)
+        self._add_edge(u, w)
+        self._add_edge(w, v)
+
+        for rid, rnodes in self.roads.items():
+            updated: list[int] = [rnodes[0]]
+            for a, b in zip(rnodes, rnodes[1:]):
+                if (a == u and b == v) or (a == v and b == u):
+                    updated.append(w)
+                updated.append(b)
+            self.roads[rid] = updated
+
+        return w
 
     def add_road(self, points: Sequence[Sequence[float]]) -> int:
         """Add a polyline road and return its road_id.
 
         End points within snap_m of an existing node or road vertex join that
-        node instead of creating a new one.
+        node instead of creating a new one; if not near a vertex but within
+        snap_m of an existing road segment, that segment is split at the
+        nearest point to form a T-junction.
         """
         pts = [(float(x), float(y)) for x, y in points]
         if len(pts) < 2:
             raise ValueError("a road needs at least two (x, y) points")
 
-        # Check snapping against existing nodes before inserting any new ones
-        # so a short road cannot collapse onto itself.
+        # Check snapping against existing vertices first, then segment splits,
+        # before inserting any new vertices so a short road cannot collapse onto itself.
         snap_start = self.nearest_node(pts[0][0], pts[0][1], self.snap_m)
         snap_end = self.nearest_node(pts[-1][0], pts[-1][1], self.snap_m)
+        if snap_start is None:
+            snap_start = self.split_at(pts[0][0], pts[0][1], self.snap_m)
+        if snap_end is None:
+            snap_end = self.split_at(pts[-1][0], pts[-1][1], self.snap_m)
 
         road_nodes: list[int] = []
         last = len(pts) - 1

@@ -94,6 +94,7 @@ class MineLayout:
         pt = (float(point[0]), float(point[1]))
         self.loading_points[pit_id] = pt
         self.pits[pit_id].loading_point = pt
+        self.pits[pit_id].set_start(pt)
 
     def set_tip_point(self, dump_id: int, point: Sequence[float]) -> None:
         if dump_id not in self.dumps:
@@ -101,6 +102,7 @@ class MineLayout:
         pt = (float(point[0]), float(point[1]))
         self.tip_points[dump_id] = pt
         self.dumps[dump_id].tip_point = pt
+        self.dumps[dump_id].set_tip(pt)
 
     def route_between(
         self,

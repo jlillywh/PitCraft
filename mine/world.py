@@ -45,6 +45,8 @@ class World:
                 raise ValueError(f"Unknown scenario.start mode: {start_mode!r}")
             self.running = False
             self.speed = float(self.cfg["simulation"]["default_speed"])
+            self.pending: dict | None = None
+            self.clicks: list[list[float]] = []
             self.scenario += 1
 
     def set_speed(self, speed: float) -> float:
@@ -71,7 +73,12 @@ class World:
 
     def state(self) -> dict:
         snap = self.sim.snapshot()
-        snap.update(running=self.running, speed=self.speed, scenario=self.scenario)
+        snap.update(
+            running=self.running,
+            speed=self.speed,
+            scenario=self.scenario,
+            pending=self.pending,
+        )
         return snap
 
     def full_state(self) -> dict:

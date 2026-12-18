@@ -154,3 +154,68 @@ def test_to_list_and_from_config(cfg):
         [[0.0, 0.0], [50.0, 0.0]],
         [[50.0, 0.0], [100.0, 20.0]],
     ]
+
+
+def test_t_junction_splits_middle_of_segment_with_hand_computed_path():
+    net = RoadNetwork(snap_m=15.0)
+    net.add_road([(0, 0), (200, 0)])
+    # Starts 10 m north of the middle of (0,0)-(200,0), 80 m from (0,0) and 120 m from (200,0)
+    net.add_road([(80, 10), (80, 70)])
+
+    # Original segment split at (80, 0): 4 nodes total: (0,0), (200,0), (80,0), (80,70)
+    assert len(net.nodes) == 4
+    junction = net.nearest_node(80, 0, 1.0)
+    assert junction is not None
+    assert net.nodes[junction] == pytest.approx((80.0, 0.0))
+
+    # Hand-computed shortest paths through the T-junction
+    from_west = net.shortest_path((0, 0), (80, 70))
+    from_east = net.shortest_path((200, 0), (80, 70))
+    through = net.shortest_path((0, 0), (200, 0))
+    assert from_west is not None and from_east is not None and through is not None
+    assert from_west.length == pytest.approx(80.0 + 70.0)
+    assert from_east.length == pytest.approx(120.0 + 70.0)
+    assert through.length == pytest.approx(200.0)
+    # First road polyline now includes the split vertex
+    assert net.to_list()[0] == [[0.0, 0.0], [80.0, 0.0], [200.0, 0.0]]
+
+
+def test_t_junction_diagonal_segment_and_beyond_snap_m():
+    net = RoadNetwork(snap_m=15.0)
+    # 3-4-5 diagonal of length 100 m; midpoint is (30, 40)
+    net.add_road([(0, 0), (60, 80)])
+    # Point (22, 46) is 10 m perpendicular to (0,0)-(60,80) at (30, 40) -> splits there
+    net.add_road([(22, 46), (-10, 70)])
+
+    route = net.shortest_path((0, 0), (-10, 70))
+    assert route is not None
+    # Hand-computed: (0,0)->(30,40) is 50 m; (30,40)->(-10,70) is hypot(-40, 30) = 50 m
+    assert route.length == pytest.approx(100.0)
+
+    # Another spur 20 m perpendicular on the opposite side (> snap_m=15) must NOT join
+    net.add_road([(46, 28), (70, 10)])
+    assert net.shortest_path((0, 0), (70, 10)) is None
+
+
+def test_split_at_direct_and_end_point_t_junction():
+    net = RoadNetwork(snap_m=15.0)
+    net.add_road([(0, 0), (200, 0)])
+
+    # Beyond snap_m -> None
+    assert net.split_at(100, 20) is None
+    # Right on an existing vertex -> returns existing node without creating a duplicate
+    n0 = net.nearest_node(0, 0, 1.0)
+    assert net.split_at(0, 0) == n0
+    assert len(net.nodes) == 2
+
+    # End point (not start point) of a new road hits middle of segment
+    net.add_road([(120, 60), (120, 5)])
+    route = net.shortest_path((0, 0), (120, 60))
+    assert route is not None
+    assert route.length == pytest.approx(120.0 + 60.0)
+
+    # Both ends of a loop road split the existing network cleanly
+    net.add_road([(40, 10), (40, 40), (160, 40), (160, 10)])
+    loop_route = net.shortest_path((40, 40), (160, 40))
+    assert loop_route is not None
+    assert loop_route.length == pytest.approx(120.0)
