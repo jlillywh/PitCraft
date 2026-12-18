@@ -1,5 +1,8 @@
 """Tests for Phase 4b: structured /api/tool endpoint and graphical map toolbar."""
 import json
+import shutil
+import subprocess
+from pathlib import Path
 
 import django
 import pytest
@@ -7,6 +10,9 @@ import pytest
 import mine.world as mw
 from mine.config import load_config, merged
 from mine.world import World
+
+ROOT = Path(__file__).resolve().parent.parent
+APP_JS = ROOT / "web" / "static" / "web" / "js" / "app.js"
 
 
 @pytest.fixture
@@ -96,3 +102,27 @@ def test_api_tool_executes_build_drill_blast_and_assign_without_touching_clicks(
     assert ra["ok"] is True
     assert world.sim.active_stockpile_id == 2
     assert world.clicks == [[10.0, 10.0]]
+
+
+def test_index_renders_graphical_toolbar_and_options(bare_client):
+    c, _ = bare_client
+    html = c.get("/").content.decode("utf-8")
+    assert 'id="toolbar"' in html
+    assert 'id="tool-options"' in html
+    for tool in ("orbit", "drill", "drill_grid", "pit", "dump", "stockpile", "road", "blast_strip", "assign"):
+        assert f'data-tool="{tool}"' in html
+    for elem in ("sel-assign-pit", "sel-assign-dump", "sel-assign-stockpile", "btn-assign-go", "btn-cutoff-set"):
+        assert f'id="{elem}"' in html
+
+
+def test_toolbar_app_js_passes_node_syntax_check():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    proc = subprocess.run(
+        [node, "--input-type=module", "--check"],
+        stdin=APP_JS.open("rb"),
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")

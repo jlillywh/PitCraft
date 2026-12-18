@@ -62,10 +62,12 @@ resize();
 const S = {
   scenario: null, zRef: 0, nx: 0, ny: 0, cell: 1,
   heights: null, original: null, blasted: null, noise: null,
-  terrain: null, layout: null, layoutKey: '',
+  terrain: null, layout: null, layoutKey: '', lastLayout: null,
   orePadRects: [], cutoffGrade: 0.8,
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
+  tool: 'orbit', dragStart: null, dragGroup: null,
+  roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null,
   simTime: 0, passTime: 30,
 };
@@ -375,7 +377,9 @@ function updateLayout(layout) {
   const key = JSON.stringify(layout);
   if (key === S.layoutKey) return;
   S.layoutKey = key;
+  S.lastLayout = layout;
   buildLayout(layout);
+  refreshAssignOptions();
 }
 
 // ---------------------------------------------------------------- clicks & proposals
@@ -691,6 +695,18 @@ async function command(text) {
   }
 }
 
+async function callTool(name, args = {}) {
+  try {
+    const r = await post('/api/tool', { name, args });
+    if (r.reply) log(r.reply);
+    if (r.reset) await loadFull();
+    return r;
+  } catch (e) {
+    log(`Error: ${e.message}`);
+    return { ok: false, reply: e.message };
+  }
+}
+
 async function say(text) {
   log(`> ${text}`, 'you');
   const thinking = log('thinking…', 'thinking');
@@ -741,7 +757,221 @@ $('btn-clear-clicks').addEventListener('click', async () => {
   }
 });
 
-// Cursor readout and click coordinates.
+// ---------------------------------------------------------------- graphical map toolbar
+const RECT_TOOLS = new Set(['pit', 'dump', 'stockpile', 'drill_grid', 'blast_strip']);
+const TOOL_HINTS = {
+  orbit: '',
+  drill: 'Click anywhere on the map to drill an exploration hole. Right-drag to pan.',
+  drill_grid: 'Left-drag a rectangle on the map to drill an exploration grid. Esc to cancel.',
+  pit: 'Left-drag a rectangle on the map to propose a stepped pit. Esc to cancel.',
+  dump: 'Left-drag a rectangle on the map to propose a waste dump. Esc to cancel.',
+  stockpile: 'Left-drag a rectangle on the map to propose an ore stockpile. Esc to cancel.',
+  road: 'Click waypoints on the map for a haul road; double-click or press Enter to propose.',
+  blast_strip: 'Left-drag a rectangle inside a pit to blast a strip on its current bench.',
+  assign: 'Choose a pit, waste dump, and optional ore stockpile to assign the excavator.',
+};
+const TOOL_COLORS = {
+  pit: 0xf2b632,
+  dump: 0xffffff,
+  stockpile: 0xffd54f,
+  drill_grid: 0x4fc3f7,
+  blast_strip: 0xff7043,
+  road: 0xffe082,
+};
+
+function clearDragPreview() {
+  removeGroup(S.dragGroup);
+  S.dragGroup = null;
+  S.dragStart = null;
+}
+
+function clearRoadDraft() {
+  S.roadDraft = [];
+  removeGroup(S.roadGroup);
+  S.roadGroup = null;
+  const cnt = $('road-pts-count');
+  if (cnt) cnt.textContent = '0 waypoints';
+}
+
+function drawDragRect(p0, p1) {
+  removeGroup(S.dragGroup);
+  S.dragGroup = null;
+  if (!p0 || !p1 || !S.heights) return;
+  const x0 = Math.min(p0.x, p1.x), y0 = Math.min(p0.y, p1.y);
+  const w = Math.abs(p1.x - p0.x), l = Math.abs(p1.y - p0.y);
+  if (w < 0.5 && l < 0.5) return;
+  const g = new THREE.Group();
+  const colour = TOOL_COLORS[S.tool] || 0xf2b632;
+  const lift = 1.0;
+  const pts = [[x0, y0], [x0 + w, y0], [x0 + w, y0 + l], [x0, y0 + l], [x0, y0]]
+    .map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
+  g.add(dashedLine(pts, colour));
+  if (w > 1 && l > 1) {
+    const fill = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, l),
+      new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.16, side: THREE.DoubleSide })
+    );
+    fill.rotation.x = -Math.PI / 2;
+    fill.position.copy(toV(x0 + w / 2, y0 + l / 2, heightAt(x0 + w / 2, y0 + l / 2) + 0.6));
+    g.add(fill);
+  }
+  let caption = `${w.toFixed(0)} × ${l.toFixed(0)} m`;
+  if (S.tool === 'drill_grid') {
+    const sp = Math.max(1, Number($('opt-grid-spacing')?.value || 40));
+    const nx = w > 0.1 ? Math.floor(w / sp + 1e-6) + 1 : 1;
+    const ny = l > 0.1 ? Math.floor(l / sp + 1e-6) + 1 : 1;
+    caption += ` (${nx * ny} holes)`;
+  }
+  const tag = label(caption, 'label label-click');
+  tag.position.copy(toV(x0 + w / 2, y0 + l / 2, heightAt(x0 + w / 2, y0 + l / 2) + 4));
+  g.add(tag);
+  scene.add(g);
+  S.dragGroup = g;
+}
+
+function drawRoadDraft() {
+  removeGroup(S.roadGroup);
+  S.roadGroup = null;
+  const cnt = $('road-pts-count');
+  if (cnt) cnt.textContent = `${S.roadDraft.length} waypoint${S.roadDraft.length === 1 ? '' : 's'}`;
+  if (!S.roadDraft.length || !S.heights) return;
+  const g = new THREE.Group();
+  const lift = 1.0;
+  const allPts = S.hoverPt ? [...S.roadDraft, [S.hoverPt.x, S.hoverPt.y]] : S.roadDraft;
+  if (allPts.length >= 2) {
+    const vecs = allPts.map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
+    g.add(dashedLine(vecs, TOOL_COLORS.road));
+  }
+  let totalLen = 0;
+  for (let i = 0; i < S.roadDraft.length; i++) {
+    const [px, py] = S.roadDraft[i];
+    if (i > 0) totalLen += Math.hypot(px - S.roadDraft[i - 1][0], py - S.roadDraft[i - 1][1]);
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(1.4, 10, 10),
+      new THREE.MeshLambertMaterial({ color: 0xffe082 })
+    );
+    dot.position.copy(toV(px, py, heightAt(px, py) + 1.4));
+    g.add(dot);
+  }
+  const last = S.roadDraft[S.roadDraft.length - 1];
+  const tag = label(`Road: ${S.roadDraft.length} pts (${totalLen.toFixed(0)} m)`, 'label label-click');
+  tag.position.copy(toV(last[0], last[1], heightAt(last[0], last[1]) + 5));
+  g.add(tag);
+  scene.add(g);
+  S.roadGroup = g;
+}
+
+function refreshAssignOptions() {
+  const layout = S.lastLayout;
+  const selPit = $('sel-assign-pit');
+  const selDump = $('sel-assign-dump');
+  const selSp = $('sel-assign-stockpile');
+  if (!layout || !selPit || !selDump || !selSp) return;
+
+  const prevPit = selPit.value, prevDump = selDump.value, prevSp = selSp.value;
+  const pits = layout.pits || [];
+  const wasteDumps = (layout.dumps || []).filter((d) => d.kind !== 'ore');
+  const orePads = (layout.dumps || []).filter((d) => d.kind === 'ore');
+
+  selPit.innerHTML = pits.length
+    ? pits.map((p) => `<option value="${p.id}">Pit ${p.id}</option>`).join('')
+    : '<option value="">None</option>';
+  selDump.innerHTML = wasteDumps.length
+    ? wasteDumps.map((d) => `<option value="${d.id}">Dump ${d.id}</option>`).join('')
+    : '<option value="">None</option>';
+  selSp.innerHTML = '<option value="">None (waste only)</option>' +
+    orePads.map((d) => `<option value="${d.id}">Stockpile ${d.id}</option>`).join('');
+
+  if (prevPit && [...selPit.options].some((o) => o.value === prevPit)) selPit.value = prevPit;
+  if (prevDump && [...selDump.options].some((o) => o.value === prevDump)) selDump.value = prevDump;
+  if (prevSp && [...selSp.options].some((o) => o.value === prevSp)) selSp.value = prevSp;
+}
+
+function setTool(name) {
+  S.tool = name;
+  clearDragPreview();
+  clearRoadDraft();
+  const isDraw = name !== 'orbit' && name !== 'assign';
+  document.body.classList.toggle('draw-mode', isDraw);
+  controls.enableRotate = !isDraw;
+
+  document.querySelectorAll('.tool-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tool === name);
+  });
+  const opts = $('tool-options');
+  if (opts) {
+    opts.hidden = name === 'orbit';
+    const hint = $('tool-hint');
+    if (hint) hint.textContent = TOOL_HINTS[name] || '';
+    opts.querySelectorAll('.opt-group').forEach((grp) => {
+      const list = (grp.dataset.for || '').split(/\s+/);
+      grp.hidden = !list.includes(name);
+    });
+  }
+  if (name === 'assign') {
+    refreshAssignOptions();
+    const inp = $('opt-cutoff');
+    if (inp) inp.value = String(S.cutoffGrade);
+  }
+}
+
+async function finishRoadDraft() {
+  if (S.roadDraft.length < 2) {
+    log('Haul road needs at least 2 points.');
+    return;
+  }
+  const pts = S.roadDraft.map(([x, y]) => [Number(x.toFixed(1)), Number(y.toFixed(1))]);
+  clearRoadDraft();
+  await callTool('propose_haul_road', { points: pts });
+}
+
+function findPitForRect(x, y, w, l) {
+  const pits = S.lastLayout?.pits || [];
+  if (!pits.length) return null;
+  if (pits.length === 1) return pits[0].id;
+  const hit = pits.find((p) => {
+    const [px, py, pw, pl] = p.rect;
+    return x < px + pw && x + w > px && y < py + pl && y + l > py;
+  });
+  return hit ? hit.id : pits[0].id;
+}
+
+document.querySelectorAll('.tool-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setTool(btn.dataset.tool));
+});
+$('btn-road-finish')?.addEventListener('click', finishRoadDraft);
+$('btn-road-undo')?.addEventListener('click', () => { S.roadDraft.pop(); drawRoadDraft(); });
+$('btn-road-clear')?.addEventListener('click', clearRoadDraft);
+$('btn-assign-go')?.addEventListener('click', async () => {
+  const pitId = Number($('sel-assign-pit').value);
+  const dumpId = Number($('sel-assign-dump').value);
+  const spVal = $('sel-assign-stockpile').value;
+  if (!pitId || !dumpId) {
+    log('Build a pit and waste dump first before assigning.');
+    return;
+  }
+  const args = { pit_id: pitId, dump_id: dumpId };
+  if (spVal) args.stockpile_id = Number(spVal);
+  await callTool('assign_excavator', args);
+});
+$('btn-cutoff-set')?.addEventListener('click', async () => {
+  const val = Number($('opt-cutoff').value);
+  await callTool('set_cutoff', { grade_gt: val });
+});
+window.addEventListener('keydown', (ev) => {
+  const tag = (ev.target && ev.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if (ev.key === 'Escape') {
+    if (S.roadDraft.length) clearRoadDraft();
+    else if (S.dragStart) clearDragPreview();
+    else if (S.tool !== 'orbit') setTool('orbit');
+  } else if (ev.key === 'Enter' && S.tool === 'road' && S.roadDraft.length >= 2) {
+    ev.preventDefault();
+    finishRoadDraft();
+  }
+});
+
+// Cursor readout, click coordinates, and graphical map drawing.
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 function pick(ev) {
@@ -757,21 +987,91 @@ function pick(ev) {
 }
 renderer.domElement.addEventListener('pointermove', (ev) => {
   const p = pick(ev);
+  S.hoverPt = p;
   $('cursor').textContent = p ? `x ${p.x.toFixed(0)} m, y ${p.y.toFixed(0)} m, z ${p.z.toFixed(1)} m` : 'x –, y –';
+  if (S.dragStart && p && RECT_TOOLS.has(S.tool)) {
+    drawDragRect(S.dragStart, p);
+  } else if (S.tool === 'road' && S.roadDraft.length) {
+    drawRoadDraft();
+  }
 });
 let downAt = null;
 renderer.domElement.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
   downAt = [ev.clientX, ev.clientY];
+  if (RECT_TOOLS.has(S.tool)) {
+    const p = pick(ev);
+    if (p) S.dragStart = p;
+  }
 });
 renderer.domElement.addEventListener('pointerup', async (ev) => {
-  if (ev.button !== 0 || !downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4) {
+  if (ev.button !== 0 || !downAt) {
     downAt = null;
+    clearDragPreview();
     return;
   }
+  const moved = Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]);
   downAt = null;
   const p = pick(ev);
-  if (!p) return;
+
+  if (RECT_TOOLS.has(S.tool)) {
+    const p0 = S.dragStart;
+    clearDragPreview();
+    if (!p0 || !p) return;
+    const x = Number(Math.min(p0.x, p.x).toFixed(1));
+    const y = Number(Math.min(p0.y, p.y).toFixed(1));
+    const width = Number(Math.abs(p.x - p0.x).toFixed(1));
+    const length = Number(Math.abs(p.y - p0.y).toFixed(1));
+    if (width < 2 || length < 2) {
+      log('Drag a larger rectangle on the map (at least 2 m × 2 m).');
+      return;
+    }
+    if (S.tool === 'pit') {
+      await callTool('propose_pit', {
+        x, y, width, length,
+        depth: Number($('opt-pit-depth').value || 20),
+        batter_angle_deg: Number($('opt-pit-batter').value || 70),
+        berm_width_m: Number($('opt-pit-berm').value || 4),
+      });
+    } else if (S.tool === 'dump') {
+      await callTool('propose_dump', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
+    } else if (S.tool === 'stockpile') {
+      await callTool('propose_stockpile', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
+    } else if (S.tool === 'drill_grid') {
+      await callTool('drill_grid', {
+        x, y, width, length,
+        spacing_m: Number($('opt-grid-spacing').value || 40),
+        depth_m: Number($('opt-grid-depth').value || 50),
+      });
+    } else if (S.tool === 'blast_strip') {
+      const pid = findPitForRect(x, y, width, length);
+      if (pid == null) { log('Build a pit before blasting a strip.'); return; }
+      await callTool('blast_strip', { pit_id: pid, x, y, width, length });
+    }
+    return;
+  }
+
+  if (moved > 5 || !p) return;
+
+  if (S.tool === 'drill') {
+    await callTool('drill', {
+      x: Number(p.x.toFixed(1)),
+      y: Number(p.y.toFixed(1)),
+      depth_m: Number($('opt-drill-depth').value || 50),
+    });
+    return;
+  }
+
+  if (S.tool === 'road') {
+    const prev = S.roadDraft[S.roadDraft.length - 1];
+    if (!prev || Math.hypot(p.x - prev[0], p.y - prev[1]) > 1.5) {
+      S.roadDraft.push([Number(p.x.toFixed(1)), Number(p.y.toFixed(1))]);
+      drawRoadDraft();
+    }
+    return;
+  }
+
+  // Default Orbit / Assign mode: drop numbered P1-P10 marker
   try {
     const r = await post('/api/click', { x: Number(p.x.toFixed(1)), y: Number(p.y.toFixed(1)) });
     updateClicks(r.clicks);
@@ -779,6 +1079,9 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
   } catch (e) {
     log(`Error: ${e.message}`);
   }
+});
+renderer.domElement.addEventListener('dblclick', () => {
+  if (S.tool === 'road' && S.roadDraft.length >= 2) finishRoadDraft();
 });
 
 // ---------------------------------------------------------------- loop

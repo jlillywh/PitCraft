@@ -31,6 +31,21 @@ button:hover { background: #36404d; }
 #topbar .toggle { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
 #topbar .toggle input[type="checkbox"] { margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 
+body.draw-mode #view { cursor: crosshair; }
+#toolbar { top: 64px; left: 10px; width: 138px; padding: 8px; display: flex; flex-direction: column; gap: 5px; }
+#toolbar h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 0 0 2px; }
+.tool-btn { text-align: left; padding: 5px 8px; font-size: 12px; }
+.tool-btn.active { background: #6b4f12; border-color: var(--accent); color: #fff; font-weight: 600; }
+#tool-options { top: 64px; left: 156px; width: 225px; padding: 10px 12px; }
+#tool-options[hidden], .opt-group[hidden] { display: none; }
+#tool-hint { font-size: 12px; margin-bottom: 8px; line-height: 1.35; }
+.opt-group { display: flex; flex-direction: column; gap: 6px; }
+.opt-group label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.opt-group input, .opt-group select { width: 96px; padding: 3px 6px; }
+.opt-actions { display: flex; gap: 6px; margin-top: 2px; }
+.opt-actions button { flex: 1; padding: 4px 6px; font-size: 12px; }
+.opt-sep { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+
 #stats { top: 64px; right: 10px; width: 265px; padding: 10px 14px; max-height: calc(100% - 290px);
   overflow-y: auto; }
 #stats h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);
