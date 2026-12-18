@@ -40,11 +40,18 @@ Done (2026-12-18):
 - In-pit haul ramps (`mine/haulage.py`, `[ramp]`): `"ramp_down"` (empty, 20 km/h) and `"ramp_up"` (loaded, 10 km/h) legs sized by `max(horizontal, depth / 0.10)` with 3D rim-to-bench truck pose interpolation and in-pit loading/queueing.
 - Browser UI (`web/`): orange-brown blasted-rubble vertex colouring (via `terrain.blasted` and `terrain_diff.blasted`/`unblasted`), top-bar **Blast** button and **Auto-blast** checkbox, blasted bank/loose inventory and explosives stats, ramp and `waiting_for_blast` fleet badges, and pit batter/berm labels.
 
-## 🔜 Phase 4 – Geology and exploration
+## ✅ Phase 4 – Geology and exploration
+Step-by-step plan: `docs/phase4-plan.md`.
 Hidden synthetic ore body (seeded block model, one or two zones, grade decreasing from centre).
 Drilling reveals grades at drill holes. Ore vs waste routing by cutoff grade. Ore stockpile.
 
-## ⬜ Phase 5 – Processing and economics
+Done (2026-12-18):
+- Seeded 3D synthetic gold block model (`mine/geology.py`, `[geology]`): 5×5×5 m blocks to 100 m depth with two separated ellipsoidal mineralized zones, Gaussian falloff plus subtle noise, floored at `0.05 g/t`; kept hidden from browser snapshots and `describe_mine()`.
+- Exploration drilling (`mine/geology.py`, `mine/layout.py`, `mine/tools.py`, `mine/commands.py`, `[drilling]`): vertical downhole assays (`5 m` intervals), immediate tools (`drill`, `drill_grid`, `exploration_summary`) and typed commands (`drill [DEPTH]`, `drill all [DEPTH]`, `drill grid [SPACING] [DEPTH]`).
+- Ore stockpiles and cutoff-grade routing (`mine/terrain.py`, `mine/haulage.py`, `mine/tools.py`, `mine/commands.py`): `Dump(kind="ore")` with `propose_stockpile` / `stockpile here`, exact cell-by-cell gold integration in `Pit.dig_with_gold`, truck-level ore vs. waste dispatch (`assign PIT DUMP [STOCKPILE]`, `cutoff GRADE`), and closed mass + gold (metal) balance (`gold_dug_g = gold_on_trucks_g + gold_ore_g + gold_waste_g`).
+- Browser UI (`web/`): 3D colour-coded drillhole assay core sticks with grade labels, amber ore stockpile outlines and gold-ochre terrain tint, gold truck bed loads and `ore` fleet badges, top-bar **Drill** button, and **Geology & Ore** stats panel (cutoff, ore/waste tonnes, strip ratio, grade, contained oz, gold balance error).
+
+## 🔜 Phase 5 – Processing and economics
 Plant throughput and recovery, gold produced, costs and revenue dashboard.
 
 ## ⬜ Phase 6 – Water and tailings

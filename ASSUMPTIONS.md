@@ -72,6 +72,26 @@ Keep the two in step.
 | blasting.default_blast_bank_m3 | 20,000 bank m³ | About one typical production shot (~54,000 t) per blast command or auto-blast. |
 | blasting.auto_blast | `true` | Keeps casual runs and the Phase 1 demo moving without manual blasting; toggle off to manage blasts manually. |
 
+## Geology
+| Key | Value | Reason |
+|---|---|---|
+| geology.seed | 42 | Deterministic random seed so the default hidden ore body is reproducible across runs and tests. |
+| geology.block_size_xy_m | 5 m | Selective mining unit (SMU) horizontal block size; 100 × 80 blocks keeps the 3D grid fast in NumPy. |
+| geology.block_size_z_m | 5 m | Vertical block height matching the 5 m bench height. |
+| geology.max_depth_m | 100 m | Maximum modelled depth below original ground (matches the 100 m pit depth limit). |
+| geology.cutoff_grade_gt | 0.8 g/t Au | Typical open-pit gold cutoff grade separating ore sent to the stockpile from waste. |
+| geology.background_grade_gt | 0.05 g/t Au | Trace background gold in barren host rock outside mineralized zones. |
+| *constant* troy ounce | 31.1034768 g/oz | Exact international troy ounce conversion for reporting contained gold in oz. |
+
+## Drilling
+| Key | Value | Reason |
+|---|---|---|
+| drilling.default_depth_m | 50 m | Deep enough to test shallow-to-moderate open-pit ore zones on a starter exploration hole. |
+| drilling.interval_m | 5 m | Downhole assay composite interval matching the 5 m vertical block/bench height. |
+| drilling.max_depth_m | 100 m | Matches `geology.max_depth_m`. |
+| drilling.default_grid_spacing_m | 40 m | Typical starter exploration grid spacing over a target area. |
+| drilling.max_grid_holes | 25 | Caps a single `drill_grid` call so the map stays readable and fast. |
+
 ## Dump
 | Key | Value | Reason |
 |---|---|---|
@@ -119,3 +139,4 @@ Keep the two in step.
 - Truck cycle with no queue (Phase 1 demo, flat): 165 + 78 + 60 + 45 ≈ 348 s; one truck ≈ 930 t/h, so 3 trucks (2,790 t/h) are more than the excavator can load: expect queueing and about 1,900 t/h.
 - In-pit ramp at 10 m depth (10% grade): leg ≥ 100 m adds 18 s empty down (20 km/h) + 36 s loaded up (10 km/h) = **+54 s** per cycle.
 - Blasting 5,000 bank m³: 13,500 t of rock, **6,500 loose m³** of rubble (× 1.30 swell), **3,375 kg** of explosives (× 0.25 kg/t).
+- Contained gold: 100,000 t of ore at 1.50 g/t = 150,000 g = **4,822.6 troy oz** (`÷ 31.1034768`).

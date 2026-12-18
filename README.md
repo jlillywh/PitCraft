@@ -2,9 +2,9 @@
 
 [![tests](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml/badge.svg)](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml)
 
-A 3D gold mine simulator in the browser. Phase 3: start from bare ground, click the map to build
-stepped-wall pits, waste dumps and haul roads with typed commands or an AI agent, blast rock before
-digging, and watch trucks haul up in-pit ramps.
+A 3D gold mine simulator in the browser. Phase 4: explore a hidden 3D gold deposit by drilling
+holes, build stepped-wall pits, waste dumps, ore stockpiles and haul roads with typed commands or
+an AI agent, blast rock, and route ore vs. waste by cutoff grade up in-pit ramps.
 See `ROADMAP.md` for where it is going and `ASSUMPTIONS.md` for the numbers.
 
 ## Run
@@ -85,6 +85,23 @@ To manage blasts manually instead of using auto-blast, follow steps 1–3 above,
    on the current bench using 8,691 kg explosives). Re-check **Auto-blast** (`autoblast on`) anytime to let
    the excavator blast automatically down through the stepped benches as trucks drive `ramp down` / `ramp up`.
 
+### Explore and mine ore walkthrough (Phase 4)
+Start from a fresh bare map (`reset`) to discover the hidden gold deposit (default `geology.seed = 42`) and separate ore from waste:
+
+1. **Drill an exploration grid:** Click opposite corners `(100, 100)` and `(260, 260)` and type:
+   `drill grid 80 50` *(or click individual points and click **Drill** / type `drill`)*
+   Drills 9 vertical 50 m holes on 80 m spacing: 2 hit ore (`>= 0.8 g/t` cutoff), with **DH5** at `(180, 180)`
+   peaking at **3.66 g/t** (25–30 m, 50 m of ore). Colour-coded assay core sticks appear on the map.
+2. **Build pit, waste dump, and ore stockpile:**
+   - Click **Clear points**, click `(180, 180)` and type `pit here 90 90 25`, then `confirm` (**pit 1**, 118,060 bank m³ / 318,762 t).
+   - Click `(410, 290)` and type `dump here 100 100`, then `confirm` (**dump 1**, waste).
+   - Click `(400, 100)` and type `stockpile here 80 80`, then `confirm` (**ore stockpile 2**).
+3. **Connect roads:** Click **Clear points**, click `(230, 180)`, `(300, 180)`, `(355, 290)` → `road` → `confirm` (193 m main haul to waste dump 1).
+   Click **Clear points**, click `(300, 180)`, `(355, 100)` → `road` → `confirm` (97 m branch to ore stockpile 2).
+4. **Assign with ore routing and run:** Type `assign 1 1 2` (193 m waste haul, 167 m ore haul, 0.8 g/t cutoff) and `advance 48 h` + `status`:
+   **67,023 t of ore @ 1.10 g/t (2,379.3 oz contained gold)** is routed to ore stockpile 2 and **26,827 t of waste**
+   to dump 1 (strip ratio **0.40 : 1**, 0 t mass balance error, 0 g gold balance error). Adjust cutoff anytime with `cutoff 1.2`.
+
 *(To load the pre-placed Phase 1 starter mine instead of bare ground, set `start = "demo"` under
 `[scenario]` in `pitcraft.toml`.)*
 
@@ -107,11 +124,12 @@ Antigravity through `.agent/rules/`). Each phase has a step-by-step plan in `doc
 - Drag to orbit, right-drag to pan, scroll to zoom.
 - Left-click the ground to drop numbered markers (`P1`–`P10`); use **Clear points** in the console to remove them.
 - Pending build proposals appear as dashed outlines/lines with **Confirm** and **Cancel** buttons in the console.
-- **Start / Pause**, **Speed**, **Blast**, **Auto-blast**, and **Reset** are in the top bar.
+- **Start / Pause**, **Speed**, **Drill**, **Blast**, **Auto-blast**, and **Reset** are in the top bar.
 - Type commands or plain English in the console at the bottom left (`help` lists all commands):
   - Simulation: `start`, `pause`, `speed 300`, `advance 1 h`, `reset`, `status`, `help`
   - Fleet: `trucks 5`, `add truck [N]`, `remove truck [N]`
-  - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `road`, `confirm`, `cancel`, `assign PIT DUMP`
+  - Exploration: `drill [DEPTH]`, `drill all [DEPTH]`, `drill grid [SPACING] [DEPTH]`
+  - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `stockpile here W L [LIFT]`, `road`, `confirm`, `cancel`, `assign PIT DUMP [STOCKPILE]`, `cutoff GRADE`
   - Blasting: `blast [VOLUME]`, `blast strip`, `autoblast on|off`
   - Demo pit tweaks (resets scenario): `pit W L [D]`, `depth D`
 
