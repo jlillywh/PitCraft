@@ -1,0 +1,510 @@
+"""Save and load PitCraft mine projects as portable JSON files.
+
+Projects are saved under ``saves/<name>.json`` (ignored by git). Terrain height
+and original-surface grids are stored as zlib-compressed float64 base64 arrays
+so restoration is fast, compact, and preserves exact mass, pit-volume, gold,
+tailings-solids, and water balances.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import simpy
+
+from .config import merged
+from .haulage import MineSim, Truck
+from .layout import MineLayout
+from .plant import ProcessingPlant
+from .roads import RoadNetwork
+from .terrain import EPS, Dump, Pit, Terrain
+from .water import TailingsFacility, WaterBalance
+from .world import World
+
+ROOT = Path(__file__).resolve().parent.parent
+SAVES_DIR = ROOT / "saves"
+SAVE_VERSION = 1
+
+
+def _pack_f64(arr: np.ndarray) -> str:
+    raw = np.ascontiguousarray(arr, dtype="<f8").tobytes()
+    return base64.b64encode(zlib.compress(raw, level=6)).decode("ascii")
+
+
+def _unpack_f64(b64: str, shape: tuple[int, ...]) -> np.ndarray:
+    raw = zlib.decompress(base64.b64decode(b64))
+    return np.frombuffer(raw, dtype="<f8").reshape(shape).copy()
+
+
+def _pack_bool(arr: np.ndarray) -> str:
+    raw = np.packbits(arr.astype(np.uint8)).tobytes()
+    return base64.b64encode(zlib.compress(raw, level=6)).decode("ascii")
+
+
+def _unpack_bool(b64: str, length: int) -> np.ndarray:
+    raw = zlib.decompress(base64.b64decode(b64))
+    bits = np.unpackbits(np.frombuffer(raw, dtype=np.uint8))[:length]
+    return bits.astype(bool)
+
+
+def sanitize_name(name: str) -> str:
+    """Turn a user-provided project name into a safe filename stem."""
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", str(name or "").strip()).strip("_-")
+    if not stem:
+        raise ValueError("Project name must contain at least one letter or digit.")
+    return stem[:64]
+
+
+def _serialize_world(world: World, name: str) -> dict:
+    with world.lock:
+        sim = world.sim
+        t = sim.terrain
+        layout = sim.mine_layout
+        rn = layout.roads
+
+        pits_data = []
+        for pid, pit in sorted(layout.pits.items()):
+            b_blasted = []
+            for arr in pit.bench_blasted:
+                nz = np.flatnonzero(arr > EPS)
+                b_blasted.append([[int(k), float(arr[k])] for k in nz])
+            b_done = [_pack_bool(arr) for arr in pit.bench_dug_done]
+            pits_data.append(
+                {
+                    "id": pid,
+                    "rect": list(pit.rect),
+                    "depth": pit.depth,
+                    "bench_height": pit.bench_height,
+                    "batter_angle_deg": pit.batter_angle_deg,
+                    "berm_width_m": pit.berm_width_m,
+                    "ramp": pit.ramp,
+                    "loading_point": list(layout.loading_points[pid]) if pid in layout.loading_points else None,
+                    "bench": pit.bench,
+                    "ptr": pit.ptr,
+                    "removed_bank_m3": float(pit.removed_bank_m3),
+                    "blasted_bank_m3": float(pit.blasted_bank_m3),
+                    "bench_blasted": b_blasted,
+                    "bench_dug_done": b_done,
+                    "bench_remaining_cells": [int(c) for c in pit.bench_remaining_cells],
+                    "cell_blasted_count": [[int(k), int(v)] for k, v in pit._cell_blasted_count.items()],
+                }
+            )
+
+        dumps_data = [
+            {
+                "id": did,
+                "kind": d.kind,
+                "rect": list(d.rect),
+                "lift_height": d.lift_height,
+                "tip_point": list(layout.tip_points[did]) if did in layout.tip_points else None,
+                "lift": d.lift,
+                "ptr": d.ptr,
+                "placed_loose_m3": float(d.placed_loose_m3),
+                "placed_tonnes": float(d.placed_tonnes),
+                "placed_gold_g": float(d.placed_gold_g),
+            }
+            for did, d in sorted(layout.dumps.items())
+        ]
+
+        plants_data = [
+            {
+                "id": plid,
+                "rect": list(pl.rect),
+                "throughput_tpd": pl.throughput_tpd,
+                "recovery": pl.recovery,
+                "state": pl.state,
+                "ore_processed_t": float(pl.ore_processed_t),
+                "gold_processed_g": float(pl.gold_processed_g),
+                "gold_recovered_g": float(pl.gold_recovered_g),
+                "gold_tailings_g": float(pl.gold_tailings_g),
+                "tailings_solids_t": float(pl.tailings_solids_t),
+                "active_time_s": float(pl.active_time_s),
+            }
+            for plid, pl in sorted(layout.plants.items())
+        ]
+
+        tsfs_data = [
+            {
+                "id": tid,
+                "rect": list(tsf.rect),
+                "dam_height_m": tsf.dam_height_m,
+                "min_freeboard_m": tsf.min_freeboard_m,
+                "base_elevation_m": float(tsf.base_elevation_m),
+                "solids_t": float(tsf.solids_t),
+                "beach_volume_m3": float(tsf.beach_volume_m3),
+                "pond_volume_m3": float(tsf.pond_volume_m3),
+            }
+            for tid, tsf in sorted(layout.tsfs.items())
+        ]
+
+        drillholes_data = [
+            {
+                "id": dh.id,
+                "x": dh.x,
+                "y": dh.y,
+                "collar_z": dh.collar_z,
+                "depth_m": dh.depth_m,
+                "intervals": [dict(iv) for iv in dh.intervals],
+            }
+            for _, dh in sorted(layout.drillholes.items())
+        ]
+
+        trucks_data = [
+            {
+                "id": tr.id,
+                "payload_t": float(tr.payload_t),
+                "gold_g": float(tr.gold_g),
+                "material": tr.material,
+                "loads": tr.loads,
+                "queue_time_s": float(tr.queue_time_s),
+                "retire": tr.retire,
+            }
+            for tr in sim.trucks
+        ]
+
+        wb = sim.water
+        return {
+            "version": SAVE_VERSION,
+            "name": name,
+            "saved_at": datetime.now(timezone.utc).isoformat(),
+            "overrides": world.overrides,
+            "speed": world.speed,
+            "clicks": [list(p) for p in world.clicks],
+            "terrain": {
+                "nx": t.nx,
+                "ny": t.ny,
+                "cell": t.cell,
+                "heights_z_b64": _pack_f64(t.heights),
+                "original_z_b64": _pack_f64(t.original),
+                "blasted": t.blasted_cells(),
+            },
+            "roads": {
+                "snap_m": rn.snap_m,
+                "nodes": {str(nid): [pt[0], pt[1]] for nid, pt in rn.nodes.items()},
+                "adj": {
+                    str(nid): {str(o): float(w) for o, w in nbrs.items()}
+                    for nid, nbrs in rn.adj.items()
+                },
+                "roads": {str(rid): list(nids) for rid, nids in rn.roads.items()},
+                "next_node_id": rn._next_node_id,
+                "next_road_id": rn._next_road_id,
+            },
+            "layout": {
+                "pits": pits_data,
+                "dumps": dumps_data,
+                "plants": plants_data,
+                "tsfs": tsfs_data,
+                "drillholes": drillholes_data,
+                "next_pit_id": layout._next_pit_id,
+                "next_dump_id": layout._next_dump_id,
+                "next_plant_id": layout._next_plant_id,
+                "next_tsf_id": layout._next_tsf_id,
+                "next_drillhole_id": layout._next_drillhole_id,
+            },
+            "sim": {
+                "sim_time_s": float(sim.env.now),
+                "active_pit_id": sim.active_pit_id,
+                "active_dump_id": sim.active_dump_id,
+                "active_stockpile_id": sim.active_stockpile_id,
+                "next_truck_id": sim._next_id,
+                "trucks": trucks_data,
+                "cutoff_grade_gt": float(sim.cutoff_grade_gt),
+                "auto_blast": bool(sim.auto_blast),
+                "dewatering_on": bool(sim.dewatering_on),
+                "excavator_busy_s": float(sim.excavator_busy_s),
+                "dug_t": float(sim.dug_t),
+                "dumped_t": float(sim.dumped_t),
+                "ore_dug_t": float(sim.ore_dug_t),
+                "waste_dug_t": float(sim.waste_dug_t),
+                "ore_dumped_t": float(sim.ore_dumped_t),
+                "waste_dumped_t": float(sim.waste_dumped_t),
+                "gold_dug_g": float(sim.gold_dug_g),
+                "gold_ore_g": float(sim.gold_ore_g),
+                "gold_waste_g": float(sim.gold_waste_g),
+                "ore_processed_t": float(sim.ore_processed_t),
+                "gold_processed_g": float(sim.gold_processed_g),
+                "gold_recovered_g": float(sim.gold_recovered_g),
+                "gold_tailings_g": float(sim.gold_tailings_g),
+                "tailings_solids_t": float(sim.tailings_solids_t),
+                "haul_tkm": float(sim.haul_tkm),
+                "loads_dumped": int(sim.loads_dumped),
+                "blasted_bank_m3": float(sim.blasted_bank_m3),
+                "explosives_kg": float(sim.explosives_kg),
+                "water": {
+                    "makeup_m3": float(wb.makeup_m3),
+                    "rainfall_m3": float(wb.rainfall_m3),
+                    "groundwater_m3": float(wb.groundwater_m3),
+                    "evaporation_m3": float(wb.evaporation_m3),
+                    "seepage_m3": float(wb.seepage_m3),
+                    "entrained_m3": float(wb.entrained_m3),
+                    "river_discharge_m3": float(wb.river_discharge_m3),
+                    "reclaim_m3": float(wb.reclaim_m3),
+                    "dewater_to_tsf_m3": float(wb.dewater_to_tsf_m3),
+                    "pit_water_m3": float(wb.pit_water_m3),
+                    "uncontained_tailings_t": float(wb.uncontained_tailings_t),
+                },
+            },
+        }
+
+
+def _restore_world(world: World, data: dict) -> None:
+    if int(data.get("version", 0)) != SAVE_VERSION:
+        raise ValueError(f"Unsupported save version: {data.get('version')!r}")
+
+    with world.lock:
+        world.overrides = {k: dict(v) for k, v in (data.get("overrides") or {}).items()}
+        world.cfg = merged(world.base_cfg, world.overrides)
+
+        # 1. Restore Terrain
+        td = data["terrain"]
+        nx, ny, cell = int(td["nx"]), int(td["ny"]), float(td["cell"])
+        terrain = Terrain(nx * cell, ny * cell, cell, float(world.cfg["terrain"]["ground_elevation_m"]))
+        terrain.heights = _unpack_f64(td["heights_z_b64"], (ny, nx))
+        terrain.original = _unpack_f64(td["original_z_b64"], (ny, nx))
+        terrain.blasted[:] = False
+        blasted_cells = td.get("blasted", [])
+        if blasted_cells:
+            terrain.blasted[np.asarray(blasted_cells, dtype=np.int64)] = True
+        terrain.pop_dirty()
+        terrain.pop_blasted_dirty()
+
+        # 2. Restore RoadNetwork
+        rd = data["roads"]
+        rn = RoadNetwork(snap_m=float(rd["snap_m"]))
+        rn.nodes = {int(k): (float(v[0]), float(v[1])) for k, v in rd["nodes"].items()}
+        rn.adj = {
+            int(k): {int(o): float(w) for o, w in nbrs.items()}
+            for k, nbrs in rd["adj"].items()
+        }
+        rn.roads = {int(k): [int(n) for n in nids] for k, nids in rd["roads"].items()}
+        rn._next_node_id = int(rd["next_node_id"])
+        rn._next_road_id = int(rd["next_road_id"])
+
+        # 3. Restore MineLayout (pits, dumps, plants, tsfs, drillholes)
+        layout = MineLayout(roads=rn)
+        ld = data["layout"]
+        orig_flat = terrain.original.reshape(-1)
+
+        for pd in ld["pits"]:
+            x, y, w, l = pd["rect"]
+            lp = tuple(pd["loading_point"]) if pd.get("loading_point") else None
+            start_xy = lp if lp is not None else (x + w / 2.0, y + l / 2.0)
+            pit = Pit(
+                terrain, x, y, w, l,
+                pd["depth"], pd["bench_height"],
+                start_xy=start_xy,
+                batter_angle_deg=pd["batter_angle_deg"],
+                berm_width_m=pd["berm_width_m"],
+                ramp=pd["ramp"],
+            )
+            # Re-anchor pre-mining surface to terrain.original rather than already-dug heights
+            pit.surface = orig_flat[pit.order].copy()
+            pit.bench_surfaces = [orig_flat[b_order].copy() for b_order in pit.bench_orders]
+            pit.bench = int(pd["bench"])
+            pit.ptr = int(pd["ptr"])
+            pit.removed_bank_m3 = float(pd["removed_bank_m3"])
+            pit.blasted_bank_m3 = float(pd["blasted_bank_m3"])
+            for k, sparse in enumerate(pd["bench_blasted"]):
+                pit.bench_blasted[k][:] = 0.0
+                for slot, vol in sparse:
+                    pit.bench_blasted[k][int(slot)] = float(vol)
+            for k, packed in enumerate(pd["bench_dug_done"]):
+                pit.bench_dug_done[k] = _unpack_bool(packed, pit.bench_orders[k].size)
+            pit.bench_remaining_cells = [int(c) for c in pd["bench_remaining_cells"]]
+            pit._cell_blasted_count = {int(k): int(v) for k, v in pd["cell_blasted_count"]}
+            layout.add_pit(pit, loading_point=lp, pit_id=int(pd["id"]))
+
+        for dd in ld["dumps"]:
+            x, y, w, l = dd["rect"]
+            tp = tuple(dd["tip_point"]) if dd.get("tip_point") else None
+            tip_xy = tp if tp is not None else (x + w / 2.0, y + l / 2.0)
+            dump = Dump(
+                terrain, x, y, w, l,
+                dd["lift_height"],
+                tip_xy=tip_xy,
+                kind=dd.get("kind", "waste"),
+            )
+            dump.base = orig_flat[dump.order].copy()
+            dump.lift = int(dd["lift"])
+            dump.ptr = int(dd["ptr"])
+            dump.placed_loose_m3 = float(dd["placed_loose_m3"])
+            dump.placed_tonnes = float(dd["placed_tonnes"])
+            dump.placed_gold_g = float(dd["placed_gold_g"])
+            layout.add_dump(dump, tip_point=tp, dump_id=int(dd["id"]))
+
+        for pld in ld.get("plants", []):
+            plant = ProcessingPlant(
+                rect=tuple(pld["rect"]),
+                throughput_tpd=pld["throughput_tpd"],
+                recovery=pld["recovery"],
+                state=pld["state"],
+                ore_processed_t=pld["ore_processed_t"],
+                gold_processed_g=pld["gold_processed_g"],
+                gold_recovered_g=pld["gold_recovered_g"],
+                gold_tailings_g=pld["gold_tailings_g"],
+                tailings_solids_t=pld["tailings_solids_t"],
+                active_time_s=pld["active_time_s"],
+            )
+            layout.add_plant(plant, plant_id=int(pld["id"]))
+
+        for td_tsf in ld.get("tsfs", []):
+            x, y, w, l = td_tsf["rect"]
+            tsf = TailingsFacility(
+                terrain, x, y, w, l,
+                dam_height_m=td_tsf["dam_height_m"],
+                min_freeboard_m=td_tsf["min_freeboard_m"],
+            )
+            tsf.base_elevation_m = float(td_tsf["base_elevation_m"])
+            tsf.solids_t = float(td_tsf["solids_t"])
+            tsf.beach_volume_m3 = float(td_tsf["beach_volume_m3"])
+            tsf.pond_volume_m3 = float(td_tsf["pond_volume_m3"])
+            layout.add_tsf(tsf, tsf_id=int(td_tsf["id"]))
+
+        for dhd in ld.get("drillholes", []):
+            layout.add_drillhole(
+                dhd["x"], dhd["y"], dhd["collar_z"], dhd["depth_m"],
+                dhd["intervals"], hole_id=int(dhd["id"]),
+            )
+
+        layout._next_pit_id = int(ld["next_pit_id"])
+        layout._next_dump_id = int(ld["next_dump_id"])
+        layout._next_plant_id = int(ld["next_plant_id"])
+        layout._next_tsf_id = int(ld["next_tsf_id"])
+        layout._next_drillhole_id = int(ld["next_drillhole_id"])
+
+        # 4. Restore MineSim at exact sim_time_s
+        sd = data["sim"]
+        sim = MineSim.from_layout(world.cfg, terrain, layout)
+        t_now = float(sd["sim_time_s"])
+        sim.env = simpy.Environment(initial_time=t_now)
+        sim.excavator = simpy.Resource(sim.env, capacity=1)
+        sim._blast_event = sim.env.event()
+        sim._plant_process_started = False
+        sim._water_process_started = False
+        sim._last_plant_t = t_now
+        sim._last_water_t = t_now
+
+        sim.cutoff_grade_gt = float(sd["cutoff_grade_gt"])
+        sim.auto_blast = bool(sd["auto_blast"])
+        sim.dewatering_on = bool(sd["dewatering_on"])
+        sim.excavator_busy_s = float(sd["excavator_busy_s"])
+        sim.dug_t = float(sd["dug_t"])
+        sim.dumped_t = float(sd["dumped_t"])
+        sim.ore_dug_t = float(sd["ore_dug_t"])
+        sim.waste_dug_t = float(sd["waste_dug_t"])
+        sim.ore_dumped_t = float(sd["ore_dumped_t"])
+        sim.waste_dumped_t = float(sd["waste_dumped_t"])
+        sim.gold_dug_g = float(sd["gold_dug_g"])
+        sim.gold_ore_g = float(sd["gold_ore_g"])
+        sim.gold_waste_g = float(sd["gold_waste_g"])
+        sim.ore_processed_t = float(sd["ore_processed_t"])
+        sim.gold_processed_g = float(sd["gold_processed_g"])
+        sim.gold_recovered_g = float(sd["gold_recovered_g"])
+        sim.gold_tailings_g = float(sd["gold_tailings_g"])
+        sim.tailings_solids_t = float(sd["tailings_solids_t"])
+        sim.haul_tkm = float(sd["haul_tkm"])
+        sim.loads_dumped = int(sd["loads_dumped"])
+        sim.blasted_bank_m3 = float(sd["blasted_bank_m3"])
+        sim.explosives_kg = float(sd["explosives_kg"])
+        sim.water = WaterBalance(**{k: float(v) for k, v in sd["water"].items()})
+
+        if sd["active_pit_id"] is not None and sd["active_dump_id"] is not None:
+            sim.assign_excavator(
+                int(sd["active_pit_id"]),
+                int(sd["active_dump_id"]),
+                stockpile_id=int(sd["active_stockpile_id"]) if sd["active_stockpile_id"] is not None else None,
+                spawn_trucks=False,
+            )
+
+        sim._next_id = int(sd["next_truck_id"])
+        for td_tr in sd["trucks"]:
+            tr = Truck(
+                id=int(td_tr["id"]),
+                payload_t=float(td_tr["payload_t"]),
+                gold_g=float(td_tr["gold_g"]),
+                material=str(td_tr.get("material", "waste")),
+                loads=int(td_tr["loads"]),
+                queue_time_s=float(td_tr["queue_time_s"]),
+                retire=bool(td_tr["retire"]),
+                route=sim.route,
+            )
+            tr.set("queue", t_now)
+            sim.trucks.append(tr)
+            if sim.ready:
+                sim.env.process(sim._truck_cycle(tr))
+
+        if layout.plants:
+            sim.ensure_plant_process()
+        if layout.tsfs or layout.pits:
+            sim.ensure_water_process()
+
+        terrain.pop_dirty()
+        terrain.pop_blasted_dirty()
+
+        world.sim = sim
+        world.running = False
+        world.speed = float(data.get("speed", world.cfg["simulation"]["default_speed"]))
+        world.pending = None
+        world.clicks = [list(p) for p in data.get("clicks", [])]
+        world.agent_history = []
+        world.scenario += 1
+
+
+def save_project(world: World, name: str, saves_dir: Path | None = None) -> dict:
+    """Save the current world to ``saves_dir/<name>.json``."""
+    base = SAVES_DIR if saves_dir is None else saves_dir
+    safe = sanitize_name(name)
+    base.mkdir(parents=True, exist_ok=True)
+    payload = _serialize_world(world, safe)
+    path = base / f"{safe}.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return {
+        "name": safe,
+        "path": str(path),
+        "saved_at": payload["saved_at"],
+        "size_bytes": path.stat().st_size,
+    }
+
+
+def load_project(world: World, name: str, saves_dir: Path | None = None) -> dict:
+    """Load a saved project from ``saves_dir/<name>.json`` into ``world``."""
+    base = SAVES_DIR if saves_dir is None else saves_dir
+    safe = sanitize_name(name)
+    path = base / f"{safe}.json"
+    if not path.exists():
+        raise FileNotFoundError(f"Saved project '{safe}' not found.")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    _restore_world(world, data)
+    return {
+        "name": safe,
+        "saved_at": data.get("saved_at", ""),
+        "sim_time_s": float(data["sim"]["sim_time_s"]),
+    }
+
+
+def list_projects(saves_dir: Path | None = None) -> list[dict]:
+    """List saved projects in ``saves_dir``, newest first."""
+    base = SAVES_DIR if saves_dir is None else saves_dir
+    if not base.exists():
+        return []
+    out: list[dict] = []
+    for path in sorted(base.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            out.append(
+                {
+                    "name": path.stem,
+                    "saved_at": data.get("saved_at", ""),
+                    "sim_time_s": round(float(data.get("sim", {}).get("sim_time_s", 0.0)), 1),
+                    "pits": len(data.get("layout", {}).get("pits", [])),
+                    "dumps": len(data.get("layout", {}).get("dumps", [])),
+                }
+            )
+        except (ValueError, KeyError, OSError):
+            continue
+    return out

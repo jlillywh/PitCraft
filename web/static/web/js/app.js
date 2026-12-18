@@ -67,6 +67,7 @@ const S = {
   orePadRects: [], tsfRects: [], cutoffGrade: 0.8,
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
+  blastEffects: [],
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null,
@@ -228,6 +229,143 @@ function applyTerrainDiff(diff) {
     geo.computeVertexNormals();
   }
   geo.attributes.color.needsUpdate = true;
+  if (blasted.length) {
+    triggerBlastPlume(blasted);
+  }
+}
+
+// ---------------------------------------------------------------- blast VFX
+function triggerBlastPlume(cellIndices) {
+  if (!cellIndices.length || !S.heights) return;
+  // Compute centroid, ground elevation, and horizontal spread of newly blasted cells.
+  let sumX = 0, sumY = 0, sumZ = 0;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const nCells = S.nx * S.ny;
+  let count = 0;
+  for (const k of cellIndices) {
+    if (k < 0 || k >= nCells) continue;
+    const i = k % S.nx;
+    const j = Math.floor(k / S.nx);
+    const x = (i + 0.5) * S.cell;
+    const y = (j + 0.5) * S.cell;
+    sumX += x; sumY += y; sumZ += S.heights[k];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    count++;
+  }
+  if (!count) return;
+  const cx = sumX / count, cy = sumY / count, cz = sumZ / count;
+  const span = Math.max(12, Math.min(80, Math.hypot(maxX - minX, maxY - minY) * 0.55));
+
+  // Cap concurrent plumes so fast-forwarding doesn't stack unbounded particles.
+  while (S.blastEffects.length >= 3) {
+    const old = S.blastEffects.shift();
+    removeGroup(old.group);
+  }
+
+  const group = new THREE.Group();
+  const basePos = toV(cx, cy, cz);
+
+  // 1. Brief subterranean flash disc at the blast bench
+  const flashMat = new THREE.MeshBasicMaterial({
+    color: 0xffb347, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const flash = new THREE.Mesh(new THREE.CircleGeometry(span * 0.55, 24), flashMat);
+  flash.rotation.x = -Math.PI / 2;
+  flash.position.set(basePos.x, basePos.y + 0.8, basePos.z);
+  group.add(flash);
+
+  // 2. Expanding ground dust shockwave ring
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xe2b478, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(span * 0.25, span * 0.42, 28), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(basePos.x, basePos.y + 0.9, basePos.z);
+  group.add(ring);
+
+  // 3. Billowing dust & rock cloud puffs rising from the blast footprint
+  const puffPalette = [0xd6a76c, 0xc4955c, 0xb8966e, 0xa89279, 0x8f7e6b];
+  const puffGeo = new THREE.SphereGeometry(1, 8, 8);
+  const particles = [];
+  const puffCount = Math.min(44, Math.max(22, Math.round(span * 0.85)));
+  for (let p = 0; p < puffCount; p++) {
+    const mat = new THREE.MeshLambertMaterial({
+      color: puffPalette[p % puffPalette.length],
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(puffGeo, mat);
+    const angle = Math.random() * Math.PI * 2;
+    const dist = Math.sqrt(Math.random()) * span * 0.48;
+    const ox = Math.cos(angle) * dist;
+    const oz = Math.sin(angle) * dist;
+    const r0 = 1.6 + Math.random() * 2.4;
+    mesh.position.set(basePos.x + ox, basePos.y + 0.5 + Math.random() * 1.5, basePos.z + oz);
+    mesh.scale.setScalar(r0);
+    group.add(mesh);
+    particles.push({
+      mesh,
+      mat,
+      vx: Math.cos(angle) * (2.5 + Math.random() * 6.0) + (Math.random() - 0.5) * 2.0,
+      vy: 14.0 + Math.random() * 18.0,
+      vz: Math.sin(angle) * (2.5 + Math.random() * 6.0) + (Math.random() - 0.5) * 2.0,
+      r0,
+      grow: 1.6 + Math.random() * 2.2,
+      life: 2.6 + Math.random() * 1.4,
+    });
+  }
+
+  scene.add(group);
+  S.blastEffects.push({ group, flash, flashMat, ring, ringMat, particles, age: 0, maxAge: 4.1 });
+}
+
+function updateBlastEffects(dt) {
+  for (let i = S.blastEffects.length - 1; i >= 0; i--) {
+    const fx = S.blastEffects[i];
+    fx.age += dt;
+    const t = fx.age;
+
+    // Flash fades quickly like a detonation flash
+    if (t < 0.45) {
+      const f = 1 - t / 0.45;
+      fx.flashMat.opacity = 0.85 * f * f;
+      fx.flash.scale.setScalar(1 + t * 1.8);
+    } else {
+      fx.flash.visible = false;
+    }
+
+    // Shockwave ring expands outward and dissipates
+    if (t < 1.5) {
+      const f = 1 - t / 1.5;
+      fx.ringMat.opacity = 0.7 * f;
+      fx.ring.scale.setScalar(1 + t * 2.2);
+    } else {
+      fx.ring.visible = false;
+    }
+
+    // Dust puffs billow upward, decelerate with air drag + gravity, expand, and fade
+    const drag = Math.exp(-dt * 1.15);
+    for (const p of fx.particles) {
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.vx *= drag;
+      p.vz *= drag;
+      p.vy = p.vy * drag - 2.6 * dt;
+      if (p.vy < -1.8) p.vy = -1.8;
+      const frac = Math.min(1, t / p.life);
+      p.mesh.scale.setScalar(p.r0 * (1 + p.grow * Math.sqrt(frac)));
+      p.mat.opacity = Math.max(0, 0.86 * (1 - frac * frac));
+      p.mesh.visible = frac < 1;
+    }
+
+    if (t >= fx.maxAge) {
+      removeGroup(fx.group);
+      S.blastEffects.splice(i, 1);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- layout
@@ -922,6 +1060,57 @@ $('chk-dewater')?.addEventListener('change', async (e) => {
   }
 });
 $('btn-reset').addEventListener('click', () => command('reset'));
+
+// Save / Load project panel
+async function refreshSavesList() {
+  const sel = $('sel-load-name');
+  if (!sel) return;
+  try {
+    const r = await fetch('/api/saves');
+    const data = await r.json();
+    const list = data.saves || [];
+    sel.innerHTML = list.length
+      ? list.map((s) => `<option value="${s.name}">${s.name} (${s.pits} pits, ${(s.sim_time_s / 3600).toFixed(1)} h)</option>`).join('')
+      : '<option value="">No saved projects</option>';
+  } catch (e) {
+    log(`Error loading saves list: ${e.message}`);
+  }
+}
+
+$('btn-save')?.addEventListener('click', async () => {
+  const panel = $('save-panel');
+  if (!panel) return;
+  panel.hidden = !panel.hidden;
+  if (!panel.hidden) await refreshSavesList();
+});
+$('btn-save-close')?.addEventListener('click', () => {
+  const panel = $('save-panel');
+  if (panel) panel.hidden = true;
+});
+$('btn-save-go')?.addEventListener('click', async () => {
+  const name = ($('inp-save-name')?.value || 'project').trim() || 'project';
+  try {
+    const r = await post('/api/save', { name });
+    if (r.reply) log(r.reply);
+    await refreshSavesList();
+    if ($('sel-load-name') && r.name) $('sel-load-name').value = r.name;
+  } catch (e) {
+    log(`Save failed: ${e.message}`);
+  }
+});
+$('btn-load-go')?.addEventListener('click', async () => {
+  const name = $('sel-load-name')?.value;
+  if (!name) { log('No saved project selected.'); return; }
+  try {
+    const r = await post('/api/load', { name });
+    if (r.reply) log(r.reply);
+    if (r.reset) await loadFull();
+    const panel = $('save-panel');
+    if (panel) panel.hidden = true;
+  } catch (e) {
+    log(`Load failed: ${e.message}`);
+  }
+});
 $('btn-confirm').addEventListener('click', () => command('confirm'));
 $('btn-cancel').addEventListener('click', () => command('cancel'));
 $('btn-clear-clicks').addEventListener('click', async () => {
@@ -1418,6 +1607,8 @@ async function loadFull() {
   updateLayout(full.layout);
   updateClicks(full.clicks);
   updatePending(full.pending);
+  for (const fx of S.blastEffects) removeGroup(fx.group);
+  S.blastEffects = [];
   clearEquipment();
   setTargets(full);
   updateHud(full);
@@ -1482,6 +1673,7 @@ function animate() {
     const goal = loading ? (Math.PI / 2) * (1 - Math.cos((2 * Math.PI * S.simTime) / S.passTime)) : 0;
     upper.rotation.y += (goal - upper.rotation.y) * f;
   }
+  if (S.blastEffects.length) updateBlastEffects(dt);
   controls.update();
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);

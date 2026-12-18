@@ -27,6 +27,12 @@ button { cursor: pointer; }
 button:hover { background: #36404d; }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 #btn-voice.listening { background: #8c2626; border-color: #f87171; color: #fff; }
+#save-panel { top: 64px; left: 50%; transform: translateX(-50%); padding: 10px 14px;
+  display: flex; flex-direction: column; gap: 8px; z-index: 20; min-width: 340px; }
+#save-panel[hidden] { display: none; }
+.save-row { display: flex; align-items: center; gap: 8px; }
+.save-row label { min-width: 52px; color: var(--muted); font-size: 12px; }
+.save-row input, .save-row select { flex: 1; }
 #btn-play.running { background: #6b4f12; border-color: var(--accent); }
 #btn-drill { background: #1e4b5a; border-color: #4fc3f7; }
 #btn-drill:hover { background: #266074; }

@@ -25,6 +25,9 @@ HELP = """Commands:
   dewater on|off                toggle pit dewatering pumps
   water                         show site-wide water and tailings balance
   dem flat|sample|PATH          load flat terrain, sample valley DEM, or a DEM file; resets
+  save [NAME]                   save the current mine project (default name: project)
+  load NAME                     load a saved mine project
+  saves                         list saved mine projects
   road                          propose a haul road through all clicked points
   confirm | cancel              build or discard the pending proposal
   assign PIT DUMP [STOCKPILE]   assign excavator to pit, waste dump, and optional ore stockpile
@@ -271,6 +274,30 @@ def run_command(world: World, text: str) -> str:
             return tools.water_balance_summary(world)["message"]
         if cmd == "dem" and len(args) == 1:
             return tools.load_dem(world, args[0])["message"]
+        if cmd == "save" and len(args) <= 1:
+            from . import save as save_mod
+
+            name = args[0] if args else "project"
+            info = save_mod.save_project(world, name)
+            kb = info["size_bytes"] / 1024.0
+            return f"Saved project '{info['name']}' ({kb:.1f} KB)."
+        if cmd == "load" and len(args) == 1:
+            from . import save as save_mod
+
+            try:
+                info = save_mod.load_project(world, args[0])
+            except FileNotFoundError as e:
+                return str(e)
+            h = info["sim_time_s"] / 3600.0
+            return f"Loaded project '{info['name']}' (t = {h:.2f} h, paused)."
+        if cmd == "saves" and not args:
+            from . import save as save_mod
+
+            items = save_mod.list_projects()
+            if not items:
+                return "No saved projects yet. Use 'save NAME' to save."
+            parts = [f"{it['name']} ({it['pits']} pits, {it['dumps']} dumps, t={it['sim_time_s']/3600:.1f} h)" for it in items]
+            return "Saved projects: " + "; ".join(parts)
         if cmd == "pit" and len(args) >= 2 and args[0] != "here":
             return resize_pit(world, _num(args[0]), _num(args[1]), _num(args[2]) if len(args) > 2 else None)
         if cmd == "road" and not args:

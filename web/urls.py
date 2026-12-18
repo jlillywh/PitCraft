@@ -11,4 +11,7 @@ urlpatterns = [
     path("api/click", views.api_click, name="api_click"),
     path("api/clicks/clear", views.api_clicks_clear, name="api_clicks_clear"),
     path("api/tool", views.api_tool, name="api_tool"),
+    path("api/saves", views.api_saves, name="api_saves"),
+    path("api/save", views.api_save, name="api_save"),
+    path("api/load", views.api_load, name="api_load"),
 ]

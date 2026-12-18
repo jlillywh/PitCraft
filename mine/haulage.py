@@ -559,110 +559,115 @@ class MineSim:
     def _truck_cycle(self, truck: Truck):
         env = self.env
         while True:
-            if truck.retire:
+            if truck.retire and truck.payload_t <= EPS:
                 self.trucks.remove(truck)
                 return
             pit, dump = self.pit, self.dump
             route = self._resolve_route()
-            if pit is None or dump is None or route is None or pit.complete:
+            if pit is None or dump is None or route is None or (pit.complete and truck.payload_t <= EPS):
                 self._park(truck)
                 return
             self.route = route
             truck.route = route
 
-            # Drive down the in-pit ramp (empty, rim -> excavator) for ramp-enabled pits
-            if pit.ramp:
-                rim_xyz = self._rim_xyz(route)
-                ex_xyz = self._excavator_xyz(pit, route)
-                truck.in_pit = True
-                truck.ramp_rim = rim_xyz
-                truck.ramp_ex = ex_xyz
-                leg_down = self.ramp_leg_length(rim_xyz, ex_xyz)
-                truck.set("ramp_down", env.now, leg_down / self.v_ramp_empty)
-                yield env.timeout(truck.t1 - truck.t0)
+            resumed_loaded = truck.payload_t > EPS
+            if resumed_loaded:
+                # Restored from a saved project with payload already aboard: finish hauling & dumping it.
+                in_pit_load = False
             else:
-                truck.in_pit = False
-                truck.ramp_rim = None
-                truck.ramp_ex = None
-
-            # Queue for the excavator
-            truck.set("queue", env.now)
-            self.load_queue.append(truck)
-            t_arrive = env.now
-            with self.excavator.request() as req:
-                yield req
-                while True:
-                    pit, dump = self.pit, self.dump
-                    route = self._resolve_route()
-                    if pit is None or dump is None or route is None or pit.complete:
-                        self.load_queue.remove(truck)
-                        truck.queue_time_s += env.now - t_arrive
-                        self._park(truck)
-                        return
-                    if pit.has_blasted_on_current_bench():
-                        break
-                    if self.auto_blast:
-                        if self._auto_blast(pit) > EPS:
-                            break
-                        self.load_queue.remove(truck)
-                        truck.queue_time_s += env.now - t_arrive
-                        self._park(truck)
-                        return
-                    self.excavator_state = "waiting_for_blast"
-                    yield self._blast_event
-
-                self.load_queue.remove(truck)
-                truck.queue_time_s += env.now - t_arrive
-                self.route = route
-                truck.route = route
-
-                in_pit_load = pit.ramp
-                truck.in_pit = in_pit_load
-                if in_pit_load:
-                    truck.ramp_rim = self._rim_xyz(route)
-                    truck.ramp_ex = self._excavator_xyz(pit, route)
+                # Drive down the in-pit ramp (empty, rim -> excavator) for ramp-enabled pits
+                if pit.ramp:
+                    rim_xyz = self._rim_xyz(route)
+                    ex_xyz = self._excavator_xyz(pit, route)
+                    truck.in_pit = True
+                    truck.ramp_rim = rim_xyz
+                    truck.ramp_ex = ex_xyz
+                    leg_down = self.ramp_leg_length(rim_xyz, ex_xyz)
+                    truck.set("ramp_down", env.now, leg_down / self.v_ramp_empty)
+                    yield env.timeout(truck.t1 - truck.t0)
                 else:
+                    truck.in_pit = False
                     truck.ramp_rim = None
                     truck.ramp_ex = None
 
-                truck.set("spot", env.now, self.cfg["trucks"]["spot_time_s"])
-                self.excavator_state = "waiting"
-                yield env.timeout(self.cfg["trucks"]["spot_time_s"])
+                # Queue for the excavator
+                truck.set("queue", env.now)
+                self.load_queue.append(truck)
+                t_arrive = env.now
+                with self.excavator.request() as req:
+                    yield req
+                    while True:
+                        pit, dump = self.pit, self.dump
+                        route = self._resolve_route()
+                        if pit is None or dump is None or route is None or pit.complete:
+                            self.load_queue.remove(truck)
+                            truck.queue_time_s += env.now - t_arrive
+                            self._park(truck)
+                            return
+                        if pit.has_blasted_on_current_bench():
+                            break
+                        if self.auto_blast:
+                            if self._auto_blast(pit) > EPS:
+                                break
+                            self.load_queue.remove(truck)
+                            truck.queue_time_s += env.now - t_arrive
+                            self._park(truck)
+                            return
+                        self.excavator_state = "waiting_for_blast"
+                        yield self._blast_event
 
-                truck.set("load", env.now)
-                self.excavator_state = "loading"
-                pass_time = self.cfg["excavator"]["pass_time_s"]
-                # Whole buckets until within half a bucket of rated payload.
-                while truck.payload_t < self.payload_t - 0.5 * self.bucket_t:
-                    if in_pit_load and not pit.complete:
-                        prev_bench = pit.bench
-                        cur_ex = self._excavator_xyz(pit, route)
-                    got_m3, got_gold_g = self._dig_bucket_m3_and_gold(pit, self.bucket_t / self.density)
-                    if got_m3 <= 0:
-                        break
+                    self.load_queue.remove(truck)
+                    truck.queue_time_s += env.now - t_arrive
+                    self.route = route
+                    truck.route = route
+
+                    in_pit_load = pit.ramp
+                    truck.in_pit = in_pit_load
                     if in_pit_load:
-                        if not pit.complete and pit.bench == prev_bench:
-                            truck.ramp_ex = self._excavator_xyz(pit, route)
-                        else:
-                            truck.ramp_ex = cur_ex
-                    got_t = got_m3 * self.density
-                    truck.payload_t += got_t
-                    truck.gold_g += got_gold_g
-                    self.dug_t += got_t
-                    self.gold_dug_g += got_gold_g
-                    truck.t1 = env.now + pass_time
-                    yield env.timeout(pass_time)
-                    self.excavator_busy_s += pass_time
-                if not pit.complete and not pit.has_blasted_on_current_bench() and not self.auto_blast:
-                    self.excavator_state = "waiting_for_blast"
-                else:
-                    self.excavator_state = "idle"
+                        truck.ramp_rim = self._rim_xyz(route)
+                        truck.ramp_ex = self._excavator_xyz(pit, route)
+                    else:
+                        truck.ramp_rim = None
+                        truck.ramp_ex = None
 
-            if truck.payload_t <= 0:
-                if self.pit is None or self.pit.complete:
-                    self._park(truck)
-                    return
-                continue
+                    truck.set("spot", env.now, self.cfg["trucks"]["spot_time_s"])
+                    self.excavator_state = "waiting"
+                    yield env.timeout(self.cfg["trucks"]["spot_time_s"])
+
+                    truck.set("load", env.now)
+                    self.excavator_state = "loading"
+                    pass_time = self.cfg["excavator"]["pass_time_s"]
+                    # Whole buckets until within half a bucket of rated payload.
+                    while truck.payload_t < self.payload_t - 0.5 * self.bucket_t:
+                        if in_pit_load and not pit.complete:
+                            prev_bench = pit.bench
+                            cur_ex = self._excavator_xyz(pit, route)
+                        got_m3, got_gold_g = self._dig_bucket_m3_and_gold(pit, self.bucket_t / self.density)
+                        if got_m3 <= 0:
+                            break
+                        if in_pit_load:
+                            if not pit.complete and pit.bench == prev_bench:
+                                truck.ramp_ex = self._excavator_xyz(pit, route)
+                            else:
+                                truck.ramp_ex = cur_ex
+                        got_t = got_m3 * self.density
+                        truck.payload_t += got_t
+                        truck.gold_g += got_gold_g
+                        self.dug_t += got_t
+                        self.gold_dug_g += got_gold_g
+                        truck.t1 = env.now + pass_time
+                        yield env.timeout(pass_time)
+                        self.excavator_busy_s += pass_time
+                    if not pit.complete and not pit.has_blasted_on_current_bench() and not self.auto_blast:
+                        self.excavator_state = "waiting_for_blast"
+                    else:
+                        self.excavator_state = "idle"
+
+                if truck.payload_t <= 0:
+                    if self.pit is None or self.pit.complete:
+                        self._park(truck)
+                        return
+                    continue
 
             # Classify load as ore or waste by cutoff grade and pick destination & haul route
             route_waste = self._resolve_route() or truck.route
@@ -678,12 +683,14 @@ class MineSim:
                 truck.material = "ore"
                 dest_dump = self.stockpile
                 haul_route = route_ore
-                self.ore_dug_t += truck.payload_t
+                if not resumed_loaded:
+                    self.ore_dug_t += truck.payload_t
             else:
                 truck.material = "waste"
                 dest_dump = dump
                 haul_route = route_waste
-                self.waste_dug_t += truck.payload_t
+                if not resumed_loaded:
+                    self.waste_dug_t += truck.payload_t
             truck.dest_dump = dest_dump
             truck.route = haul_route
 

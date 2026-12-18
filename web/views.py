@@ -6,7 +6,7 @@ from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
-from mine import agent, tools
+from mine import agent, save as save_mod, tools
 from mine.commands import run_command
 from mine.world import get_world
 
@@ -132,5 +132,61 @@ def api_tool(request):
             "reply": str(res.get("message", "")),
             "result": res,
             "reset": world.scenario != before,
+        }
+    )
+
+
+@require_GET
+def api_saves(request):
+    """List saved mine projects."""
+    return JsonResponse({"saves": save_mod.list_projects()})
+
+
+@require_POST
+def api_save(request):
+    """Save the current mine project under the given name."""
+    try:
+        body = json.loads(request.body or b"{}")
+        if not isinstance(body, dict):
+            return HttpResponseBadRequest("bad JSON")
+        name = str(body.get("name", "project")).strip() or "project"
+    except ValueError:
+        return HttpResponseBadRequest("bad JSON")
+    try:
+        info = save_mod.save_project(get_world(), name)
+    except ValueError as e:
+        return HttpResponseBadRequest(str(e))
+    kb = info["size_bytes"] / 1024.0
+    return JsonResponse(
+        {
+            "ok": True,
+            "name": info["name"],
+            "reply": f"Saved project '{info['name']}' ({kb:.1f} KB).",
+            "saves": save_mod.list_projects(),
+        }
+    )
+
+
+@require_POST
+def api_load(request):
+    """Load a saved mine project into the running world."""
+    try:
+        body = json.loads(request.body or b"{}")
+        if not isinstance(body, dict) or not body.get("name"):
+            return HttpResponseBadRequest("name is required")
+        name = str(body["name"])
+    except ValueError:
+        return HttpResponseBadRequest("bad JSON")
+    try:
+        info = save_mod.load_project(get_world(), name)
+    except (ValueError, FileNotFoundError) as e:
+        return HttpResponseBadRequest(str(e))
+    h = info["sim_time_s"] / 3600.0
+    return JsonResponse(
+        {
+            "ok": True,
+            "name": info["name"],
+            "reply": f"Loaded project '{info['name']}' (t = {h:.2f} h, paused).",
+            "reset": True,
         }
     )

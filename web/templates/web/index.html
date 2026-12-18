@@ -41,10 +41,25 @@
         <option value="sample">Valley DEM</option>
       </select>
     </label>
+    <button id="btn-save" type="button" title="Save or load a mine project">Save / Load</button>
     <button id="btn-reset" type="button">Reset</button>
     <span id="clock">Day 1 00:00:00</span>
     <span id="cursor" class="muted">x –, y –</span>
   </header>
+
+  <section id="save-panel" class="panel" hidden>
+    <div class="save-row">
+      <label for="inp-save-name">Save as</label>
+      <input id="inp-save-name" type="text" value="my-mine" placeholder="project name">
+      <button id="btn-save-go" type="button">Save</button>
+    </div>
+    <div class="save-row">
+      <label for="sel-load-name">Saved</label>
+      <select id="sel-load-name"></select>
+      <button id="btn-load-go" type="button">Load</button>
+      <button id="btn-save-close" type="button">Close</button>
+    </div>
+  </section>
 
   <aside id="toolbar" class="panel" aria-label="Map tools">
     <h2>Tools</h2>
