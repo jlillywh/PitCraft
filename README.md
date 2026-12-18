@@ -121,7 +121,8 @@ Run only yours: `.venv/bin/python -m pytest tests/test_my_checks.py -v`.
 Antigravity through `.agent/rules/`). Each phase has a step-by-step plan in `docs/`.
 
 ## Controls
-- Drag to orbit, right-drag to pan, scroll to zoom.
+- **Graphical map toolbar (left panel):** Pick a mode to act directly on the 3D terrain — **Orbit** (default camera orbit + `P1`–`P10` markers), **Drill** (single click), **Drill Grid**, **Pit**, **Waste Dump**, **Ore Stockpile**, **Blast Strip** (left-drag a rectangle with live `W × L m` preview), **Haul Road** (click waypoints, double-click or press `Enter` to propose), and **Assign & Cutoff** (dropdown assignment + cutoff input). Press `Esc` to cancel or return to Orbit; right-drag pans and scroll zooms in all modes.
+- Drag to orbit (in Orbit mode), right-drag to pan, scroll to zoom.
 - Left-click the ground to drop numbered markers (`P1`–`P10`); use **Clear points** in the console to remove them.
 - Pending build proposals appear as dashed outlines/lines with **Confirm** and **Cancel** buttons in the console.
 - **Start / Pause**, **Speed**, **Drill**, **Blast**, **Auto-blast**, and **Reset** are in the top bar.

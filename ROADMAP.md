@@ -51,6 +51,15 @@ Done (2026-12-18):
 - Ore stockpiles and cutoff-grade routing (`mine/terrain.py`, `mine/haulage.py`, `mine/tools.py`, `mine/commands.py`): `Dump(kind="ore")` with `propose_stockpile` / `stockpile here`, exact cell-by-cell gold integration in `Pit.dig_with_gold`, truck-level ore vs. waste dispatch (`assign PIT DUMP [STOCKPILE]`, `cutoff GRADE`), and closed mass + gold (metal) balance (`gold_dug_g = gold_on_trucks_g + gold_ore_g + gold_waste_g`).
 - Browser UI (`web/`): 3D colour-coded drillhole assay core sticks with grade labels, amber ore stockpile outlines and gold-ochre terrain tint, gold truck bed loads and `ore` fleet badges, top-bar **Drill** button, and **Geology & Ore** stats panel (cutoff, ore/waste tonnes, strip ratio, grade, contained oz, gold balance error).
 
+## ✅ Phase 4b – Graphical map toolbar
+Step-by-step plan: `docs/phase4b-plan.md`.
+Select and draw pits, waste dumps, ore stockpiles, haul roads, drillholes, drill grids, and
+blast strips graphically on the 3D map, plus one-click excavator assignment and cutoff controls.
+
+Done (2026-12-18):
+- Structured tool endpoint (`POST /api/tool`) dispatching directly to `mine.tools` without mutating clicked waypoints.
+- Left-side `#toolbar` mode dock (`Orbit`, `Drill`, `Drill Grid`, `Pit`, `Waste Dump`, `Ore Stockpile`, `Haul Road`, `Blast Strip`, `Assign & Cutoff`) with live 3D rubber-band previews (`W × L m`, hole count, polyline length), inline tool parameters, and `Esc`/`Enter` shortcuts.
+
 ## 🔜 Phase 5 – Processing and economics
 Plant throughput and recovery, gold produced, costs and revenue dashboard.
 
