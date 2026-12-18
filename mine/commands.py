@@ -21,6 +21,9 @@ HELP = """Commands:
   road                          propose a haul road through all clicked points
   confirm | cancel              build or discard the pending proposal
   assign PIT DUMP               assign excavator to pit and dump IDs (e.g. assign 1 1)
+  blast [VOLUME]                blast next in-situ rock (bank m3; default 20,000)
+  blast strip                   blast current-bench cells between the last two clicked points
+  autoblast on|off              toggle automatic blasting when blasted rock runs out
   pit W L [D]                   resize the pit (m); keeps its east edge at the loading point; resets
   depth D                       change pit depth (m); resets
   reset                         start the scenario again
@@ -113,7 +116,9 @@ def status(world: World) -> str:
     return (f"t = {h:.2f} h | dug {s['tonnes_dug']:,.0f} t | dumped {s['tonnes_dumped']:,.0f} t "
             f"in {s['loads']} loads | {s['productivity_tph']:,.0f} t/h | "
             f"excavator {s['excavator_utilisation']:.0%} | pit {s['pit_progress']:.1%} "
-            f"(bench {s['pit_bench']}/{s['pit_benches']}) | trucks {s['trucks']}")
+            f"(bench {s['pit_bench']}/{s['pit_benches']}) | "
+            f"blasted {s['blasted_in_place_m3']:,.0f} m3 | explosives {s['explosives_kg']:,.0f} kg | "
+            f"trucks {s['trucks']}")
 
 
 # --- text parser ------------------------------------------------------------
@@ -133,6 +138,29 @@ def _click_xy(pt) -> tuple[float, float]:
     if isinstance(pt, dict):
         return float(pt["x"]), float(pt["y"])
     return float(pt[0]), float(pt[1])
+
+
+def _resolve_blast_pit_id(
+    world: World,
+    strip_rect: tuple[float, float, float, float] | None = None,
+) -> tuple[int | None, str | None]:
+    if world.sim.active_pit_id is not None:
+        return world.sim.active_pit_id, None
+    pits = world.layout.pits
+    if not pits:
+        return None, "No pit built yet."
+    if len(pits) == 1:
+        return next(iter(pits)), None
+    if strip_rect is not None:
+        rx, ry, rw, rl = strip_rect
+        matches = [
+            pid for pid, pit in sorted(pits.items())
+            if rx < pit.rect[0] + pit.rect[2] and rx + rw > pit.rect[0]
+            and ry < pit.rect[1] + pit.rect[3] and ry + rl > pit.rect[1]
+        ]
+        if len(matches) == 1:
+            return matches[0], None
+    return None, "Multiple pits exist; assign an excavator first to select the active pit."
 
 
 def run_command(world: World, text: str) -> str:
@@ -199,6 +227,31 @@ def run_command(world: World, text: str) -> str:
             return tools.cancel_build(world)["message"]
         if cmd == "assign" and len(args) == 2:
             return tools.assign_excavator(world, int(_num(args[0])), int(_num(args[1])))["message"]
+        if cmd == "blast" and not args:
+            pid, err = _resolve_blast_pit_id(world)
+            if err is not None:
+                return err
+            return tools.blast(world, pid)["message"]
+        if cmd == "blast" and len(args) == 1 and _is_num(args[0]):
+            pid, err = _resolve_blast_pit_id(world)
+            if err is not None:
+                return err
+            return tools.blast(world, pid, volume_m3=_num(args[0]))["message"]
+        if cmd == "blast" and args == ["strip"]:
+            if len(world.clicks) < 2:
+                return "Need at least two clicked points (opposite corners of the strip)."
+            x1, y1 = _click_xy(world.clicks[-2])
+            x2, y2 = _click_xy(world.clicks[-1])
+            rx, ry = min(x1, x2), min(y1, y2)
+            rw, rl = abs(x2 - x1), abs(y2 - y1)
+            pid, err = _resolve_blast_pit_id(world, strip_rect=(rx, ry, rw, rl))
+            if err is not None:
+                return err
+            return tools.blast_strip(world, pid, x=rx, y=ry, width=rw, length=rl)["message"]
+        if cmd == "autoblast":
+            if len(args) == 1 and args[0] in ("on", "off"):
+                return tools.set_auto_blast(world, args[0] == "on")["message"]
+            return "Bad arguments for 'autoblast'. Use: autoblast on|off."
         if cmd == "depth" and args:
             return set_depth(world, _num(args[0]))
         if cmd == "reset":

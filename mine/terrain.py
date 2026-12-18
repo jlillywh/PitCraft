@@ -21,7 +21,9 @@ class Terrain:
         self.ny = int(round(length_m / self.cell))
         self.heights = np.full((self.ny, self.nx), float(ground_elevation_m), dtype=np.float64)
         self.original = self.heights.copy()
+        self.blasted = np.zeros(self.ny * self.nx, dtype=bool)
         self._dirty: set[int] = set()
+        self._dirty_blasted: set[int] = set()
 
     @classmethod
     def from_config(cls, cfg: dict) -> "Terrain":
@@ -78,6 +80,36 @@ class Terrain:
         self._dirty.clear()
         z = self.flat[idx]
         return idx, [round(float(v), 3) for v in z]
+
+    def set_blasted(self, idx: int, state: bool) -> None:
+        flag = bool(state)
+        if bool(self.blasted[idx]) != flag:
+            self.blasted[idx] = flag
+            self._dirty_blasted.add(int(idx))
+
+    def set_blasted_many(self, indices: np.ndarray, state: bool) -> None:
+        if indices.size == 0:
+            return
+        flag = bool(state)
+        changed = indices[self.blasted[indices] != flag]
+        if changed.size == 0:
+            return
+        self.blasted[changed] = flag
+        self._dirty_blasted.update(int(i) for i in changed)
+
+    def blasted_cells(self) -> list[int]:
+        """Flat indices of all cells currently blasted and not yet dug."""
+        return [int(i) for i in np.flatnonzero(self.blasted)]
+
+    def pop_blasted_dirty(self) -> tuple[list[int], list[int]]:
+        """Return and clear (newly_blasted, newly_unblasted) cell indices since last call."""
+        if not self._dirty_blasted:
+            return [], []
+        idx = sorted(self._dirty_blasted)
+        self._dirty_blasted.clear()
+        blasted_on = [i for i in idx if self.blasted[i]]
+        blasted_off = [i for i in idx if not self.blasted[i]]
+        return blasted_on, blasted_off
 
 
 def _order_by_distance(terrain: Terrain, cells: np.ndarray, x: float, y: float) -> np.ndarray:
@@ -138,12 +170,20 @@ class Pit:
             raise ValueError("pit footprint is outside the terrain")
         self.cells = cells
         self._max_benches = max(1, int(math.ceil(self.depth / self.bench_height - EPS)))
+        self._cell_blasted_count: dict[int, int] = {}
         self._build_benches(start_xy)
         self.bench = 0
         self.ptr = 0
         self.removed_bank_m3 = 0.0
+        self.blasted_bank_m3 = 0.0
 
     def _build_benches(self, start_xy: tuple[float, float]) -> None:
+        prev_blasted: list[dict[int, float]] = []
+        if hasattr(self, "bench_blasted"):
+            for b_order, b_blasted in zip(self.bench_orders, self.bench_blasted):
+                nz = np.flatnonzero(b_blasted > EPS)
+                prev_blasted.append({int(b_order[k]): float(b_blasted[k]) for k in nz})
+
         self.order = _order_by_distance(self.terrain, self.cells, *start_xy)
         self.surface = self.terrain.flat[self.order].copy()  # pre-mining elevation, in dig order
 
@@ -158,6 +198,9 @@ class Pit:
 
         self.bench_orders: list[np.ndarray] = []
         self.bench_surfaces: list[np.ndarray] = []
+        self.bench_blasted: list[np.ndarray] = []
+        self.bench_dug_done: list[np.ndarray] = []
+        self.bench_remaining_cells: list[int] = []
         for k in range(self._max_benches):
             inset = k * self.setback
             if inset <= EPS:
@@ -169,8 +212,18 @@ class Pit:
                     break
                 b_order = self.order[mask]
                 b_surface = self.surface[mask]
+            b_blasted = np.zeros(b_order.size, dtype=np.float64)
+            if k < len(prev_blasted) and prev_blasted[k]:
+                pmap = prev_blasted[k]
+                for slot, idx in enumerate(b_order):
+                    val = pmap.get(int(idx))
+                    if val is not None:
+                        b_blasted[slot] = val
             self.bench_orders.append(b_order)
             self.bench_surfaces.append(b_surface)
+            self.bench_blasted.append(b_blasted)
+            self.bench_dug_done.append(np.zeros(b_order.size, dtype=bool))
+            self.bench_remaining_cells.append(int(b_order.size))
 
         self.n_benches = len(self.bench_orders)
 
@@ -191,58 +244,226 @@ class Pit:
         )
 
     @property
+    def blasted_in_place_m3(self) -> float:
+        """Bank volume (m3) currently blasted and waiting to be dug."""
+        return float(sum(float(arr.sum()) for arr in self.bench_blasted))
+
+    @property
+    def in_situ_m3(self) -> float:
+        """Remaining unblasted in-situ bank volume (m3)."""
+        rem = self.design_volume_m3 - self.removed_bank_m3 - self.blasted_in_place_m3
+        return 0.0 if abs(rem) <= EPS else max(0.0, rem)
+
+    @property
     def complete(self) -> bool:
         return self.bench >= self.n_benches
+
+    def _bench_top_offset(self, bench: int) -> float:
+        return min(bench * self.bench_height, self.depth)
 
     def bench_floor_offset(self, bench: int) -> float:
         return min((bench + 1) * self.bench_height, self.depth)
 
     def bench_thickness(self, bench: int) -> float:
-        top = min(bench * self.bench_height, self.depth)
-        return self.bench_floor_offset(bench) - top
+        return self.bench_floor_offset(bench) - self._bench_top_offset(bench)
+
+    def has_blasted_on_current_bench(self) -> bool:
+        if self.complete:
+            return False
+        return bool(np.any((~self.bench_dug_done[self.bench]) & (self.bench_blasted[self.bench] > EPS)))
+
+    def _active_ptr(self) -> int:
+        b = self.bench
+        n_b = self.bench_orders[b].size
+        if 0 <= self.ptr < n_b and not self.bench_dug_done[b][self.ptr]:
+            return self.ptr
+        cands = np.flatnonzero((~self.bench_dug_done[b]) & (self.bench_blasted[b] > EPS))
+        if cands.size > 0:
+            return int(cands[0])
+        cands = np.flatnonzero(~self.bench_dug_done[b])
+        if cands.size > 0:
+            return int(cands[0])
+        return 0
 
     def current_cell(self) -> int | None:
         if self.complete:
             return None
-        return int(self.bench_orders[self.bench][self.ptr])
+        return int(self.bench_orders[self.bench][self._active_ptr()])
 
     def floor_elevation(self) -> float:
         """Elevation of the bench currently being mined (at the current cell)."""
         if self.complete:
             last = self.n_benches - 1
             return float(self.bench_surfaces[last].min() - self.bench_floor_offset(last))
-        return float(self.bench_surfaces[self.bench][self.ptr] - self.bench_floor_offset(self.bench))
+        return float(
+            self.bench_surfaces[self.bench][self._active_ptr()] - self.bench_floor_offset(self.bench)
+        )
 
-    def dig(self, volume_m3: float) -> float:
-        """Remove up to volume_m3 of bank material; return what was removed."""
+    def _bench_in_situ_volumes(self, bench: int) -> np.ndarray:
+        idx_arr = self.bench_orders[bench]
+        surf_arr = self.bench_surfaces[bench]
+        top = surf_arr - self._bench_top_offset(bench)
+        floor = surf_arr - self.bench_floor_offset(bench)
+        cur = np.minimum(self.terrain.flat[idx_arr], top)
+        rem = np.where(
+            self.bench_dug_done[bench],
+            0.0,
+            np.maximum(0.0, (cur - floor) * self.terrain.cell_area),
+        )
+        return np.maximum(0.0, rem - self.bench_blasted[bench])
+
+    def _mark_cells_blasted(self, cell_indices: np.ndarray) -> None:
+        if cell_indices.size == 0:
+            return
+        newly_on: list[int] = []
+        counts = self._cell_blasted_count
+        for raw_idx in cell_indices:
+            idx = int(raw_idx)
+            prev = counts.get(idx, 0)
+            counts[idx] = prev + 1
+            if prev == 0:
+                newly_on.append(idx)
+        if newly_on:
+            self.terrain.set_blasted_many(np.asarray(newly_on, dtype=np.int64), True)
+
+    def _mark_cell_unblasted(self, idx: int) -> None:
+        counts = self._cell_blasted_count
+        prev = counts.get(idx, 0)
+        if prev <= 1:
+            counts.pop(idx, None)
+            self.terrain.set_blasted(idx, False)
+        else:
+            counts[idx] = prev - 1
+
+    def blast(self, volume_m3: float) -> float:
+        """Blast the next in-situ bank volume in dig order (whole cells, current bench first)."""
+        want = float(volume_m3)
+        if want <= 0.0 or self.complete:
+            return 0.0
+        blasted_total = 0.0
+        for b in range(self.bench, self.n_benches):
+            if blasted_total >= want - EPS:
+                break
+            in_situ = self._bench_in_situ_volumes(b)
+            avail_ks = np.flatnonzero(in_situ > EPS)
+            if avail_ks.size == 0:
+                continue
+            vols = in_situ[avail_ks]
+            need = want - blasted_total
+            csum = np.cumsum(vols)
+            pos = int(np.searchsorted(csum, need - EPS, side="left"))
+            take_n = min(pos + 1, avail_ks.size)
+            chosen_ks = avail_ks[:take_n]
+            chosen_vols = vols[:take_n]
+            was_zero = self.bench_blasted[b][chosen_ks] <= EPS
+            self.bench_blasted[b][chosen_ks] += chosen_vols
+            blasted_total += float(chosen_vols.sum())
+            self._mark_cells_blasted(self.bench_orders[b][chosen_ks[was_zero]])
+        self.blasted_bank_m3 += blasted_total
+        return blasted_total
+
+    def blast_rect(self, x: float, y: float, w: float, l: float) -> float:
+        """Blast current-bench in-situ cells whose centres fall inside the rectangle."""
+        w_f, l_f = float(w), float(l)
+        if w_f <= 0.0 or l_f <= 0.0 or self.complete:
+            return 0.0
+        rect_cells = self.terrain.cells_in_rect(float(x), float(y), w_f, l_f)
+        if rect_cells.size == 0:
+            return 0.0
+        b = self.bench
+        idx_arr = self.bench_orders[b]
+        in_rect = np.isin(idx_arr, rect_cells)
+        if not np.any(in_rect):
+            return 0.0
+        in_situ = self._bench_in_situ_volumes(b)
+        chosen_ks = np.flatnonzero(in_rect & (in_situ > EPS))
+        if chosen_ks.size == 0:
+            return 0.0
+        chosen_vols = in_situ[chosen_ks]
+        was_zero = self.bench_blasted[b][chosen_ks] <= EPS
+        self.bench_blasted[b][chosen_ks] += chosen_vols
+        blasted_total = float(chosen_vols.sum())
+        self._mark_cells_blasted(idx_arr[chosen_ks[was_zero]])
+        self.blasted_bank_m3 += blasted_total
+        return blasted_total
+
+    def dig(self, volume_m3: float, blasted_only: bool = False) -> float:
+        """Remove up to volume_m3 of bank material; return what was removed.
+
+        When ``blasted_only`` is True (used by the excavator), only blasted
+        bank volume may be excavated.
+        """
         area = self.terrain.cell_area
         flat = self.terrain.flat
         want = float(volume_m3)
         got = 0.0
         while want - got > EPS and not self.complete:
-            b_order = self.bench_orders[self.bench]
-            b_surface = self.bench_surfaces[self.bench]
-            k = self.ptr
+            b = self.bench
+            b_order = self.bench_orders[b]
+            b_surface = self.bench_surfaces[b]
+            b_blasted = self.bench_blasted[b]
+            b_done = self.bench_dug_done[b]
+            n_b = b_order.size
+
+            if blasted_only:
+                if 0 <= self.ptr < n_b and not b_done[self.ptr] and b_blasted[self.ptr] > EPS:
+                    k = self.ptr
+                else:
+                    cands = np.flatnonzero((~b_done) & (b_blasted > EPS))
+                    if cands.size == 0:
+                        break
+                    k = int(cands[0])
+                    self.ptr = k
+            else:
+                if 0 <= self.ptr < n_b and not b_done[self.ptr]:
+                    k = self.ptr
+                else:
+                    cands = np.flatnonzero(~b_done)
+                    if cands.size == 0:
+                        self.bench_remaining_cells[b] = 0
+                        self._advance()
+                        continue
+                    k = int(cands[0])
+                    self.ptr = k
+
             idx = int(b_order[k])
-            floor = b_surface[k] - self.bench_floor_offset(self.bench)
+            floor = b_surface[k] - self.bench_floor_offset(b)
             avail = (flat[idx] - floor) * area
-            take = min(avail, want - got)
+            blasted_avail = float(b_blasted[k])
+            limit = min(avail, blasted_avail) if blasted_only else avail
+            take = min(limit, want - got)
             if take > 0:
                 self.terrain.set_flat(idx, flat[idx] - take / area)
                 got += take
+                if blasted_avail > EPS:
+                    used_b = min(blasted_avail, take)
+                    b_blasted[k] = max(0.0, blasted_avail - used_b)
             if avail - take <= EPS:
                 if flat[idx] != floor:  # snap round-off so benches finish clean, and count it
                     got += (flat[idx] - floor) * area
                     self.terrain.set_flat(idx, floor)
+                if blasted_avail > EPS:
+                    b_blasted[k] = 0.0
+                    self._mark_cell_unblasted(idx)
+                b_done[k] = True
+                self.bench_remaining_cells[b] -= 1
                 self._advance()
+            elif blasted_avail > EPS and b_blasted[k] <= EPS:
+                b_blasted[k] = 0.0
+                self._mark_cell_unblasted(idx)
         self.removed_bank_m3 += got
         return got
 
     def _advance(self) -> None:
+        if self.bench_remaining_cells[self.bench] <= 0:
+            self.bench += 1
+            self.ptr = 0
+            while self.bench < self.n_benches and self.bench_remaining_cells[self.bench] <= 0:
+                self.bench += 1
+            return
         self.ptr += 1
         if self.ptr >= self.bench_orders[self.bench].size:
             self.ptr = 0
-            self.bench += 1
 
 
 class Dump:

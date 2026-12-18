@@ -57,6 +57,13 @@ Keep the two in step.
 | pit_design.ramp | `true` | Proposed pits use an in-pit haul ramp (activated in Phase 3 task 3). |
 | *derived* bench setback | 5.82 m | `bench_height / tan(batter) + berm` = 5 / tan(70°) + 4; horizontal inset per bench. |
 
+## Blasting
+| Key | Value | Reason |
+|---|---|---|
+| blasting.powder_factor_kg_t | 0.25 kg/t | Typical ANFO/emulsion powder factor for hard-rock open-pit gold mining (0.2–0.3 kg/t). |
+| blasting.default_blast_bank_m3 | 20,000 bank m³ | About one typical production shot (~54,000 t) per blast command or auto-blast. |
+| blasting.auto_blast | `true` | Keeps casual runs and the Phase 1 demo moving without manual blasting; toggle off to manage blasts manually. |
+
 ## Dump
 | Key | Value | Reason |
 |---|---|---|

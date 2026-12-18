@@ -17,7 +17,7 @@ import simpy
 from .config import bucket_payload_t, kmh_to_ms
 from .layout import MineLayout
 from .route import Route
-from .terrain import Dump, Pit, Terrain
+from .terrain import EPS, Dump, Pit, Terrain
 
 
 @dataclass
@@ -48,17 +48,23 @@ class MineSim:
         """Build the Phase 1 demo mine from pitcraft.toml."""
         terrain = Terrain.from_config(cfg)
         layout = MineLayout.demo(cfg, terrain)
-        self._init_from_layout(cfg, terrain, layout)
+        self._init_from_layout(cfg, terrain, layout, is_demo=True)
         self.assign_excavator(1, 1, spawn_trucks=True)
 
     @classmethod
     def from_layout(cls, cfg: dict, terrain: Terrain, layout: MineLayout) -> "MineSim":
         """Build a simulation from an existing terrain and layout, with no trucks running yet."""
         sim = cls.__new__(cls)
-        sim._init_from_layout(cfg, terrain, layout)
+        sim._init_from_layout(cfg, terrain, layout, is_demo=False)
         return sim
 
-    def _init_from_layout(self, cfg: dict, terrain: Terrain, layout: MineLayout) -> None:
+    def _init_from_layout(
+        self,
+        cfg: dict,
+        terrain: Terrain,
+        layout: MineLayout,
+        is_demo: bool = False,
+    ) -> None:
         self.cfg = cfg
         self.env = simpy.Environment()
         self.terrain = terrain
@@ -77,6 +83,12 @@ class MineSim:
         self.v_loaded = kmh_to_ms(tk["speed_loaded_kmh"])
         self.v_empty = kmh_to_ms(tk["speed_empty_kmh"])
 
+        bl = cfg.get("blasting", {})
+        self.powder_factor = float(bl.get("powder_factor_kg_t", 0.25))
+        self.default_blast_bank_m3 = float(bl.get("default_blast_bank_m3", 20000.0))
+        self.auto_blast = True if is_demo else bool(bl.get("auto_blast", True))
+        self._blast_event: simpy.Event = self.env.event()
+
         self.excavator = simpy.Resource(self.env, capacity=1)
         self.excavator_state = "idle"
         self.excavator_busy_s = 0.0
@@ -84,12 +96,15 @@ class MineSim:
         self.trucks: list[Truck] = []
         self._next_id = 1
 
-        # Mass ledger (tonnes)
+        # Mass and blasting ledger
         self.dug_t = 0.0
         self.dumped_t = 0.0
         self.loads_dumped = 0
+        self.blasted_bank_m3 = 0.0
+        self.explosives_kg = 0.0
 
         self.terrain.pop_dirty()  # the initial surface is sent whole, not as a diff
+        self.terrain.pop_blasted_dirty()
 
     @property
     def ready(self) -> bool:
@@ -118,7 +133,77 @@ class MineSim:
         if spawn_trucks and self.active_trucks == 0:
             for _ in range(int(self.cfg["trucks"]["count"])):
                 self.add_truck()
+        self._notify_blast()
         return route
+
+    # --- blasting ---------------------------------------------------------
+    def _notify_blast(self) -> None:
+        if not self._blast_event.triggered:
+            self._blast_event.succeed()
+        self._blast_event = self.env.event()
+
+    def _record_blast(self, volume_m3: float) -> tuple[float, float]:
+        kg = volume_m3 * self.density * self.powder_factor
+        self.blasted_bank_m3 += volume_m3
+        self.explosives_kg += kg
+        return volume_m3, kg
+
+    def _auto_blast(self, pit: Pit) -> float:
+        vol = pit.blast(self.default_blast_bank_m3)
+        if vol > 0.0:
+            self._record_blast(vol)
+        return vol
+
+    def blast_pit(self, pit_id: int, volume_m3: float | None = None) -> tuple[float, float]:
+        """Blast the next in-situ volume in dig order in pit_id; return (bank_m3, explosives_kg)."""
+        if pit_id not in self.mine_layout.pits:
+            raise ValueError(f"Unknown pit id {pit_id}")
+        pit = self.mine_layout.pits[pit_id]
+        target = self.default_blast_bank_m3 if volume_m3 is None else float(volume_m3)
+        vol = pit.blast(target)
+        if vol <= 0.0:
+            return 0.0, 0.0
+        vol, kg = self._record_blast(vol)
+        if pit_id == self.active_pit_id:
+            self._notify_blast()
+        return vol, kg
+
+    def blast_strip(
+        self,
+        pit_id: int,
+        x: float,
+        y: float,
+        width: float,
+        length: float,
+    ) -> tuple[float, float]:
+        """Blast current-bench cells inside (x, y, width, length) in pit_id."""
+        if pit_id not in self.mine_layout.pits:
+            raise ValueError(f"Unknown pit id {pit_id}")
+        pit = self.mine_layout.pits[pit_id]
+        vol = pit.blast_rect(x, y, width, length)
+        if vol <= 0.0:
+            return 0.0, 0.0
+        vol, kg = self._record_blast(vol)
+        if pit_id == self.active_pit_id:
+            self._notify_blast()
+        return vol, kg
+
+    def set_auto_blast(self, on: bool) -> bool:
+        self.auto_blast = bool(on)
+        if self.auto_blast:
+            self._notify_blast()
+        return self.auto_blast
+
+    def _dig_bucket_m3(self, pit: Pit, want_m3: float) -> float:
+        got = pit.dig(want_m3, blasted_only=True)
+        while want_m3 - got > EPS and not pit.complete and self.auto_blast:
+            if self._auto_blast(pit) <= EPS:
+                break
+            more = pit.dig(want_m3 - got, blasted_only=True)
+            if more <= EPS:
+                break
+            got += more
+        return got
 
     # --- fleet ------------------------------------------------------------
     def add_truck(self) -> Truck:
@@ -164,14 +249,28 @@ class MineSim:
             t_arrive = env.now
             with self.excavator.request() as req:
                 yield req
+                while True:
+                    pit, dump = self.pit, self.dump
+                    route = self._resolve_route()
+                    if pit is None or dump is None or route is None or pit.complete:
+                        self.load_queue.remove(truck)
+                        truck.queue_time_s += env.now - t_arrive
+                        self._park(truck)
+                        return
+                    if pit.has_blasted_on_current_bench():
+                        break
+                    if self.auto_blast:
+                        if self._auto_blast(pit) > EPS:
+                            break
+                        self.load_queue.remove(truck)
+                        truck.queue_time_s += env.now - t_arrive
+                        self._park(truck)
+                        return
+                    self.excavator_state = "waiting_for_blast"
+                    yield self._blast_event
+
                 self.load_queue.remove(truck)
                 truck.queue_time_s += env.now - t_arrive
-
-                pit, dump = self.pit, self.dump
-                route = self._resolve_route()
-                if pit is None or dump is None or route is None or pit.complete:
-                    self._park(truck)
-                    return
                 self.route = route
                 truck.route = route
 
@@ -184,19 +283,25 @@ class MineSim:
                 pass_time = self.cfg["excavator"]["pass_time_s"]
                 # Whole buckets until within half a bucket of rated payload.
                 while truck.payload_t < self.payload_t - 0.5 * self.bucket_t:
-                    got_t = pit.dig(self.bucket_t / self.density) * self.density
-                    if got_t <= 0:
+                    got_m3 = self._dig_bucket_m3(pit, self.bucket_t / self.density)
+                    if got_m3 <= 0:
                         break
+                    got_t = got_m3 * self.density
                     truck.payload_t += got_t
                     self.dug_t += got_t
                     truck.t1 = env.now + pass_time
                     yield env.timeout(pass_time)
                     self.excavator_busy_s += pass_time
-                self.excavator_state = "idle"
+                if not pit.complete and not pit.has_blasted_on_current_bench() and not self.auto_blast:
+                    self.excavator_state = "waiting_for_blast"
+                else:
+                    self.excavator_state = "idle"
 
             if truck.payload_t <= 0:
-                self._park(truck)
-                return
+                if self.pit is None or self.pit.complete:
+                    self._park(truck)
+                    return
+                continue
 
             # Haul, dump, return along the shortest road path
             route = self._resolve_route() or truck.route
@@ -236,11 +341,33 @@ class MineSim:
     # --- state for the browser and for tests ------------------------------
     def mass_balance(self) -> dict:
         on_trucks = sum(t.payload_t for t in self.trucks)
+        pits_ledger: dict[int, dict] = {}
+        pit_volume_error_m3 = 0.0
+        for pid, p in self.mine_layout.pits.items():
+            design = p.design_volume_m3
+            in_situ = p.in_situ_m3
+            blasted_in_place = p.blasted_in_place_m3
+            dug = p.removed_bank_m3
+            err_m3 = design - in_situ - blasted_in_place - dug
+            pit_volume_error_m3 += abs(err_m3)
+            pits_ledger[pid] = {
+                "design_bank_m3": design,
+                "in_situ_m3": in_situ,
+                "blasted_in_place_m3": blasted_in_place,
+                "dug_bank_m3": dug,
+                "error_m3": err_m3,
+            }
         return {
             "dug_t": self.dug_t,
             "on_trucks_t": on_trucks,
             "dumped_t": self.dumped_t,
             "error_t": self.dug_t - on_trucks - self.dumped_t,
+            "blasted_bank_m3": self.blasted_bank_m3,
+            "explosives_kg": self.explosives_kg,
+            "in_situ_m3": sum(p["in_situ_m3"] for p in pits_ledger.values()),
+            "blasted_in_place_m3": sum(p["blasted_in_place_m3"] for p in pits_ledger.values()),
+            "pit_volume_error_m3": pit_volume_error_m3,
+            "pits": pits_ledger,
         }
 
     def truck_pose(self, t: Truck) -> dict:
@@ -293,6 +420,8 @@ class MineSim:
         loads = sum(t.loads for t in self.trucks) or 1
         pit_removed = sum(p.removed_bank_m3 for p in self.mine_layout.pits.values())
         pit_design = sum(p.design_volume_m3 for p in self.mine_layout.pits.values())
+        blasted_in_place = sum(p.blasted_in_place_m3 for p in self.mine_layout.pits.values())
+        in_situ = sum(p.in_situ_m3 for p in self.mine_layout.pits.values())
         dump_loose = sum(d.placed_loose_m3 for d in self.mine_layout.dumps.values())
         if self.pit is not None:
             pit_bench = min(self.pit.bench + 1, self.pit.n_benches)
@@ -318,6 +447,12 @@ class MineSim:
             "pit_bench": pit_bench,
             "pit_benches": pit_benches,
             "pit_complete": pit_complete,
+            "in_situ_m3": round(in_situ, 1),
+            "blasted_bank_m3": round(self.blasted_bank_m3, 1),
+            "blasted_in_place_m3": round(blasted_in_place, 1),
+            "blasted_in_place_loose_m3": round(blasted_in_place * self.swell, 1),
+            "explosives_kg": round(self.explosives_kg, 1),
+            "auto_blast": self.auto_blast,
             "dump_loose_m3": round(dump_loose, 1),
             "bucket_t": round(self.bucket_t, 2),
             "trucks": self.active_trucks,
@@ -332,11 +467,17 @@ class MineSim:
 
     def snapshot(self) -> dict:
         idx, z = self.terrain.pop_dirty()
+        blasted, unblasted = self.terrain.pop_blasted_dirty()
         return {
             "time": round(self.env.now, 2),
             "trucks": [self.truck_pose(t) for t in self.trucks],
             "excavator": self.excavator_pose(),
             "stats": self.stats(),
             "layout": self.layout(),
-            "terrain_diff": {"idx": idx, "z": z},
+            "terrain_diff": {
+                "idx": idx,
+                "z": z,
+                "blasted": blasted,
+                "unblasted": unblasted,
+            },
         }

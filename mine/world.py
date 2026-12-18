@@ -108,6 +108,7 @@ class World:
         with self.lock:
             t = self.sim.terrain
             self.sim.terrain.pop_dirty()  # the whole grid is sent; drop pending diffs
+            self.sim.terrain.pop_blasted_dirty()
             return {
                 "scenario": self.scenario,
                 "terrain": {
@@ -115,6 +116,7 @@ class World:
                     "z_ref": float(t.original.min()),
                     # little-endian float32, row-major heights[j, i], base64 encoded
                     "heights_b64": base64.b64encode(t.flat.astype("<f4").tobytes()).decode("ascii"),
+                    "blasted": t.blasted_cells(),
                 },
                 "layout": self.sim.layout(),
                 **self.state(),

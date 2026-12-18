@@ -295,6 +295,9 @@ def test_tool_specs_match_callable_tools():
         "set_speed",
         "status",
         "describe_mine",
+        "blast",
+        "blast_strip",
+        "set_auto_blast",
     }
     spec_names = [s["name"] for s in tools.TOOL_SPECS]
     assert set(spec_names) == expected_names

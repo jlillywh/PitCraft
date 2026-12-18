@@ -652,6 +652,122 @@ def status(world: World) -> dict:
     return {"ok": True, "message": commands.status(world), "stats": world.sim.stats()}
 
 
+# --- blasting tools (immediate, no proposal step) ---------------------------
+def blast(world: World, pit_id: int, volume_m3: float | None = None) -> dict:
+    """Immediately blast the next in-situ bank volume in dig order in pit_id."""
+    try:
+        pid = _to_int(pit_id, "pit_id")
+        vol = None if volume_m3 is None else _to_float(volume_m3, "volume_m3")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    if vol is not None and vol <= 0.0:
+        return {"ok": False, "message": "Blast volume must be positive."}
+
+    with world.lock:
+        if pid not in world.layout.pits:
+            return {"ok": False, "message": f"Pit {pid} does not exist."}
+        blasted_m3, explosives_kg = world.sim.blast_pit(pid, vol)
+        pit = world.layout.pits[pid]
+        blasted_t = blasted_m3 * world.sim.density
+        blasted_in_place = pit.blasted_in_place_m3
+        in_situ = pit.in_situ_m3
+
+    if blasted_m3 <= EPS:
+        return {
+            "ok": False,
+            "message": f"Pit {pid} has no unblasted in-situ rock remaining.",
+            "pit_id": pid,
+            "blasted_bank_m3": 0.0,
+            "blasted_tonnes": 0.0,
+            "explosives_kg": 0.0,
+            "blasted_in_place_m3": blasted_in_place,
+            "in_situ_m3": in_situ,
+        }
+    return {
+        "ok": True,
+        "message": (
+            f"Blasted {blasted_m3:,.0f} bank m3 ({blasted_t:,.0f} t) in pit {pid} "
+            f"using {explosives_kg:,.0f} kg explosives "
+            f"({blasted_in_place:,.0f} bank m3 blasted in place)."
+        ),
+        "pit_id": pid,
+        "blasted_bank_m3": blasted_m3,
+        "blasted_tonnes": blasted_t,
+        "explosives_kg": explosives_kg,
+        "blasted_in_place_m3": blasted_in_place,
+        "in_situ_m3": in_situ,
+    }
+
+
+def blast_strip(
+    world: World,
+    pit_id: int,
+    x: float,
+    y: float,
+    width: float,
+    length: float,
+) -> dict:
+    """Immediately blast current-bench in-situ cells inside (x, y, width, length) in pit_id."""
+    try:
+        pid = _to_int(pit_id, "pit_id")
+        x0 = _to_float(x, "x")
+        y0 = _to_float(y, "y")
+        w = _to_float(width, "width")
+        l = _to_float(length, "length")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    if w <= 0.0 or l <= 0.0:
+        return {"ok": False, "message": "Strip width and length must be positive."}
+
+    with world.lock:
+        if pid not in world.layout.pits:
+            return {"ok": False, "message": f"Pit {pid} does not exist."}
+        blasted_m3, explosives_kg = world.sim.blast_strip(pid, x0, y0, w, l)
+        pit = world.layout.pits[pid]
+        blasted_t = blasted_m3 * world.sim.density
+        blasted_in_place = pit.blasted_in_place_m3
+        in_situ = pit.in_situ_m3
+
+    if blasted_m3 <= EPS:
+        return {
+            "ok": False,
+            "message": f"No unblasted in-situ cells inside that strip on pit {pid}'s current bench.",
+            "pit_id": pid,
+            "blasted_bank_m3": 0.0,
+            "blasted_tonnes": 0.0,
+            "explosives_kg": 0.0,
+            "blasted_in_place_m3": blasted_in_place,
+            "in_situ_m3": in_situ,
+        }
+    return {
+        "ok": True,
+        "message": (
+            f"Blasted strip {w:g} x {l:g} m at ({x0:g}, {y0:g}) in pit {pid}: "
+            f"{blasted_m3:,.0f} bank m3 ({blasted_t:,.0f} t), {explosives_kg:,.0f} kg explosives "
+            f"({blasted_in_place:,.0f} bank m3 blasted in place)."
+        ),
+        "pit_id": pid,
+        "blasted_bank_m3": blasted_m3,
+        "blasted_tonnes": blasted_t,
+        "explosives_kg": explosives_kg,
+        "blasted_in_place_m3": blasted_in_place,
+        "in_situ_m3": in_situ,
+    }
+
+
+def set_auto_blast(world: World, on: bool) -> dict:
+    """Enable or disable automatic blasting when the excavator runs out of blasted rock."""
+    if not isinstance(on, bool):
+        return {"ok": False, "message": "on must be a boolean."}
+    with world.lock:
+        enabled = world.sim.set_auto_blast(on)
+    return {
+        "ok": True,
+        "message": f"Auto-blast {'enabled' if enabled else 'disabled'}.",
+        "auto_blast": enabled,
+    }
+
+
 def describe_mine(world: World) -> dict:
     """Return a short text summary of the mine (ids, sizes, positions, what is running)."""
     with world.lock:
@@ -670,7 +786,8 @@ def describe_mine(world: World) -> dict:
                 x, y, w, l = pit.rect
                 pct = (pit.removed_bank_m3 / pit.design_volume_m3) if pit.design_volume_m3 > 0 else 0.0
                 pit_parts.append(
-                    f"pit {pid}: {w:g}x{l:g}x{pit.depth:g} m at ({x:g}, {y:g}) ({pct:.0%} dug)"
+                    f"pit {pid}: {w:g}x{l:g}x{pit.depth:g} m at ({x:g}, {y:g}) "
+                    f"({pct:.0%} dug, {pit.blasted_in_place_m3:,.0f} m3 blasted in place)"
                 )
             lines.append("Pits: " + "; ".join(pit_parts))
         else:
@@ -740,6 +857,9 @@ TOOLS: dict[str, Callable] = {
     "set_speed": set_speed,
     "status": status,
     "describe_mine": describe_mine,
+    "blast": blast,
+    "blast_strip": blast_strip,
+    "set_auto_blast": set_auto_blast,
 }
 
 TOOL_SPECS: list[dict] = [
@@ -906,6 +1026,56 @@ TOOL_SPECS: list[dict] = [
             "type": "object",
             "properties": {},
             "required": [],
+        },
+    },
+    {
+        "name": "blast",
+        "description": (
+            "Immediately blast the next in-situ rock in dig order (whole cells, current bench first) "
+            "in a pit. No confirmation step is required."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pit_id": {"type": "integer", "description": "ID of the pit to blast."},
+                "volume_m3": {
+                    "type": "number",
+                    "description": "Optional target bank volume to blast in m3 (defaults to default_blast_bank_m3).",
+                },
+            },
+            "required": ["pit_id"],
+        },
+    },
+    {
+        "name": "blast_strip",
+        "description": (
+            "Immediately blast current-bench in-situ cells inside a rectangular strip of a pit. "
+            "Specify the strip by its south-west corner (x, y), east-west width, and north-south length."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pit_id": {"type": "integer", "description": "ID of the pit to blast."},
+                "x": {"type": "number", "description": "Strip south-west corner easting (m)."},
+                "y": {"type": "number", "description": "Strip south-west corner northing (m)."},
+                "width": {"type": "number", "description": "Strip east-west width in metres (> 0)."},
+                "length": {"type": "number", "description": "Strip north-south length in metres (> 0)."},
+            },
+            "required": ["pit_id", "x", "y", "width", "length"],
+        },
+    },
+    {
+        "name": "set_auto_blast",
+        "description": "Enable or disable automatic blasting when the excavator runs out of blasted rock.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "on": {
+                    "type": "boolean",
+                    "description": "True to enable auto-blast, False to require manual blasting.",
+                },
+            },
+            "required": ["on"],
         },
     },
 ]
