@@ -19,3 +19,10 @@ Choices made without asking, with the simpler option picked. Newest at the botto
 14. **Three.js from the jsDelivr CDN** with an import map (pinned to 0.170.0). No build step; needs internet on first load.
 15. **Terrain mesh vertices sit at cell centres**, so a cell index is a vertex index and diffs map directly. Colours show what changed: green ground, tan-to-grey pit rock (darker with depth), grey waste.
 16. **Git, on branch `main`.** Repository created at the owner's request (2026-12-17). `.venv/`, caches and `.env` are ignored.
+
+## Repo setup (2026-12-17)
+17. **`AGENTS.md` is the single rules file** for every coding agent; `CLAUDE.md` just imports it and `.agent/rules/pitcraft.md` points Antigravity at it.
+18. **Phase plans live in `docs/phaseN-plan.md`** as ordered tasks with tests, so any agent can implement them one commit at a time.
+19. **Codespaces and CI use Python 3.13** (Django 6.1 needs 3.12+). Local development is on 3.14.
+20. **Codespaces hosts are allowed only when `CODESPACES=true`**, adding `.app.github.dev` to `ALLOWED_HOSTS` and CSRF trusted origins.
+21. **Phase 2 agent model defaults to `claude-sonnet-5-5`** (in config): good tool use at lower cost than Opus.

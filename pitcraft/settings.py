@@ -7,6 +7,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.environ.get("PITCRAFT_SECRET_KEY", "dev-only-not-secret")
 DEBUG = os.environ.get("PITCRAFT_DEBUG", "1") == "1"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
+CSRF_TRUSTED_ORIGINS = []
+
+# GitHub Codespaces serves forwarded ports at https://<name>-8000.app.github.dev
+if os.environ.get("CODESPACES") == "true":
+    ALLOWED_HOSTS.append(".app.github.dev")
+    CSRF_TRUSTED_ORIGINS.append("https://*.app.github.dev")
 
 INSTALLED_APPS = [
     "django.contrib.staticfiles",

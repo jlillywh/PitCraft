@@ -11,4 +11,5 @@ Answer when convenient (batch). Until then the default in brackets is used.
 6. **Real DEM (Phase 7).** Do you have a specific site or DEM you want to load (a GeoTIFF, its CRS and resolution)? [a public 1 m lidar tile chosen later]
 
 ## Answered
-(none yet)
+- **Public repo and license?** Public on GitHub (jlillywh/PitCraft), MIT license. (2026-12-17)
+- **Tests on GitHub?** Yes, GitHub Actions runs pytest on every push; the owner's own checks live in `tests/test_my_checks.py`. (2026-12-17)

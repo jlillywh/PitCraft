@@ -16,10 +16,11 @@ Done (2026-12-17):
 - Commands: start, pause, speed, advance, trucks, add/remove truck, pit W L [D], depth, reset, status, help.
 
 ## 🔜 Phase 2 – Agent and clicking
+Step-by-step plan: `docs/phase2-plan.md`.
 Click on the map to get coordinates; the agent turns plain-English requests into tool calls.
 Build a pit, a haul road, or a dump from a click and a sentence.
 - Start from bare ground (no pre-placed pit/route/dump).
-- Tools: create_pit, build_haul_road, create_dump, assign_excavator, set_fleet, start/pause, status.
+- Tools: propose_pit, propose_dump, propose_haul_road, confirm_build, assign_excavator, set_fleet, start/pause, status.
 - Multiple pits/dumps/routes; a route network instead of one polyline.
 
 ## ⬜ Phase 3 – Blasting and swell
