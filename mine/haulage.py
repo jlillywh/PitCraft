@@ -87,11 +87,14 @@ class MineSim:
         self.active_pit_id: int | None = None
         self.active_dump_id: int | None = None
         self.active_stockpile_id: int | None = None
+        self.active_paf_dump_id: int | None = None
         self.pit: Pit | None = None
         self.dump: Dump | None = None
         self.stockpile: Dump | None = None
+        self.paf_dump: Dump | None = None
         self.route: Route | None = None
         self.route_ore: Route | None = None
+        self.route_paf: Route | None = None
 
         self.density = cfg["material"]["bank_density_t_m3"]
         self.swell = cfg["material"]["swell_factor"]
@@ -188,6 +191,10 @@ class MineSim:
         self.pit_inflow_m3_day_per_m = float(wt.get("pit_inflow_m3_day_per_m", 25.0))
         self.dewatering_capacity_m3_day = float(wt.get("dewatering_capacity_m3_day", 2000.0))
         self.dewatering_on = bool(wt.get("dewatering_on", True))
+        self.ard_rate_kg_t_day = float(wt.get("ard_rate_kg_t_day", 0.004))
+        self.paf_cover_efficiency = float(wt.get("paf_cover_efficiency", 0.90))
+        self.lime_stoich_ratio = float(wt.get("lime_stoich_ratio", 0.74))
+        self.ard_treatment_on = bool(wt.get("ard_treatment_on", True))
         self.water_step_s = float(wt.get("step_s", 300.0))
         self.water = WaterBalance()
         self._last_water_t = 0.0
@@ -216,14 +223,20 @@ class MineSim:
             return None
         return self.mine_layout.route_between(self.active_pit_id, self.active_stockpile_id)
 
+    def _resolve_paf_route(self) -> Route | None:
+        if self.active_pit_id is None or self.active_paf_dump_id is None:
+            return None
+        return self.mine_layout.route_between(self.active_pit_id, self.active_paf_dump_id)
+
     def assign_excavator(
         self,
         pit_id: int,
         dump_id: int,
         stockpile_id: int | None = None,
+        paf_dump_id: int | None = None,
         spawn_trucks: bool = True,
     ) -> Route:
-        """Assign the excavator to dig pit_id and haul waste to dump_id (and ore to stockpile_id)."""
+        """Assign the excavator to dig pit_id and haul waste to dump_id (and ore/PAF if given)."""
         if pit_id not in self.mine_layout.pits:
             raise ValueError(f"Unknown pit id {pit_id}")
         if dump_id not in self.mine_layout.dumps:
@@ -245,14 +258,30 @@ class MineSim:
                 raise ValueError(f"No road connects pit {pit_id} to ore stockpile {stockpile_id}")
             stockpile = cand
 
+        paf_dump: Dump | None = None
+        route_paf: Route | None = None
+        if paf_dump_id is not None:
+            if paf_dump_id not in self.mine_layout.dumps:
+                raise ValueError(f"Unknown PAF dump id {paf_dump_id}")
+            cand_p = self.mine_layout.dumps[paf_dump_id]
+            if cand_p.waste_class != "paf":
+                raise ValueError(f"Dump {paf_dump_id} is not an engineered PAF dump")
+            route_paf = self.mine_layout.route_between(pit_id, paf_dump_id)
+            if route_paf is None:
+                raise ValueError(f"No road connects pit {pit_id} to PAF dump {paf_dump_id}")
+            paf_dump = cand_p
+
         self.active_pit_id = pit_id
         self.active_dump_id = dump_id
         self.active_stockpile_id = stockpile_id
+        self.active_paf_dump_id = paf_dump_id
         self.pit = self.mine_layout.pits[pit_id]
         self.dump = self.mine_layout.dumps[dump_id]
         self.stockpile = stockpile
+        self.paf_dump = paf_dump
         self.route = route
         self.route_ore = route_ore
+        self.route_paf = route_paf
         if spawn_trucks and self.active_trucks == 0:
             for _ in range(int(self.cfg["trucks"]["count"])):
                 self.add_truck()
@@ -309,6 +338,10 @@ class MineSim:
         self.dewatering_on = bool(on)
         return self.dewatering_on
 
+    def set_ard_treatment(self, on: bool) -> bool:
+        self.ard_treatment_on = bool(on)
+        return self.ard_treatment_on
+
     def _on_tailings_generated(self, tailings_t: float, dt_s: float) -> None:
         """Route plant tailings slurry into the TSF (solids beach + supernatant + reclaim)."""
         if tailings_t <= EPS:
@@ -343,7 +376,8 @@ class MineSim:
             return
         has_tsf = bool(self.mine_layout.tsfs)
         excavated_pits = [p for p in self.mine_layout.pits.values() if p.removed_bank_m3 > EPS]
-        if not has_tsf and not excavated_pits:
+        has_paf = (self.water.paf_waste_unsegregated_t + self.water.paf_waste_segregated_t) > EPS
+        if not has_tsf and not excavated_pits and not has_paf:
             return
 
         dt_days = dt / 86400.0
@@ -394,6 +428,26 @@ class MineSim:
                 tsf.pond_volume_m3 -= excess
                 self.water.river_discharge_m3 += excess
 
+        # Acid Rock Drainage (ARD) generation from exposed PAF waste & lime neutralization
+        if has_paf:
+            rain_factor = max(0.1, self.rainfall_mm_day / 2.5)
+            unseg_acid = self.water.paf_waste_unsegregated_t * self.ard_rate_kg_t_day * rain_factor * dt_days
+            seg_acid = (
+                self.water.paf_waste_segregated_t
+                * self.ard_rate_kg_t_day
+                * (1.0 - self.paf_cover_efficiency)
+                * rain_factor
+                * dt_days
+            )
+            acid = unseg_acid + seg_acid
+            if acid > EPS:
+                self.water.ard_acidity_kg += acid
+                if self.ard_treatment_on:
+                    self.water.ard_neutralized_kg += acid
+                    self.water.lime_consumed_kg += acid * self.lime_stoich_ratio
+                else:
+                    self.water.ard_untreated_kg += acid
+
     def _water_loop(self):
         step = max(1.0, self.water_step_s)
         while True:
@@ -405,7 +459,7 @@ class MineSim:
     def water_balance(self) -> dict:
         tsf_pond = sum(t.pond_volume_m3 for t in self.mine_layout.tsfs.values())
         tsf_solids = sum(t.solids_t for t in self.mine_layout.tsfs.values())
-        return self.water.check(tsf_pond, tsf_solids, self.tailings_solids_t)
+        return self.water.check(tsf_pond, tsf_solids, self.tailings_solids_t, waste_dumped_t=self.waste_dumped_t)
 
     def _advance_plant(self, dt: float) -> None:
         if dt <= EPS or not self.mine_layout.plants:
@@ -730,11 +784,13 @@ class MineSim:
                         return
                     continue
 
-            # Classify load as ore or waste by deposit primary grade (or AuEq for gold_copper)
+            # Classify load as ore, PAF waste, or NAF waste and pick destination & haul route
             route_waste = self._resolve_route() or truck.route
             self.route = route_waste
             route_ore = self._resolve_ore_route()
             self.route_ore = route_ore
+            route_paf = self._resolve_paf_route()
+            self.route_paf = route_paf
             load_grade_gt = self._truck_cutoff_grade(truck)
             if (
                 self.stockpile is not None
@@ -746,6 +802,17 @@ class MineSim:
                 haul_route = route_ore
                 if not resumed_loaded:
                     self.ore_dug_t += truck.payload_t
+            elif (
+                self.paf_dump is not None
+                and route_paf is not None
+                and truck.paf_t >= 0.25 * truck.payload_t - EPS
+                and truck.paf_t > EPS
+            ):
+                truck.material = "paf"
+                dest_dump = self.paf_dump
+                haul_route = route_paf
+                if not resumed_loaded:
+                    self.waste_dug_t += truck.payload_t
             else:
                 truck.material = "waste"
                 dest_dump = dump
@@ -794,6 +861,13 @@ class MineSim:
                 self.gold_waste_g += truck.gold_g
                 self.cu_waste_t += truck.cu_t
                 self.fe_waste_t += truck.fe_t
+                paf_mass = min(truck.payload_t, max(0.0, truck.paf_t))
+                naf_mass = truck.payload_t - paf_mass
+                self.water.naf_waste_t += naf_mass
+                if dest_dump.waste_class == "paf":
+                    self.water.paf_waste_segregated_t += paf_mass
+                else:
+                    self.water.paf_waste_unsegregated_t += paf_mass
             truck.payload_t = 0.0
             truck.gold_g = 0.0
             truck.cu_t = 0.0
@@ -1131,8 +1205,19 @@ class MineSim:
             "pit_water_m3": round(wb["pit_water_m3"], 1),
             "river_discharge_m3": round(wb["river_discharge_m3"], 1),
             "dewatering_on": self.dewatering_on,
+            "ard_treatment_on": self.ard_treatment_on,
+            "naf_waste_t": round(wb["naf_waste_t"], 1),
+            "paf_waste_segregated_t": round(wb["paf_waste_segregated_t"], 1),
+            "paf_waste_unsegregated_t": round(wb["paf_waste_unsegregated_t"], 1),
+            "ard_acidity_kg": round(wb["ard_acidity_kg"], 1),
+            "ard_neutralized_kg": round(wb["ard_neutralized_kg"], 1),
+            "ard_untreated_kg": round(wb["ard_untreated_kg"], 1),
+            "lime_consumed_kg": round(wb["lime_consumed_kg"], 1),
+            "ard_treatment_cost_usd": econ["ard_treatment_cost_usd"],
             "water_balance_error_m3": wb["water_balance_error_m3"],
             "solids_balance_error_t": wb["solids_balance_error_t"],
+            "waste_split_error_t": wb["waste_split_error_t"],
+            "acidity_balance_error_kg": wb["acidity_balance_error_kg"],
         }
 
     def layout(self) -> dict:

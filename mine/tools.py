@@ -441,6 +441,20 @@ def propose_stockpile(
     return _propose_pad(world, width, length, lift_height, x, y, cx, cy, "stockpile", "ore", "ore stockpile")
 
 
+def propose_paf_dump(
+    world: World,
+    width: float,
+    length: float,
+    lift_height: float | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+) -> dict:
+    """Propose an engineered PAF (Potentially Acid Forming) waste dump for confirmation."""
+    return _propose_pad(world, width, length, lift_height, x, y, cx, cy, "paf_dump", "waste", "PAF waste dump")
+
+
 def propose_plant(
     world: World,
     width: float | None = None,
@@ -650,9 +664,10 @@ def confirm_build(world: World) -> dict:
                 "type": "pit",
             }
 
-        if kind in ("dump", "stockpile"):
+        if kind in ("dump", "stockpile", "paf_dump"):
             pad_kind = "ore" if kind == "stockpile" else proposal.get("kind", "waste")
-            label = "ore stockpile" if pad_kind == "ore" else "dump"
+            waste_class = "paf" if kind == "paf_dump" else ("ore" if pad_kind == "ore" else "naf")
+            label = "PAF waste dump" if kind == "paf_dump" else ("ore stockpile" if pad_kind == "ore" else "dump")
             rect = tuple(proposal["rect"])
             err = _check_footprint_free(world, rect, label)
             if err:
@@ -667,6 +682,7 @@ def confirm_build(world: World) -> dict:
                 proposal["lift_height"],
                 tip_xy=tip_xy,
                 kind=pad_kind,
+                waste_class=waste_class,
             )
             dump_id = layout.add_dump(dump, tip_point=tp)
             world.pending = None
@@ -676,6 +692,7 @@ def confirm_build(world: World) -> dict:
                 "id": dump_id,
                 "type": kind,
                 "kind": pad_kind,
+                "waste_class": waste_class,
             }
 
         if kind == "plant":
@@ -769,12 +786,14 @@ def assign_excavator(
     pit_id: int,
     dump_id: int,
     stockpile_id: int | None = None,
+    paf_dump_id: int | None = None,
 ) -> dict:
-    """Assign the excavator to dig pit_id and haul waste to dump_id (and ore to stockpile_id)."""
+    """Assign the excavator to dig pit_id and haul waste to dump_id (plus optional stockpile / PAF dump)."""
     try:
         pid = _to_int(pit_id, "pit_id")
         did = _to_int(dump_id, "dump_id")
         sid = None if stockpile_id is None else _to_int(stockpile_id, "stockpile_id")
+        paf_id = None if paf_dump_id is None else _to_int(paf_dump_id, "paf_dump_id")
     except ValueError as e:
         return {"ok": False, "message": str(e)}
 
@@ -789,6 +808,11 @@ def assign_excavator(
                 return {"ok": False, "message": f"Ore stockpile {sid} does not exist."}
             if layout.dumps[sid].kind != "ore":
                 return {"ok": False, "message": f"Dump {sid} is a waste dump, not an ore stockpile."}
+        if paf_id is not None:
+            if paf_id not in layout.dumps:
+                return {"ok": False, "message": f"PAF waste dump {paf_id} does not exist."}
+            if layout.dumps[paf_id].waste_class != "paf":
+                return {"ok": False, "message": f"Dump {paf_id} is not an engineered PAF waste dump."}
 
         max_dist = _access_m(world)
         offset = _loading_offset_m(world)
@@ -834,41 +858,55 @@ def assign_excavator(
                     }
                 layout.set_tip_point(sid, stp)
 
+        if paf_id is not None:
+            ptp = layout.tip_points.get(paf_id)
+            if ptp is None or layout.roads.nearest_node(ptp[0], ptp[1], layout.roads.snap_m) is None:
+                ptp = _access_point_for_rect(layout.roads, layout.dumps[paf_id].rect, max_dist, offset, bounds)
+                if ptp is None:
+                    return {
+                        "ok": False,
+                        "message": (
+                            f"No road within {max_dist:g} m of PAF waste dump {paf_id}; "
+                            "a haul road is needed to access the PAF dump."
+                        ),
+                    }
+                layout.set_tip_point(paf_id, ptp)
+
         try:
-            route = world.sim.assign_excavator(pid, did, stockpile_id=sid)
+            route = world.sim.assign_excavator(pid, did, stockpile_id=sid, paf_dump_id=paf_id)
         except ValueError as e:
             return {"ok": False, "message": str(e)}
 
         trucks = world.sim.active_trucks
         ore_route = world.sim.route_ore
+        paf_route = world.sim.route_paf
         cutoff = world.sim.cutoff_grade_gt
+        unit = world.sim.block_model.unit
 
+    parts = [f"Assigned excavator to pit {pid} -> dump {did} ({route.length:.0f} m waste haul)"]
     if sid is not None and ore_route is not None:
-        return {
-            "ok": True,
-            "message": (
-                f"Assigned excavator to pit {pid} -> dump {did} ({route.length:.0f} m waste haul) "
-                f"and ore stockpile {sid} ({ore_route.length:.0f} m ore haul, "
-                f"cutoff {cutoff:g} g/t, {trucks} trucks)."
-            ),
-            "pit_id": pid,
-            "dump_id": did,
-            "stockpile_id": sid,
-            "route_length_m": round(route.length, 1),
-            "ore_route_length_m": round(ore_route.length, 1),
-            "trucks": trucks,
-        }
-    return {
+        parts.append(f"ore stockpile {sid} ({ore_route.length:.0f} m ore haul, cutoff {cutoff:g} {unit})")
+    if paf_id is not None and paf_route is not None:
+        parts.append(f"PAF dump {paf_id} ({paf_route.length:.0f} m PAF haul)")
+    if len(parts) == 1:
+        msg = f"Assigned excavator to pit {pid} -> dump {did} ({route.length:.0f} m haul, {trucks} trucks)."
+    else:
+        msg = parts[0] + " and " + ", ".join(parts[1:]) + f" ({trucks} trucks)."
+    out = {
         "ok": True,
-        "message": (
-            f"Assigned excavator to pit {pid} -> dump {did} "
-            f"({route.length:.0f} m haul, {trucks} trucks)."
-        ),
+        "message": msg,
         "pit_id": pid,
         "dump_id": did,
         "route_length_m": round(route.length, 1),
         "trucks": trucks,
     }
+    if sid is not None and ore_route is not None:
+        out["stockpile_id"] = sid
+        out["ore_route_length_m"] = round(ore_route.length, 1)
+    if paf_id is not None and paf_route is not None:
+        out["paf_dump_id"] = paf_id
+        out["paf_route_length_m"] = round(paf_route.length, 1)
+    return out
 
 
 def set_cutoff(world: World, grade_gt: float) -> dict:
@@ -935,6 +973,19 @@ def set_dewatering(world: World, on: bool) -> dict:
         "ok": True,
         "message": f"Pit dewatering {'enabled' if enabled else 'disabled'}.",
         "dewatering_on": enabled,
+    }
+
+
+def set_ard_treatment(world: World, on: bool) -> dict:
+    """Enable or disable hydrated-lime ARD neutralization treatment."""
+    if not isinstance(on, bool):
+        return {"ok": False, "message": "on must be a boolean."}
+    with world.lock:
+        enabled = world.sim.set_ard_treatment(on)
+    return {
+        "ok": True,
+        "message": f"ARD lime treatment {'enabled' if enabled else 'disabled'}.",
+        "ard_treatment_on": enabled,
     }
 
 
@@ -1357,7 +1408,10 @@ def describe_mine(world: World) -> dict:
             dump_parts = []
             for did, dump in sorted(layout.dumps.items()):
                 x, y, w, l = dump.rect
-                tag = "ore stockpile" if dump.kind == "ore" else "dump"
+                tag = (
+                    "PAF waste dump" if dump.waste_class == "paf"
+                    else ("ore stockpile" if dump.kind == "ore" else "dump")
+                )
                 extra = f"{dump.placed_loose_m3:,.0f} loose m3"
                 if dump.kind == "ore" and dump.placed_tonnes > EPS:
                     extra = f"{dump.placed_tonnes:,.0f} t @ {dump.avg_grade_gt:.2f} g/t"
@@ -1438,6 +1492,9 @@ def describe_mine(world: World) -> dict:
             elif p["type"] == "stockpile":
                 x, y, w, l = p["rect"]
                 lines.append(f"Pending: ore stockpile {w:g}x{l:g} m at ({x:g}, {y:g})")
+            elif p["type"] == "paf_dump":
+                x, y, w, l = p["rect"]
+                lines.append(f"Pending: PAF waste dump {w:g}x{l:g} m at ({x:g}, {y:g})")
             elif p["type"] == "plant":
                 x, y, w, l = p["rect"]
                 lines.append(f"Pending: processing plant {w:g}x{l:g} m at ({x:g}, {y:g})")
@@ -1455,6 +1512,7 @@ TOOLS: dict[str, Callable] = {
     "propose_pit": propose_pit,
     "propose_dump": propose_dump,
     "propose_stockpile": propose_stockpile,
+    "propose_paf_dump": propose_paf_dump,
     "propose_plant": propose_plant,
     "propose_tsf": propose_tsf,
     "propose_haul_road": propose_haul_road,
@@ -1465,6 +1523,7 @@ TOOLS: dict[str, Callable] = {
     "set_plant_rate": set_plant_rate,
     "economics_summary": economics_summary,
     "set_dewatering": set_dewatering,
+    "set_ard_treatment": set_ard_treatment,
     "water_balance_summary": water_balance_summary,
     "set_fleet": set_fleet,
     "start": start,
@@ -1610,6 +1669,10 @@ TOOL_SPECS: list[dict] = [
                 "stockpile_id": {
                     "type": "integer",
                     "description": "Optional ID of an ore stockpile to receive loads at or above cutoff grade.",
+                },
+                "paf_dump_id": {
+                    "type": "integer",
+                    "description": "Optional ID of an engineered PAF waste dump for Potentially Acid Forming sulfide waste.",
                 },
             },
             "required": ["pit_id", "dump_id"],
@@ -1896,6 +1959,37 @@ TOOL_SPECS: list[dict] = [
                 },
             },
             "required": ["preset"],
+        },
+    },
+    {
+        "name": "propose_paf_dump",
+        "description": (
+            "Propose an engineered PAF (Potentially Acid Forming) waste dump with clay/liner "
+            "encapsulation for user confirmation (reduces ARD generation by 90%)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "description": "South-west corner easting (m). Use with y."},
+                "y": {"type": "number", "description": "South-west corner northing (m). Use with x."},
+                "cx": {"type": "number", "description": "Dump centre easting (m). Use with cy."},
+                "cy": {"type": "number", "description": "Dump centre northing (m). Use with cx."},
+                "width": {"type": "number", "description": "East-west width in metres (10-400)."},
+                "length": {"type": "number", "description": "North-south length in metres (10-400)."},
+                "lift_height": {"type": "number", "description": "Optional lift height in metres."},
+            },
+            "required": ["width", "length"],
+        },
+    },
+    {
+        "name": "set_ard_treatment",
+        "description": "Enable or disable hydrated-lime ARD neutralization treatment.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "on": {"type": "boolean", "description": "True to neutralize ARD acidity with lime, False to leave untreated."},
+            },
+            "required": ["on"],
         },
     },
 ]

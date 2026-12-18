@@ -18,11 +18,13 @@ HELP = """Commands:
   add truck [N] | remove truck [N]
   pit here W L [D]              propose a pit centred on the last clicked point
   dump here W L [LIFT]          propose a waste dump centred on the last clicked point
+  paf dump here W L [LIFT]      propose an engineered PAF waste dump centred on the last click
   stockpile here W L [LIFT]     propose an ore stockpile centred on the last clicked point
   plant here [W L] [ROUTE]      propose a plant (cil|heap_leach|flotation|beneficiation)
   plant rate TPD                set processing plant throughput (tonnes/day)
   tsf here [W L [H]]            propose a Tailings Storage Facility centred on the last clicked point
   dewater on|off                toggle pit dewatering pumps
+  ard treat on|off              toggle hydrated-lime ARD neutralization treatment
   water                         show site-wide water and tailings balance
   dem flat|sample|PATH          load flat terrain, sample valley DEM, or a DEM file; resets
   deposit gold|gold_copper|copper|iron  switch mineral deposit preset; resets
@@ -31,7 +33,7 @@ HELP = """Commands:
   saves                         list saved mine projects
   road                          propose a haul road through all clicked points
   confirm | cancel              build or discard the pending proposal
-  assign PIT DUMP [STOCKPILE]   assign excavator to pit, waste dump, and optional ore stockpile
+  assign PIT DUMP [SP] [PAF]    assign excavator to pit, waste dump, optional stockpile & PAF dump
   cutoff GRADE                  set gold cutoff grade in g/t Au (e.g. cutoff 0.8)
   economics                     show gold revenue, operating costs and net cashflow
   blast [VOLUME]                blast next in-situ rock (bank m3; default 20,000)
@@ -318,9 +320,33 @@ def run_command(world: World, text: str) -> str:
             return tools.confirm_build(world)["message"]
         if cmd == "cancel" and not args:
             return tools.cancel_build(world)["message"]
-        if cmd == "assign" and len(args) in (2, 3) and all(_is_num(a) for a in args):
-            sid = int(_num(args[2])) if len(args) == 3 else None
-            return tools.assign_excavator(world, int(_num(args[0])), int(_num(args[1])), stockpile_id=sid)["message"]
+        if (
+            cmd == "paf"
+            and len(args) in (4, 5)
+            and args[0] == "dump"
+            and args[1] == "here"
+            and all(_is_num(a) for a in args[2:])
+        ):
+            if not world.clicks:
+                return "No clicked point yet. Click on the map first."
+            cx, cy = _click_xy(world.clicks[-1])
+            w, l = _num(args[2]), _num(args[3])
+            lh = _num(args[4]) if len(args) > 4 else None
+            return tools.propose_paf_dump(world, cx=cx, cy=cy, width=w, length=l, lift_height=lh)["message"]
+        if cmd == "ard" and len(args) == 2 and args[0] == "treat" and args[1] in ("on", "off"):
+            return tools.set_ard_treatment(world, args[1] == "on")["message"]
+        if cmd == "assign" and len(args) in (2, 3, 4):
+            if not (_is_num(args[0]) and _is_num(args[1])):
+                return "Bad arguments for 'assign'. Use: assign PIT DUMP [STOCKPILE|none] [PAF_DUMP]."
+            sid = None
+            paf_id = None
+            if len(args) >= 3 and args[2] not in ("none", "-"):
+                sid = int(_num(args[2]))
+            if len(args) == 4 and args[3] not in ("none", "-"):
+                paf_id = int(_num(args[3]))
+            return tools.assign_excavator(
+                world, int(_num(args[0])), int(_num(args[1])), stockpile_id=sid, paf_dump_id=paf_id
+            )["message"]
         if cmd == "cutoff" and len(args) == 1 and _is_num(args[0]):
             return tools.set_cutoff(world, _num(args[0]))["message"]
         if cmd == "blast" and not args:

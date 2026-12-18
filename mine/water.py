@@ -133,13 +133,31 @@ class WaterBalance:
     pit_water_m3: float = 0.0
     # Uncontained tailings solids if plant runs without a TSF (t)
     uncontained_tailings_t: float = 0.0
+    # Waste rock classification & Acid Rock Drainage (ARD) ledger (Phase 8)
+    naf_waste_t: float = 0.0
+    paf_waste_segregated_t: float = 0.0
+    paf_waste_unsegregated_t: float = 0.0
+    ard_acidity_kg: float = 0.0
+    ard_neutralized_kg: float = 0.0
+    ard_untreated_kg: float = 0.0
+    lime_consumed_kg: float = 0.0
 
-    def check(self, tsf_pond_m3: float, tsf_solids_t: float, plant_tailings_t: float) -> dict:
+    def check(
+        self,
+        tsf_pond_m3: float,
+        tsf_solids_t: float,
+        plant_tailings_t: float,
+        waste_dumped_t: float = 0.0,
+    ) -> dict:
         inflows = self.makeup_m3 + self.rainfall_m3 + self.groundwater_m3
         outflows = self.evaporation_m3 + self.seepage_m3 + self.entrained_m3 + self.river_discharge_m3
         storage = float(tsf_pond_m3) + self.pit_water_m3
         water_err = (inflows - outflows) - storage
         solids_err = float(plant_tailings_t) - (float(tsf_solids_t) + self.uncontained_tailings_t)
+        waste_split_err = float(waste_dumped_t) - (
+            self.naf_waste_t + self.paf_waste_segregated_t + self.paf_waste_unsegregated_t
+        )
+        acidity_err = self.ard_acidity_kg - (self.ard_neutralized_kg + self.ard_untreated_kg)
         return {
             "inflows_m3": inflows,
             "makeup_m3": self.makeup_m3,
@@ -160,4 +178,13 @@ class WaterBalance:
             "tsf_solids_t": float(tsf_solids_t),
             "uncontained_tailings_t": self.uncontained_tailings_t,
             "solids_balance_error_t": solids_err,
+            "naf_waste_t": self.naf_waste_t,
+            "paf_waste_segregated_t": self.paf_waste_segregated_t,
+            "paf_waste_unsegregated_t": self.paf_waste_unsegregated_t,
+            "waste_split_error_t": waste_split_err,
+            "ard_acidity_kg": self.ard_acidity_kg,
+            "ard_neutralized_kg": self.ard_neutralized_kg,
+            "ard_untreated_kg": self.ard_untreated_kg,
+            "lime_consumed_kg": self.lime_consumed_kg,
+            "acidity_balance_error_kg": acidity_err,
         }

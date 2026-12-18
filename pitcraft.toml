@@ -111,6 +111,10 @@ tsf_seepage_m3_day = 30.0   # basal seepage rate from wet TSF pond
 pit_inflow_m3_day_per_m = 25.0 # groundwater inflow per metre of pit depth
 dewatering_capacity_m3_day = 2000.0 # pit sump dewatering pump capacity
 dewatering_on = true        # automatically pump pit water when excavated
+ard_rate_kg_t_day = 0.004   # ARD acidity load per tonne exposed unsegregated PAF waste per day (kg CaCO3 eq)
+paf_cover_efficiency = 0.90 # fraction of ARD load prevented by engineered PAF dump encapsulation
+lime_stoich_ratio = 0.74    # kg hydrated lime Ca(OH)2 per kg CaCO3-eq acidity neutralized
+ard_treatment_on = true     # automatically dose lime to neutralize ARD acidity
 step_s = 300.0              # continuous water balance step interval (seconds)
 
 [dump]
