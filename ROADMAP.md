@@ -26,6 +26,7 @@ Done (2026-12-17):
 - Proposal-based build and control tools (`mine/tools.py`) with geometry checks and JSON schemas: `propose_pit`, `propose_dump`, `propose_haul_road`, `confirm_build`, `cancel_build`, `assign_excavator`, `set_fleet`, `start`, `pause`, `set_speed`, `status`, `describe_mine`.
 - Browser map clicking (`/api/click`, `/api/clicks/clear`) with numbered `P1`–`P10` markers, dashed 3D proposal previews, and Confirm / Cancel / Clear points buttons.
 - Anthropic tool-use agent (`mine/agent.py`, `mine/agent_prompt.md`) using `ANTHROPIC_API_KEY`, conversation history, token logging, and fake-client tests.
+- Gemini tool-use agent adapter (`google-genai`, `gemini-3.8-flash`) set as the default provider via `GEMINI_API_KEY` (Google AI Studio free tier), with Anthropic optional via `pitcraft.toml`.
 - Unified console (`/api/say`) running typed commands first (`pit here`, `dump here`, `road`, `confirm`, `cancel`, `assign`) and routing plain English to the agent.
 
 ## 🔜 Phase 3 – Blasting and swell

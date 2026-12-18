@@ -1,8 +1,10 @@
-"""Anthropic tool-use agent for PitCraft.
+"""Tool-use agent for PitCraft (Gemini default, Anthropic optional).
 
 Turns plain-English user requests (plus current mine state and clicked map
-points) into tool calls against ``mine.tools``. Uses the Anthropic Python SDK
-Messages API with ``TOOL_SPECS`` and ``TOOLS`` from ``mine.tools``.
+points) into tool calls against ``mine.tools``. Provider-specific SDK details
+live behind thin adapters (``GeminiAdapter`` and ``AnthropicAdapter``) so the
+tool-use loop, ``max_turns``, tool execution, history, and error handling are
+shared.
 """
 from __future__ import annotations
 
@@ -12,6 +14,9 @@ import os
 from pathlib import Path
 
 import anthropic
+from google import genai
+from google.genai import errors as genai_errors
+from google.genai import types as genai_types
 
 from . import tools
 from .world import World
@@ -19,10 +24,25 @@ from .world import World
 logger = logging.getLogger(__name__)
 
 PROMPT_PATH = Path(__file__).resolve().parent / "agent_prompt.md"
+DEFAULT_PROVIDER = "gemini"
 DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_MAX_TURNS = 8
 DEFAULT_MAX_TOKENS = 1024
 MAX_HISTORY_MESSAGES = 10
+
+_GEMINI_UNSUPPORTED_SCHEMA_KEYS = frozenset(
+    {
+        "additionalProperties",
+        "additional_properties",
+        "$schema",
+        "$id",
+    }
+)
+
+
+class _ProviderAPIError(Exception):
+    """Unified wrapper for provider API errors inside the shared agent loop."""
 
 
 def load_system_prompt(world: World) -> str:
@@ -79,13 +99,242 @@ def _serialize_block(block) -> dict:
     return {"type": str(btype)}
 
 
-def _extract_usage(response) -> tuple[int, int]:
+def _extract_anthropic_usage(response) -> tuple[int, int]:
     usage = _get(response, "usage")
     if usage is None:
         return 0, 0
     in_tok = int(_get(usage, "input_tokens", 0) or 0)
     out_tok = int(_get(usage, "output_tokens", 0) or 0)
     return in_tok, out_tok
+
+
+def _extract_gemini_usage(response) -> tuple[int, int]:
+    usage = _get(response, "usage_metadata")
+    if usage is None:
+        return 0, 0
+    in_tok = int(_get(usage, "prompt_token_count", 0) or 0)
+    out_tok = int(_get(usage, "candidates_token_count", 0) or 0)
+    return in_tok, out_tok
+
+
+def _clean_gemini_schema(node):
+    """Recursively drop JSON-Schema keys rejected by Gemini's FunctionDeclaration."""
+    if isinstance(node, list):
+        return [_clean_gemini_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    cleaned = {}
+    for key, value in node.items():
+        if key in _GEMINI_UNSUPPORTED_SCHEMA_KEYS:
+            continue
+        cleaned[key] = _clean_gemini_schema(value)
+    return cleaned
+
+
+def tool_specs_to_gemini_declarations(
+    tool_specs: list[dict],
+) -> list[genai_types.FunctionDeclaration]:
+    """Convert ``mine.tools.TOOL_SPECS`` into Gemini ``FunctionDeclaration`` objects."""
+    declarations: list[genai_types.FunctionDeclaration] = []
+    for spec in tool_specs:
+        raw_schema = spec.get("input_schema")
+        params = _clean_gemini_schema(raw_schema) if isinstance(raw_schema, dict) else None
+        kwargs: dict = {
+            "name": spec["name"],
+            "description": spec.get("description", ""),
+        }
+        # Omit parameters for zero-argument tools; Gemini rejects OBJECT schemas with
+        # an empty properties mapping.
+        if params and (params.get("type") != "object" or params.get("properties")):
+            kwargs["parameters"] = params
+        declarations.append(genai_types.FunctionDeclaration(**kwargs))
+    return declarations
+
+
+class AnthropicAdapter:
+    """Provider adapter for the Anthropic Messages API."""
+
+    label = "Anthropic"
+
+    def __init__(self, client, model: str, max_tokens: int):
+        self.client = client
+        self.model = model
+        self.max_tokens = max_tokens
+        self._last_assistant_content: list[dict] = []
+
+    def init_messages(self, history: list[dict], user_message: str) -> list[dict]:
+        return [dict(m) for m in history] + [{"role": "user", "content": user_message}]
+
+    def send(
+        self,
+        system: str,
+        messages: list,
+        tool_specs: list[dict],
+    ) -> tuple[str, list[dict], tuple[int, int]]:
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=self.max_tokens,
+                system=system,
+                tools=tool_specs,
+                messages=messages,
+            )
+        except anthropic.APIError as exc:
+            raise _ProviderAPIError(str(exc)) from exc
+
+        usage = _extract_anthropic_usage(response)
+        content = list(_get(response, "content") or [])
+        text_parts = [
+            str(_get(b, "text", ""))
+            for b in content
+            if _get(b, "type") == "text" and _get(b, "text")
+        ]
+        tool_uses: list[dict] = []
+        for block in content:
+            if _get(block, "type") == "tool_use":
+                raw_input = _get(block, "input")
+                tool_uses.append(
+                    {
+                        "id": str(_get(block, "id", "")),
+                        "name": str(_get(block, "name", "")),
+                        "input": dict(raw_input) if isinstance(raw_input, dict) else raw_input,
+                    }
+                )
+        self._last_assistant_content = [_serialize_block(b) for b in content]
+        return "\n".join(text_parts).strip(), tool_uses, usage
+
+    def append_tool_results(self, messages: list, results: list[dict]) -> None:
+        messages.append({"role": "assistant", "content": self._last_assistant_content})
+        tool_results: list[dict] = []
+        for item in results:
+            tr: dict = {
+                "type": "tool_result",
+                "tool_use_id": item["id"],
+                "content": json.dumps(item["result"]),
+            }
+            if item["is_error"]:
+                tr["is_error"] = True
+            tool_results.append(tr)
+        messages.append({"role": "user", "content": tool_results})
+
+
+class GeminiAdapter:
+    """Provider adapter for the Google Gen AI SDK (``google-genai``)."""
+
+    label = "Gemini"
+
+    def __init__(self, client, model: str, max_tokens: int):
+        self.client = client
+        self.model = model
+        self.max_tokens = max_tokens
+        self._last_model_content = None
+
+    def init_messages(self, history: list[dict], user_message: str) -> list[genai_types.Content]:
+        contents: list[genai_types.Content] = []
+        for msg in history:
+            role = "model" if msg.get("role") == "assistant" else "user"
+            contents.append(
+                genai_types.Content(
+                    role=role,
+                    parts=[genai_types.Part.from_text(text=str(msg.get("content", "")))],
+                )
+            )
+        contents.append(
+            genai_types.Content(
+                role="user",
+                parts=[genai_types.Part.from_text(text=user_message)],
+            )
+        )
+        return contents
+
+    def send(
+        self,
+        system: str,
+        messages: list,
+        tool_specs: list[dict],
+    ) -> tuple[str, list[dict], tuple[int, int]]:
+        declarations = tool_specs_to_gemini_declarations(tool_specs)
+        config = genai_types.GenerateContentConfig(
+            system_instruction=system,
+            max_output_tokens=self.max_tokens,
+            tools=[genai_types.Tool(function_declarations=declarations)],
+            automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(disable=True),
+        )
+        try:
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=messages,
+                config=config,
+            )
+        except genai_errors.APIError as exc:
+            raise _ProviderAPIError(str(exc)) from exc
+
+        usage = _extract_gemini_usage(response)
+        text_parts: list[str] = []
+        tool_uses: list[dict] = []
+        self._last_model_content = None
+
+        candidates = list(_get(response, "candidates") or [])
+        cand_content = _get(candidates[0], "content") if candidates else None
+        cand_parts = list(_get(cand_content, "parts") or []) if cand_content is not None else []
+
+        if cand_parts:
+            self._last_model_content = cand_content
+            for part in cand_parts:
+                fc = _get(part, "function_call")
+                if fc is not None:
+                    raw_args = _get(fc, "args")
+                    tool_uses.append(
+                        {
+                            "id": str(_get(fc, "id", "") or ""),
+                            "name": str(_get(fc, "name", "")),
+                            "input": dict(raw_args) if isinstance(raw_args, dict) else raw_args,
+                        }
+                    )
+                    continue
+                part_text = _get(part, "text")
+                if part_text and not _get(part, "thought"):
+                    text_parts.append(str(part_text))
+        else:
+            raw_fcs = list(_get(response, "function_calls") or [])
+            if raw_fcs:
+                model_parts: list[genai_types.Part] = []
+                for fc in raw_fcs:
+                    name = str(_get(fc, "name", ""))
+                    raw_args = _get(fc, "args")
+                    args_dict = dict(raw_args) if isinstance(raw_args, dict) else {}
+                    tool_uses.append(
+                        {
+                            "id": str(_get(fc, "id", "") or ""),
+                            "name": name,
+                            "input": dict(raw_args) if isinstance(raw_args, dict) else raw_args,
+                        }
+                    )
+                    model_parts.append(
+                        genai_types.Part.from_function_call(name=name, args=args_dict)
+                    )
+                self._last_model_content = genai_types.Content(role="model", parts=model_parts)
+            resp_text = _get(response, "text")
+            if resp_text:
+                text_parts.append(str(resp_text))
+
+        return "\n".join(text_parts).strip(), tool_uses, usage
+
+    def append_tool_results(self, messages: list, results: list[dict]) -> None:
+        if self._last_model_content is not None:
+            messages.append(self._last_model_content)
+        response_parts: list[genai_types.Part] = []
+        for item in results:
+            fr_kwargs: dict = {
+                "name": item["name"],
+                "response": item["result"],
+            }
+            if item.get("id"):
+                fr_kwargs["id"] = item["id"]
+            response_parts.append(
+                genai_types.Part(function_response=genai_types.FunctionResponse(**fr_kwargs))
+            )
+        messages.append(genai_types.Content(role="user", parts=response_parts))
 
 
 def _execute_tool(world: World, name: str, raw_input) -> tuple[dict, bool]:
@@ -119,8 +368,65 @@ def _zero_usage() -> dict[str, int]:
     return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
 
-def run_agent(world: World, user_text: str, client=None) -> dict:
-    """Run one user request through the Anthropic tool-use loop.
+def _resolve_provider(agent_cfg: dict, client=None, provider: str | None = None) -> str:
+    if provider is not None:
+        return str(provider).strip().lower()
+    if client is not None:
+        has_messages = hasattr(client, "messages")
+        has_models = hasattr(client, "models")
+        if has_messages and not has_models:
+            return "anthropic"
+        if has_models and not has_messages:
+            return "gemini"
+    return str(agent_cfg.get("provider", DEFAULT_PROVIDER)).strip().lower()
+
+
+def _build_adapter(
+    provider: str,
+    agent_cfg: dict,
+    client=None,
+) -> tuple[GeminiAdapter | AnthropicAdapter | None, str | None]:
+    """Construct the provider adapter, or return ``(None, error_reply)``."""
+    max_tokens = int(agent_cfg.get("max_tokens", DEFAULT_MAX_TOKENS))
+
+    if provider == "gemini":
+        if client is None:
+            api_key = (
+                os.environ.get("GEMINI_API_KEY", "").strip()
+                or os.environ.get("GOOGLE_API_KEY", "").strip()
+            )
+            if not api_key:
+                return None, (
+                    "GEMINI_API_KEY is not set. Get a free API key from "
+                    "https://aistudio.google.com, export it in your environment "
+                    "(e.g. `export GEMINI_API_KEY=...`), and try again."
+                )
+            client = genai.Client(api_key=api_key)
+        model = str(agent_cfg.get("gemini_model", DEFAULT_GEMINI_MODEL))
+        return GeminiAdapter(client=client, model=model, max_tokens=max_tokens), None
+
+    if provider == "anthropic":
+        if client is None:
+            api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+            if not api_key:
+                return None, (
+                    "ANTHROPIC_API_KEY is not set. Export your Anthropic API key in your "
+                    "environment (e.g. `export ANTHROPIC_API_KEY=sk-ant-...`) and try again."
+                )
+            client = anthropic.Anthropic(api_key=api_key)
+        model = str(agent_cfg.get("model", DEFAULT_MODEL))
+        return AnthropicAdapter(client=client, model=model, max_tokens=max_tokens), None
+
+    return None, f"Unsupported agent provider: {provider!r}. Use 'gemini' or 'anthropic'."
+
+
+def run_agent(
+    world: World,
+    user_text: str,
+    client=None,
+    provider: str | None = None,
+) -> dict:
+    """Run one user request through the tool-use loop.
 
     Parameters
     ----------
@@ -129,9 +435,14 @@ def run_agent(world: World, user_text: str, client=None) -> dict:
     user_text:
         Plain-English instruction from the user.
     client:
-        Optional Anthropic client (or fake client in tests). When ``None``,
-        constructs ``anthropic.Anthropic`` using ``ANTHROPIC_API_KEY`` from
-        the environment.
+        Optional provider client (or fake client in tests). When ``None``,
+        constructs ``google.genai.Client`` (using ``GEMINI_API_KEY`` or
+        ``GOOGLE_API_KEY``) or ``anthropic.Anthropic`` (using
+        ``ANTHROPIC_API_KEY``), depending on ``provider``.
+    provider:
+        Optional provider override (``"gemini"`` or ``"anthropic"``). When
+        omitted, inferred from an injected ``client`` if unambiguous, otherwise
+        read from ``world.cfg["agent"]["provider"]`` (default ``"gemini"``).
 
     Returns
     -------
@@ -146,34 +457,26 @@ def run_agent(world: World, user_text: str, client=None) -> dict:
             "usage": _zero_usage(),
         }
 
-    if client is None:
-        api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-        if not api_key:
-            return {
-                "reply": (
-                    "ANTHROPIC_API_KEY is not set. Export your Anthropic API key in your "
-                    "environment (e.g. `export ANTHROPIC_API_KEY=sk-ant-...`) and try again."
-                ),
-                "tool_calls": [],
-                "usage": _zero_usage(),
-            }
-        client = anthropic.Anthropic(api_key=api_key)
-
     agent_cfg = world.cfg.get("agent", {})
-    model = str(agent_cfg.get("model", DEFAULT_MODEL))
-    max_turns = max(1, int(agent_cfg.get("max_turns", DEFAULT_MAX_TURNS)))
-    max_tokens = int(agent_cfg.get("max_tokens", DEFAULT_MAX_TOKENS))
+    resolved_provider = _resolve_provider(agent_cfg, client=client, provider=provider)
+    adapter, error_reply = _build_adapter(resolved_provider, agent_cfg, client=client)
+    if adapter is None:
+        return {
+            "reply": error_reply or "Agent provider is not configured.",
+            "tool_calls": [],
+            "usage": _zero_usage(),
+        }
 
+    max_turns = max(1, int(agent_cfg.get("max_turns", DEFAULT_MAX_TURNS)))
     system_prompt = load_system_prompt(world)
+
     with world.lock:
         raw_history = list(getattr(world, "agent_history", []))[-MAX_HISTORY_MESSAGES:]
     history = [dict(m) for m in raw_history]
     while history and history[0].get("role") != "user":
         history.pop(0)
 
-    messages: list[dict] = history + [
-        {"role": "user", "content": _format_user_message(world, text)}
-    ]
+    messages = adapter.init_messages(history, _format_user_message(world, text))
 
     tool_calls: list[dict] = []
     total_input_tokens = 0
@@ -184,52 +487,36 @@ def run_agent(world: World, user_text: str, client=None) -> dict:
     for _ in range(max_turns):
         turns_used += 1
         try:
-            response = client.messages.create(
-                model=model,
-                max_tokens=max_tokens,
-                system=system_prompt,
-                tools=tools.TOOL_SPECS,
-                messages=messages,
+            turn_text, tool_uses, (in_tok, out_tok) = adapter.send(
+                system_prompt, messages, tools.TOOL_SPECS
             )
-        except anthropic.APIError as exc:
-            logger.warning("Anthropic API error on turn %d: %s", turns_used, exc)
+        except _ProviderAPIError as exc:
+            logger.warning("%s API error on turn %d: %s", adapter.label, turns_used, exc)
             usage = {
                 "input_tokens": total_input_tokens,
                 "output_tokens": total_output_tokens,
                 "total_tokens": total_input_tokens + total_output_tokens,
             }
             return {
-                "reply": f"Anthropic API error: {exc}",
+                "reply": f"{adapter.label} API error: {exc}",
                 "tool_calls": tool_calls,
                 "usage": usage,
             }
 
-        in_tok, out_tok = _extract_usage(response)
         total_input_tokens += in_tok
         total_output_tokens += out_tok
 
-        content = list(_get(response, "content") or [])
-        text_parts = [
-            str(_get(b, "text", ""))
-            for b in content
-            if _get(b, "type") == "text" and _get(b, "text")
-        ]
-        tool_uses = [b for b in content if _get(b, "type") == "tool_use"]
-
         if not tool_uses:
-            reply = "\n".join(text_parts).strip()
+            reply = turn_text
             if not reply and tool_calls:
                 reply = str(tool_calls[-1]["result"].get("message", ""))
             break
 
-        messages.append(
-            {"role": "assistant", "content": [_serialize_block(b) for b in content]}
-        )
-        tool_results: list[dict] = []
-        for block in tool_uses:
-            tool_use_id = str(_get(block, "id", ""))
-            name = str(_get(block, "name", ""))
-            raw_input = _get(block, "input")
+        results: list[dict] = []
+        for call in tool_uses:
+            tool_use_id = str(call.get("id", ""))
+            name = str(call.get("name", ""))
+            raw_input = call.get("input")
             result, is_error = _execute_tool(world, name, raw_input)
             tool_calls.append(
                 {
@@ -238,15 +525,15 @@ def run_agent(world: World, user_text: str, client=None) -> dict:
                     "result": result,
                 }
             )
-            tr: dict = {
-                "type": "tool_result",
-                "tool_use_id": tool_use_id,
-                "content": json.dumps(result),
-            }
-            if is_error:
-                tr["is_error"] = True
-            tool_results.append(tr)
-        messages.append({"role": "user", "content": tool_results})
+            results.append(
+                {
+                    "id": tool_use_id,
+                    "name": name,
+                    "result": result,
+                    "is_error": is_error,
+                }
+            )
+        adapter.append_tool_results(messages, results)
     else:
         reply = (
             f"Stopped after reaching the maximum of {max_turns} tool-use turns "
@@ -259,9 +546,10 @@ def run_agent(world: World, user_text: str, client=None) -> dict:
         "total_tokens": total_input_tokens + total_output_tokens,
     }
     logger.info(
-        "Agent request completed: model=%s turns=%d tool_calls=%d "
+        "Agent request completed: provider=%s model=%s turns=%d tool_calls=%d "
         "input_tokens=%d output_tokens=%d total_tokens=%d",
-        model,
+        resolved_provider,
+        adapter.model,
         turns_used,
         len(tool_calls),
         usage["input_tokens"],

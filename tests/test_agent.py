@@ -56,7 +56,12 @@ class FakeAnthropicClient:
 
 @pytest.fixture
 def bare_world():
-    return World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    return World(
+        merged(
+            load_config(),
+            {"scenario": {"start": "bare"}, "agent": {"provider": "anthropic"}},
+        )
+    )
 
 
 def test_agent_config_in_pitcraft_toml():

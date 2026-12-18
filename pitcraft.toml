@@ -61,6 +61,8 @@ max_speed = 3600.0
 max_step_s = 3600.0      # largest single simulation step the server will take
 
 [agent]
-model = "claude-sonnet-5-5"
-max_turns = 8            # max tool-use round trips per user message
-max_tokens = 1024        # max response tokens per API call
+provider = "gemini"               # "gemini" or "anthropic"
+model = "claude-sonnet-5-5"       # used when provider = "anthropic"
+gemini_model = "gemini-3.8-flash" # current Gemini Flash model on AI Studio free tier
+max_turns = 8                     # max tool-use round trips per user message
+max_tokens = 1024                 # max response tokens per API call

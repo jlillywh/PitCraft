@@ -162,6 +162,7 @@ def test_typed_dump_here_command_and_via_say(bare_client, monkeypatch):
 
 def test_say_end_to_end_with_fake_anthropic_client(bare_client, monkeypatch):
     c, world = bare_client
+    world.cfg["agent"]["provider"] = "anthropic"
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-test-key")
 
     responses = [

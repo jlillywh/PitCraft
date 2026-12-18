@@ -19,27 +19,31 @@ On GitHub: **Code → Codespaces → Create codespace on main**. Setup installs 
 Then in its terminal run `.venv/bin/python manage.py runserver` and open the forwarded port 8000.
 Personal accounts get 120 free core-hours a month; stop the codespace when you're done.
 
-## Enable the AI agent (`ANTHROPIC_API_KEY`)
+## Enable the AI agent (`GEMINI_API_KEY`)
 All typed commands work without an API key. To type plain-English requests into the console,
-set the `ANTHROPIC_API_KEY` environment variable before starting the server (never commit keys):
+get a free Gemini API key from [Google AI Studio](https://aistudio.google.com) and set
+`GEMINI_API_KEY` before starting the server (never commit keys):
 
 - **For the current terminal session (Linux / macOS):**
   ```bash
-  export ANTHROPIC_API_KEY="sk-ant-..."
+  export GEMINI_API_KEY="AIza..."
   .venv/bin/python manage.py runserver
   ```
-  (On Windows PowerShell: `$env:ANTHROPIC_API_KEY="sk-ant-..."`.)
+  (On Windows PowerShell: `$env:GEMINI_API_KEY="AIza..."`.)
 
 - **In GitHub Codespaces secrets (persists across sessions):**
   1. On GitHub, open **Settings → Codespaces → Secrets → New secret**.
-  2. Set **Name** to `ANTHROPIC_API_KEY` and paste your key as the **Value**.
+  2. Set **Name** to `GEMINI_API_KEY` and paste your key as the **Value**.
   3. Under **Repository access**, select **PitCraft**, then click **Add secret**.
   4. If a codespace is already running, reload or restart it so the secret is loaded into the environment.
+
+- **Optional — Anthropic (paid):** To use Claude instead, set `provider = "anthropic"` under
+  `[agent]` in `pitcraft.toml` and export `ANTHROPIC_API_KEY` (`export ANTHROPIC_API_KEY="sk-ant-..."`).
 
 ## 2-minute walkthrough (from a bare map)
 PitCraft starts on bare green ground (`500 × 400 m`, origin at the SW corner; `x` east, `y` north;
 live cursor coordinates appear in the top bar). Every step below works with the typed command shown
-or, with `ANTHROPIC_API_KEY` set, the plain-English equivalent in parentheses:
+or, with `GEMINI_API_KEY` set (or `ANTHROPIC_API_KEY` if using Anthropic), the plain-English equivalent in parentheses:
 
 1. **Build a pit:** Left-click the ground near `(120, 200)` (`P1`), then type:
    `pit here 100 80 20` *(or: `"build a pit here, 100 by 80 m, 20 m deep"`)*

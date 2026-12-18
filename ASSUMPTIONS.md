@@ -81,7 +81,9 @@ Keep the two in step.
 ## Agent
 | Key | Value | Reason |
 |---|---|---|
-| agent.model | `"claude-sonnet-5-5"` | Strong tool-use accuracy at lower cost than Opus. |
+| agent.provider | `"gemini"` | Default to Gemini so the in-app agent works out of the box with a free Google AI Studio key (`"anthropic"` remains optional). |
+| agent.gemini_model | `"gemini-3.8-flash"` | Current stable Gemini Flash model on the Google AI Studio free tier, built for tool use and agent workflows with low latency. |
+| agent.model | `"claude-sonnet-5-5"` | Used when `agent.provider = "anthropic"`; strong tool-use accuracy at lower cost than Opus. |
 | agent.max_turns | 8 | Caps tool-use loops per user message so a runaway turn stops cleanly. |
 | agent.max_tokens | 1024 | Enough for concise replies and tool calls while keeping latency low. |
 | *rule* history & clicks | last 10 messages, last 10 clicks | Bounds token usage and map clutter while sending live mine state every turn. |
