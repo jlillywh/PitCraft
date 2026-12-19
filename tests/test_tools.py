@@ -327,6 +327,7 @@ def test_tool_specs_match_callable_tools():
         "load_dem",
         "set_deposit",
         "set_display",
+        "control_camera",
         "message_developer",
     }
     spec_names = [s["name"] for s in tools.TOOL_SPECS]

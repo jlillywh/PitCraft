@@ -2521,24 +2521,138 @@ def set_display(
     show_drillholes: bool | None = None,
     show_drillhole_labels: bool | None = None,
     show_labels: bool | None = None,
+    subsurface_open: bool | None = None,
+    corelog_open: bool | None = None,
+    ground_opacity: float | None = None,
+    wireframe: bool | None = None,
+    collapse_dashboard: bool | None = None,
+    collapse_toolbar: bool | None = None,
+    collapse_console: bool | None = None,
 ) -> dict:
-    """Toggle 3D viewport display layers (drillhole sticks, drillhole labels, component labels)."""
-    if show_drillholes is None and show_drillhole_labels is None and show_labels is None:
-        return {"ok": False, "message": "Specify at least one display toggle (show_drillholes, show_drillhole_labels, or show_labels)."}
+    """Control 3D viewport layers, panels, and visual display settings."""
+    bool_fields = {
+        "show_drillholes": show_drillholes,
+        "show_drillhole_labels": show_drillhole_labels,
+        "show_labels": show_labels,
+        "subsurface_open": subsurface_open,
+        "corelog_open": corelog_open,
+        "wireframe": wireframe,
+        "collapse_dashboard": collapse_dashboard,
+        "collapse_toolbar": collapse_toolbar,
+        "collapse_console": collapse_console,
+    }
+    if all(v is None for v in bool_fields.values()) and ground_opacity is None:
+        return {"ok": False, "message": "Specify at least one display setting to change."}
+    changed: list[str] = []
     with world.lock:
-        if show_drillholes is not None:
-            world.display["show_drillholes"] = bool(show_drillholes)
-        if show_drillhole_labels is not None:
-            world.display["show_drillhole_labels"] = bool(show_drillhole_labels)
-        if show_labels is not None:
-            world.display["show_labels"] = bool(show_labels)
+        for k, v in bool_fields.items():
+            if v is not None:
+                world.display[k] = bool(v)
+                changed.append(f"{k}={'ON' if bool(v) else 'OFF'}")
+        if ground_opacity is not None:
+            op = max(0.05, min(1.0, float(ground_opacity)))
+            world.display["ground_opacity"] = round(op, 2)
+            changed.append(f"ground_opacity={int(round(op * 100))}%")
         d = dict(world.display)
-    parts = [
-        f"drillholes {'ON' if d['show_drillholes'] else 'OFF'}",
-        f"drillhole labels {'ON' if d['show_drillhole_labels'] else 'OFF'}",
-        f"component labels {'ON' if d['show_labels'] else 'OFF'}",
-    ]
-    return {"ok": True, "message": "Display updated: " + ", ".join(parts) + ".", "display": d}
+    return {"ok": True, "message": "Display updated: " + ", ".join(changed) + ".", "display": d}
+
+
+def control_camera(
+    world: World,
+    preset: str | None = None,
+    target: str | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    zoom: str = "medium",
+    inspect: bool = False,
+) -> dict:
+    """Move/focus the 3D browser camera on a view preset, component (e.g. 'pit:1', 'pond:3', 'plant:1', 'tsf:1', 'dump:2'), or (x, y) coordinates."""
+    z_key = str(zoom or "medium").strip().lower()
+    if z_key not in ("close", "medium", "wide"):
+        z_key = "medium"
+    dist_map = {"close": 95.0, "medium": 175.0, "wide": 340.0}
+    dist = dist_map[z_key]
+
+    with world.lock:
+        map_w, map_l = _map_bounds(world)
+        layout = world.layout
+        tx, ty = map_w / 2.0, map_l / 2.0
+        desc = "overview"
+        inspect_ref: dict | None = None
+
+        if preset:
+            p = str(preset).strip().lower()
+            if p not in ("overview", "top_down", "north", "south", "east", "west"):
+                return {"ok": False, "message": "Preset must be one of: overview, top_down, north, south, east, west."}
+            desc = p
+            world.queue_ui_action({"type": "camera", "preset": p, "x": tx, "y": ty, "dist": dist})
+            return {"ok": True, "message": f"Camera set to {p} view."}
+
+        if target:
+            t_raw = str(target).strip().lower()
+            kind_tok, _, id_tok = t_raw.partition(":")
+            want_id = int(id_tok) if id_tok.isdigit() else None
+            resolved = None
+            if kind_tok in ("pit", "pits") and layout.pits:
+                pid = want_id if want_id in layout.pits else min(layout.pits)
+                r = layout.pits[pid].rect
+                resolved = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, f"Pit {pid}", {"type": "pit", "id": pid})
+            elif kind_tok in ("dump", "dumps", "waste", "ore", "stockpile", "paf", "topsoil") and layout.dumps:
+                did = want_id if want_id in layout.dumps else None
+                if did is None:
+                    for k_d, d_obj in sorted(layout.dumps.items()):
+                        if kind_tok in ("ore", "stockpile") and d_obj.kind == "ore":
+                            did = k_d; break
+                        if kind_tok == "paf" and d_obj.waste_class == "paf":
+                            did = k_d; break
+                        if kind_tok == "topsoil" and d_obj.kind == "topsoil":
+                            did = k_d; break
+                        if kind_tok in ("dump", "dumps", "waste") and d_obj.kind == "waste":
+                            did = k_d; break
+                if did is None:
+                    did = min(layout.dumps)
+                r = layout.dumps[did].rect
+                resolved = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, f"Dump {did}", {"type": "dump", "id": did})
+            elif kind_tok in ("plant", "plants", "mill") and layout.plants:
+                plid = want_id if want_id in layout.plants else min(layout.plants)
+                r = layout.plants[plid].rect
+                resolved = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, f"Plant {plid}", {"type": "plant", "id": plid})
+            elif kind_tok in ("tsf", "tsfs", "tailings") and layout.tsfs:
+                tid = want_id if want_id in layout.tsfs else min(layout.tsfs)
+                r = layout.tsfs[tid].rect
+                resolved = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, f"TSF {tid}", {"type": "tsf", "id": tid})
+            elif kind_tok in ("pond", "water_pond", "contact", "sediment", "evap", "evaporation") and layout.water_ponds:
+                wpid = want_id if want_id in layout.water_ponds else None
+                if wpid is None:
+                    for k_w, wp_obj in sorted(layout.water_ponds.items()):
+                        if kind_tok in ("evap", "evaporation") and wp_obj.kind == "evap_pond":
+                            wpid = k_w; break
+                        if kind_tok == "sediment" and wp_obj.kind == "sediment_pond":
+                            wpid = k_w; break
+                        if kind_tok == "contact" and wp_obj.kind == "contact_pond":
+                            wpid = k_w; break
+                if wpid is None:
+                    wpid = min(layout.water_ponds)
+                r = layout.water_ponds[wpid].rect
+                resolved = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, f"Water Pond {wpid}", {"type": "water_pond", "id": wpid})
+            elif kind_tok in ("pump", "pumps") and layout.pumps:
+                pmid = want_id if want_id in layout.pumps else min(layout.pumps)
+                pm = layout.pumps[pmid]
+                resolved = (pm["x"], pm["y"], f"Pump {pmid}", {"type": "pump", "id": pmid})
+            if resolved is None:
+                return {"ok": False, "message": f"Could not find target {target!r} on the map."}
+            tx, ty, desc, inspect_ref = resolved
+        elif x is not None and y is not None:
+            tx, ty = float(x), float(y)
+            desc = f"({tx:g}, {ty:g})"
+        else:
+            return {"ok": False, "message": "Provide preset, target (e.g. 'pit:1', 'evap', 'plant:1'), or (x, y)."}
+
+        act: dict = {"type": "camera", "x": tx, "y": ty, "dist": dist}
+        if inspect and inspect_ref is not None:
+            act["inspect"] = inspect_ref
+        world.queue_ui_action(act)
+    return {"ok": True, "message": f"Focused camera on {desc} ({z_key} zoom)."}
 
 
 # --- tool registry & JSON-schema specs for the Anthropic agent (Task 5) -----
@@ -2587,6 +2701,7 @@ TOOLS: dict[str, Callable] = {
     "load_dem": load_dem,
     "set_deposit": set_deposit,
     "set_display": set_display,
+    "control_camera": control_camera,
     "message_developer": message_developer,
 }
 
@@ -3227,13 +3342,44 @@ TOOL_SPECS: list[dict] = [
     },
     {
         "name": "set_display",
-        "description": "Show or hide 3D viewport layers: drillhole sticks (show_drillholes), drillhole assay labels (show_drillhole_labels), and component/facility labels (show_labels).",
+        "description": (
+            "Control 3D viewport layers, panels, and visual display settings directly: "
+            "show_drillholes, show_drillhole_labels, show_labels, subsurface_open, corelog_open, "
+            "ground_opacity (0.05..1.0), wireframe, collapse_dashboard, collapse_toolbar, collapse_console."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "show_drillholes": {"type": "boolean"},
                 "show_drillhole_labels": {"type": "boolean"},
                 "show_labels": {"type": "boolean"},
+                "subsurface_open": {"type": "boolean"},
+                "corelog_open": {"type": "boolean"},
+                "ground_opacity": {"type": "number"},
+                "wireframe": {"type": "boolean"},
+                "collapse_dashboard": {"type": "boolean"},
+                "collapse_toolbar": {"type": "boolean"},
+                "collapse_console": {"type": "boolean"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "control_camera",
+        "description": (
+            "Focus or move the 3D browser camera to a preset ('overview', 'top_down', 'north', 'south', 'east', 'west'), "
+            "a facility target ('pit:1', 'plant:1', 'tsf:1', 'ore', 'waste', 'paf', 'topsoil', 'contact', 'sediment', 'evap', 'pond:1', 'pump:1'), "
+            "or (x, y) coordinates, with optional zoom ('close', 'medium', 'wide') and inspect=true to pin its status card."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "preset": {"type": "string", "enum": ["overview", "top_down", "north", "south", "east", "west"]},
+                "target": {"type": "string"},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "zoom": {"type": "string", "enum": ["close", "medium", "wide"]},
+                "inspect": {"type": "boolean"},
             },
             "required": [],
         },

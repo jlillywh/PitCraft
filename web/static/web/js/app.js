@@ -2543,19 +2543,81 @@ function updateHud(state) {
   }
   if (state.display) {
     const d = state.display;
-    if (typeof d.show_drillholes === 'boolean' && d.show_drillholes !== S.showDrillholes) {
+    const prev = S.lastDisplay || {};
+    if (typeof d.show_drillholes === 'boolean' && d.show_drillholes !== prev.show_drillholes) {
       S.showDrillholes = d.show_drillholes;
       S.drillholesKey = '';
       if ($('chk-drillholes')) $('chk-drillholes').checked = d.show_drillholes;
       updateDrillholes(S.lastLayout?.drillholes || []);
     }
-    if (typeof d.show_drillhole_labels === 'boolean') {
+    if (typeof d.show_drillhole_labels === 'boolean' && d.show_drillhole_labels !== prev.show_drillhole_labels) {
       document.body.classList.toggle('hide-dh-labels', !d.show_drillhole_labels);
       if ($('chk-dh-labels')) $('chk-dh-labels').checked = d.show_drillhole_labels;
     }
-    if (typeof d.show_labels === 'boolean') {
+    if (typeof d.show_labels === 'boolean' && d.show_labels !== prev.show_labels) {
       document.body.classList.toggle('hide-labels', !d.show_labels);
       if ($('chk-labels')) $('chk-labels').checked = d.show_labels;
+    }
+    if (typeof d.subsurface_open === 'boolean' && d.subsurface_open !== prev.subsurface_open && prev.subsurface_open !== undefined) {
+      setSubsurfaceOpen(d.subsurface_open);
+    }
+    if (typeof d.corelog_open === 'boolean' && d.corelog_open !== prev.corelog_open && prev.corelog_open !== undefined) {
+      setCoreLogOpen(d.corelog_open);
+    }
+    if (typeof d.ground_opacity === 'number' && d.ground_opacity !== prev.ground_opacity && prev.ground_opacity !== undefined) {
+      S.sub.groundOpacity = d.ground_opacity;
+      if ($('rng-sub-opacity')) $('rng-sub-opacity').value = String(d.ground_opacity);
+      if ($('val-sub-opacity')) $('val-sub-opacity').textContent = `${Math.round(d.ground_opacity * 100)}%`;
+      applyTerrainSubsurfaceStyle();
+    }
+    if (typeof d.wireframe === 'boolean' && d.wireframe !== prev.wireframe && prev.wireframe !== undefined) {
+      S.sub.wireframe = d.wireframe;
+      if ($('chk-sub-wire')) $('chk-sub-wire').checked = d.wireframe;
+      applyTerrainSubsurfaceStyle();
+    }
+    if (typeof d.collapse_dashboard === 'boolean' && d.collapse_dashboard !== prev.collapse_dashboard && prev.collapse_dashboard !== undefined) {
+      setPanelCollapsed($('stats'), d.collapse_dashboard);
+    }
+    if (typeof d.collapse_toolbar === 'boolean' && d.collapse_toolbar !== prev.collapse_toolbar && prev.collapse_toolbar !== undefined) {
+      setPanelCollapsed($('toolbar'), d.collapse_toolbar);
+    }
+    if (typeof d.collapse_console === 'boolean' && d.collapse_console !== prev.collapse_console && prev.collapse_console !== undefined) {
+      setPanelCollapsed($('console'), d.collapse_console);
+    }
+    S.lastDisplay = { ...d };
+  }
+  if (Array.isArray(state.ui_actions) && state.ui_actions.length) {
+    for (const act of state.ui_actions) {
+      if (act && act.type === 'camera' && S.heights) {
+        const tx = Number(act.x ?? (S.nx * S.cell) / 2);
+        const ty = Number(act.y ?? (S.ny * S.cell) / 2);
+        const tz = heightAt(tx, ty);
+        const dist = Number(act.dist ?? 175);
+        const targetVec = toV(tx, ty, tz);
+        controls.target.copy(targetVec);
+        const preset = act.preset || '';
+        if (preset === 'top_down') {
+          camera.position.set(targetVec.x, targetVec.y + Math.max(260, dist * 1.4), targetVec.z + 12);
+        } else if (preset === 'overview') {
+          camera.position.set(targetVec.x - 160, targetVec.y + 240, targetVec.z + 280);
+        } else if (preset === 'north') {
+          camera.position.set(targetVec.x, targetVec.y + dist * 0.65, targetVec.z - dist);
+        } else if (preset === 'east') {
+          camera.position.set(targetVec.x + dist, targetVec.y + dist * 0.65, targetVec.z);
+        } else if (preset === 'west') {
+          camera.position.set(targetVec.x - dist, targetVec.y + dist * 0.65, targetVec.z);
+        } else {
+          camera.position.set(targetVec.x - dist * 0.35, targetVec.y + dist * 0.72, targetVec.z + dist * 0.85);
+        }
+        controls.update();
+        if (act.inspect) {
+          const hit = resolveHitItem(act.inspect);
+          if (hit) {
+            S.pinnedInspect = { type: hit.type, id: hit.id };
+            renderInspector(hit, true);
+          }
+        }
+      }
     }
   }
 

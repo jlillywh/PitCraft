@@ -26,11 +26,19 @@ class World:
         self.lock = threading.RLock()
         self.overrides: dict = {}
         self.scenario = 0
-        self.display: dict[str, bool] = {
+        self.display: dict = {
             "show_drillholes": True,
             "show_drillhole_labels": False,
             "show_labels": False,
+            "subsurface_open": False,
+            "corelog_open": False,
+            "ground_opacity": 0.30,
+            "wireframe": False,
+            "collapse_dashboard": False,
+            "collapse_toolbar": False,
+            "collapse_console": False,
         }
+        self._ui_actions: list[dict] = []
         self.reset()
 
     @property
@@ -98,8 +106,17 @@ class World:
                 self.sim.run_for(min(step, left))
                 left -= step
 
+    def queue_ui_action(self, action: dict) -> None:
+        """Queue a one-shot UI/camera command for the browser to consume on next tick."""
+        with self.lock:
+            self._ui_actions.append(dict(action))
+            if len(self._ui_actions) > 10:
+                self._ui_actions = self._ui_actions[-10:]
+
     def state(self) -> dict:
         snap = self.sim.snapshot()
+        actions = list(self._ui_actions)
+        self._ui_actions.clear()
         snap.update(
             running=self.running,
             speed=self.speed,
@@ -107,6 +124,7 @@ class World:
             pending=self.pending,
             clicks=[list(p) for p in self.clicks],
             display=dict(self.display),
+            ui_actions=actions,
         )
         return snap
 

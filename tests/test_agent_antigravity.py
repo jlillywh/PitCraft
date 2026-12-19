@@ -302,17 +302,29 @@ def test_set_display_tool_controls_drillhole_and_component_labels(bare_world):
     assert bare_world.display["show_drillhole_labels"] is False
     assert bare_world.display["show_labels"] is False
 
-    r1 = tools.set_display(bare_world, show_drillhole_labels=True, show_labels=True)
+    r1 = tools.set_display(bare_world, show_drillhole_labels=True, show_labels=True, subsurface_open=True, ground_opacity=0.25)
     assert r1["ok"] is True
-    assert bare_world.state()["display"] == {
-        "show_drillholes": True,
-        "show_drillhole_labels": True,
-        "show_labels": True,
-    }
+    st = bare_world.state()["display"]
+    assert st["show_drillhole_labels"] is True
+    assert st["show_labels"] is True
+    assert st["subsurface_open"] is True
+    assert st["ground_opacity"] == pytest.approx(0.25)
 
-    r2 = tools.set_display(bare_world, show_drillhole_labels=False)
+    r2 = tools.set_display(bare_world, show_drillhole_labels=False, collapse_dashboard=True)
     assert r2["ok"] is True
     assert bare_world.state()["display"]["show_drillhole_labels"] is False
-    assert bare_world.state()["display"]["show_labels"] is True
+    assert bare_world.state()["display"]["collapse_dashboard"] is True
+
+    # Camera focus & inspect queues one-shot UI action consumed on next state()
+    assert tools.propose_water_pond(bare_world, x=120.0, y=120.0, width=50.0, length=40.0, kind="evap_pond")["ok"]
+    assert tools.confirm_build(bare_world)["ok"]
+    rc = tools.control_camera(bare_world, target="evap", zoom="close", inspect=True)
+    assert rc["ok"] is True
+    actions = bare_world.state()["ui_actions"]
+    assert len(actions) == 1
+    assert actions[0]["type"] == "camera"
+    assert actions[0]["inspect"] == {"type": "water_pond", "id": 1}
+    # Consumed after one state() read
+    assert bare_world.state()["ui_actions"] == []
 
 
