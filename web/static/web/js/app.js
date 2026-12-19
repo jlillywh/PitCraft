@@ -492,7 +492,7 @@ function buildLayout(layout) {
   for (const pit of pits) {
     g.add(outline(pit.rect, 0xf2b632));
     const [px, py, pw, pl] = pit.rect;
-    const name = pits.length > 1 ? `Pit ${pit.id}` : 'Pit';
+    const name = `Pit ${pit.id}`;
     const batter = pit.batter_angle_deg != null ? `, ${Number(pit.batter_angle_deg)}° batter` : '';
     const berm = pit.berm_width_m != null ? `, ${Number(pit.berm_width_m)} m berm` : '';
     const pitLabel = label(`${name} (${pw}×${pl} m, ${pit.depth} m deep${batter}${berm})`);
@@ -522,7 +522,7 @@ function buildLayout(layout) {
     const [dx, dy, dw, dl] = dump.rect;
     let text;
     if (isOre) {
-      const baseName = oreCount > 1 ? `Ore stockpile ${dump.id}` : 'Ore stockpile';
+      const baseName = `Ore stockpile ${dump.id}`;
       if (dump.tonnes > 0) {
         const gTxt = S.deposit === 'copper'
           ? `${Number(dump.cu_pct || 0).toFixed(2)}% Cu`
@@ -534,13 +534,13 @@ function buildLayout(layout) {
         text = baseName;
       }
     } else if (isPaf) {
-      const baseName = pafCount > 1 ? `PAF dump ${dump.id}` : 'PAF dump';
+      const baseName = `PAF dump ${dump.id}`;
       text = dump.tonnes > 0 ? `${baseName} (${fmt(dump.tonnes)} t PAF)` : baseName;
     } else if (isTopsoil) {
-      const baseName = topsoilCount > 1 ? `Topsoil pile ${dump.id}` : 'Topsoil pile';
+      const baseName = `Topsoil pile ${dump.id}`;
       text = dump.tonnes > 0 ? `${baseName} (${fmt(dump.tonnes)} t saved)` : baseName;
     } else {
-      text = wasteCount > 1 ? `Waste dump ${dump.id}` : 'Waste dump';
+      text = `Waste dump ${dump.id}`;
     }
     const dumpLabel = label(text);
     dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, heightAt(dx + dw / 2, dy) + 2));
@@ -2294,13 +2294,13 @@ function refreshAssignOptions() {
     ? pits.map((p) => `<option value="${p.id}">Pit ${p.id}</option>`).join('')
     : '<option value="">None</option>';
   selDump.innerHTML = wasteDumps.length
-    ? wasteDumps.map((d) => `<option value="${d.id}">Dump ${d.id}</option>`).join('')
+    ? wasteDumps.map((d) => `<option value="${d.id}">Waste dump ${d.id}</option>`).join('')
     : '<option value="">None</option>';
   selSp.innerHTML = '<option value="">None (waste only)</option>' +
-    orePads.map((d) => `<option value="${d.id}">Stockpile ${d.id}</option>`).join('');
+    orePads.map((d) => `<option value="${d.id}">Ore stockpile ${d.id}</option>`).join('');
   if (selPaf) {
     selPaf.innerHTML = '<option value="">None (co-dispose)</option>' +
-      pafDumps.map((d) => `<option value="${d.id}">PAF Dump ${d.id}</option>`).join('');
+      pafDumps.map((d) => `<option value="${d.id}">PAF dump ${d.id}</option>`).join('');
   }
 
   if (prevPit && [...selPit.options].some((o) => o.value === prevPit)) selPit.value = prevPit;
