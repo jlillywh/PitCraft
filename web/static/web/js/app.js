@@ -1881,10 +1881,15 @@ async function command(text) {
   try {
     const r = await post('/api/command', { text });
     if (r.reply) log(r.reply);
+    if (text.trim().toLowerCase() === 'confirm' && r.ok !== false && SINGLE_BUILD_TOOLS.has(S.tool)) {
+      setTool('orbit');
+    }
     if (r.reset) await loadFull();
     else pollNow();
+    return r;
   } catch (e) {
     log(`Error: ${e.message}`);
+    return { ok: false, reply: e.message };
   }
 }
 
@@ -1912,6 +1917,9 @@ async function say(text) {
     if (isAgent) {
       const usageLine = formatUsage(r.usage);
       if (usageLine) log(usageLine, 'usage');
+    }
+    if (text.trim().toLowerCase() === 'confirm' && r.ok !== false && SINGLE_BUILD_TOOLS.has(S.tool)) {
+      setTool('orbit');
     }
     if (r.reset) await loadFull();
     else pollNow();
@@ -2128,6 +2136,22 @@ $('btn-clear-clicks').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- graphical map toolbar
 const RECT_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'drill_grid', 'blast_strip']);
+const SINGLE_BUILD_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'road']);
+const TOOL_TITLES = {
+  orbit: 'Orbit',
+  drill: 'Drill Hole',
+  drill_grid: 'Drill Grid',
+  pit: 'Pit',
+  topsoil: 'Topsoil Pile',
+  dump: 'Waste Dump',
+  paf_dump: 'PAF Dump',
+  stockpile: 'Ore Stockpile',
+  plant: 'Processing Plant',
+  tsf: 'TSF (Tailings)',
+  road: 'Haul Road',
+  blast_strip: 'Blast Strip',
+  assign: 'Assign & Cutoff',
+};
 const TOOL_HINTS = {
   orbit: '',
   drill: 'Click anywhere on the map to drill an exploration hole. Right-drag to pan.',
@@ -2342,6 +2366,18 @@ function refreshAssignOptions() {
   }
 }
 
+function syncTopbarOffset() {
+  const bar = $('topbar');
+  if (!bar) return;
+  const bottom = Math.ceil(bar.getBoundingClientRect().bottom + 8);
+  document.documentElement.style.setProperty('--top-offset', `${bottom}px`);
+}
+syncTopbarOffset();
+window.addEventListener('resize', syncTopbarOffset);
+if (typeof ResizeObserver !== 'undefined' && $('topbar')) {
+  new ResizeObserver(syncTopbarOffset).observe($('topbar'));
+}
+
 function setTool(name) {
   S.tool = name;
   clearDragPreview();
@@ -2350,29 +2386,14 @@ function setTool(name) {
   document.body.classList.toggle('draw-mode', isDraw);
   controls.enableRotate = !isDraw;
 
-  function updatePitSlopePreview() {
-  const el = $('pit-slope-preview');
-  if (!el) return;
-  const bh = 5.0;
-  const batter = Math.min(90, Math.max(20, Number($('opt-pit-batter')?.value || 70)));
-  const berm = Math.max(0, Number($('opt-pit-berm')?.value || 4));
-  const sb = (Math.abs(batter - 90) < 1e-6 ? 0 : bh / Math.tan((batter * Math.PI) / 180)) + berm;
-  const osa = sb <= 1e-6 ? 90 : (Math.atan2(bh, sb) * 180) / Math.PI;
-  const risk = osa > 55 ? 'steep — collapse risk!' : (osa > 47 ? 'moderate — monitor' : 'stepped — stable');
-  el.textContent = `Overall slope: ${osa.toFixed(1)}° · ${sb.toFixed(1)} m/bench (${risk})`;
-  el.className = osa > 55 ? 'neg' : (osa > 47 ? 'warn' : 'pos');
-}
-$('opt-pit-batter')?.addEventListener('input', updatePitSlopePreview);
-$('opt-pit-berm')?.addEventListener('input', updatePitSlopePreview);
-$('opt-pit-depth')?.addEventListener('input', updatePitSlopePreview);
-updatePitSlopePreview();
-
-document.querySelectorAll('.tool-btn').forEach((btn) => {
+  document.querySelectorAll('.tool-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === name);
   });
   const opts = $('tool-options');
   if (opts) {
     opts.hidden = name === 'orbit';
+    const title = $('tool-opt-title');
+    if (title) title.textContent = TOOL_TITLES[name] || name;
     const hint = $('tool-hint');
     if (hint) hint.textContent = TOOL_HINTS[name] || '';
     opts.querySelectorAll('.opt-group').forEach((grp) => {
@@ -2444,6 +2465,7 @@ updatePitSlopePreview();
 document.querySelectorAll('.tool-btn').forEach((btn) => {
   btn.addEventListener('click', () => setTool(btn.dataset.tool));
 });
+$('btn-tool-close')?.addEventListener('click', () => setTool('orbit'));
 $('btn-road-finish')?.addEventListener('click', finishRoadDraft);
 $('btn-road-undo')?.addEventListener('click', () => { S.roadDraft.pop(); drawRoadDraft(); });
 $('btn-road-clear')?.addEventListener('click', clearRoadDraft);
