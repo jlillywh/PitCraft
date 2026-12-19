@@ -75,7 +75,7 @@ const S = {
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null,
-  simTime: 0, passTime: 30, running: false,
+  simTime: 0, passTime: 30, running: false, assigned: false,
   sub: {
     open: false,
     source: 'drilled',
@@ -1671,6 +1671,7 @@ function updateHud(state) {
   $('chk-seq-topsoil-strip')?.classList.toggle('done', Boolean(rd.topsoil_stripped));
   $('chk-seq-ob')?.classList.toggle('done', Boolean(rd.has_waste_dump && rd.waste_connected && rd.overburden_ready));
   $('chk-seq-assign')?.classList.toggle('done', Boolean(rd.assigned));
+  S.assigned = Boolean(rd.assigned);
   $('s-blasted-bank').textContent = `${fmt(s.blasted_in_place_m3 ?? 0)} m³`;
   $('s-blasted-loose').textContent = `${fmt(s.blasted_in_place_loose_m3 ?? 0)} m³`;
   $('s-explosives').textContent = `${fmt(s.explosives_kg ?? 0)} kg`;
@@ -1897,7 +1898,15 @@ $('cmd-form').addEventListener('submit', (e) => {
   if (text) say(text);
   $('cmd').value = '';
 });
-$('btn-play').addEventListener('click', () => command($('btn-play').textContent === 'Start' ? 'start' : 'pause'));
+$('btn-play').addEventListener('click', () => {
+  const starting = $('btn-play').textContent === 'Start';
+  if (starting && !S.assigned) {
+    setTool('assign');
+    log('No excavator/trucks assigned yet. Click Assign in the Assign & Cutoff panel (all built destinations are pre-selected), then click Start.');
+    return;
+  }
+  command(starting ? 'start' : 'pause');
+});
 $('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
 $('sel-deposit')?.addEventListener('change', (e) => command(`deposit ${e.target.value}`));
 $('sel-terrain')?.addEventListener('change', (e) => command(e.target.value === 'sample' ? 'dem sample' : 'dem flat'));
@@ -2297,7 +2306,11 @@ function refreshAssignOptions() {
   if (prevPit && [...selPit.options].some((o) => o.value === prevPit)) selPit.value = prevPit;
   if (prevDump && [...selDump.options].some((o) => o.value === prevDump)) selDump.value = prevDump;
   if (prevSp && [...selSp.options].some((o) => o.value === prevSp)) selSp.value = prevSp;
-  if (selPaf && prevPaf && [...selPaf.options].some((o) => o.value === prevPaf)) selPaf.value = prevPaf;
+  else if (orePads.length) selSp.value = String(orePads[0].id);
+  if (selPaf) {
+    if (prevPaf && [...selPaf.options].some((o) => o.value === prevPaf)) selPaf.value = prevPaf;
+    else if (pafDumps.length) selPaf.value = String(pafDumps[0].id);
+  }
 }
 
 function setTool(name) {
