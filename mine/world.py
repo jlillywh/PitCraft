@@ -26,6 +26,11 @@ class World:
         self.lock = threading.RLock()
         self.overrides: dict = {}
         self.scenario = 0
+        self.display: dict[str, bool] = {
+            "show_drillholes": True,
+            "show_drillhole_labels": False,
+            "show_labels": False,
+        }
         self.reset()
 
     @property
@@ -101,6 +106,7 @@ class World:
             scenario=self.scenario,
             pending=self.pending,
             clicks=[list(p) for p in self.clicks],
+            display=dict(self.display),
         )
         return snap
 

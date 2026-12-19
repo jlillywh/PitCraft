@@ -2048,6 +2048,11 @@ function hitTestComponent(x, y) {
   for (const pm of (layout.pumps || [])) {
     if (Math.hypot(x - pm.x, y - pm.y) <= 9) return { type: 'pump', id: pm.id, item: pm };
   }
+  if (S.showDrillholes) {
+    for (const dh of (layout.drillholes || [])) {
+      if (Math.hypot(x - dh.x, y - dh.y) <= 7) return { type: 'drillhole', id: dh.id, item: dh };
+    }
+  }
   // Linear conveyance (within 6 m)
   for (const p of (layout.water_pipes || [])) {
     if (ptToPolylineDist(x, y, p.points) <= 6) return { type: 'water_pipe', id: p.id, item: p };
@@ -2097,6 +2102,7 @@ function resolveHitItem(ref) {
     channel: layout.channels,
     water_pipe: layout.water_pipes,
     pump: layout.pumps,
+    drillhole: layout.drillholes,
     road: layout.roads,
     conveyor: layout.conveyors,
     pipeline: layout.pipelines,
@@ -2190,6 +2196,14 @@ function describeComponent(hit) {
     rows.push(['Location', `x ${Number(it.x).toFixed(0)} m, y ${Number(it.y).toFixed(0)} m`]);
     rows.push(['Capacity', `${fmt(it.capacity_m3_day ?? 3000)} m³/day`]);
     rows.push(['Role', 'Boosts pit dewatering & water pipe transfers']);
+  } else if (hit.type === 'drillhole') {
+    title = `Drillhole DH${it.id}`;
+    const unit = it.unit || S.gradeUnit || 'g/t';
+    rows.push(['Collar', `x ${Number(it.x).toFixed(0)} m, y ${Number(it.y).toFixed(0)} m (z ${Number(it.collar_z ?? 0).toFixed(1)} m)`]);
+    rows.push(['Depth', `${Number(it.depth_m ?? 50).toFixed(0)} m (${(it.intervals || []).length} assays)`]);
+    rows.push(['Peak Grade', `${Number(it.max_grade_gt ?? 0).toFixed(2)} ${unit}`]);
+    rows.push(['Avg Grade', `${Number(it.avg_grade_gt ?? 0).toFixed(2)} ${unit}`]);
+    rows.push(['Ore Intercepts', `${Number(it.ore_metres ?? 0).toFixed(0)} m ≥ cutoff`]);
   } else if (hit.type === 'road') {
     title = `Haul Road ${it.id}`;
     rows.push(['Length', `${fmt(it.length_m ?? 0)} m · Width ${Number(it.width ?? 14).toFixed(0)} m`]);
@@ -2527,6 +2541,23 @@ function updateHud(state) {
   if (chkAutoBlast && !autoBlastPending && typeof s.auto_blast === 'boolean') {
     chkAutoBlast.checked = s.auto_blast;
   }
+  if (state.display) {
+    const d = state.display;
+    if (typeof d.show_drillholes === 'boolean' && d.show_drillholes !== S.showDrillholes) {
+      S.showDrillholes = d.show_drillholes;
+      S.drillholesKey = '';
+      if ($('chk-drillholes')) $('chk-drillholes').checked = d.show_drillholes;
+      updateDrillholes(S.lastLayout?.drillholes || []);
+    }
+    if (typeof d.show_drillhole_labels === 'boolean') {
+      document.body.classList.toggle('hide-dh-labels', !d.show_drillhole_labels);
+      if ($('chk-dh-labels')) $('chk-dh-labels').checked = d.show_drillhole_labels;
+    }
+    if (typeof d.show_labels === 'boolean') {
+      document.body.classList.toggle('hide-labels', !d.show_labels);
+      if ($('chk-labels')) $('chk-labels').checked = d.show_labels;
+    }
+  }
 
   if ($('s-truck-count')) $('s-truck-count').textContent = String(s.trucks ?? state.trucks.filter((t) => !t.retiring).length);
   const btnMinus = $('btn-truck-minus');
@@ -2671,12 +2702,21 @@ $('sel-deposit')?.addEventListener('change', (e) => command(`deposit ${e.target.
 $('sel-terrain')?.addEventListener('change', (e) => command(e.target.value === 'sample' ? 'dem sample' : 'dem flat'));
 $('btn-drill').addEventListener('click', () => command('drill'));
 $('chk-drillholes')?.addEventListener('change', (e) => {
-  S.showDrillholes = Boolean(e.target.checked);
+  const on = Boolean(e.target.checked);
+  S.showDrillholes = on;
   S.drillholesKey = '';
   updateDrillholes(S.lastLayout?.drillholes || []);
+  callTool('set_display', { show_drillholes: on });
+});
+$('chk-dh-labels')?.addEventListener('change', (e) => {
+  const on = Boolean(e.target.checked);
+  document.body.classList.toggle('hide-dh-labels', !on);
+  callTool('set_display', { show_drillhole_labels: on });
 });
 $('chk-labels')?.addEventListener('change', (e) => {
-  document.body.classList.toggle('hide-labels', !e.target.checked);
+  const on = Boolean(e.target.checked);
+  document.body.classList.toggle('hide-labels', !on);
+  callTool('set_display', { show_labels: on });
 });
 $('btn-corelog')?.addEventListener('click', () => setCoreLogOpen(!S.coreLogOpen));
 $('btn-corelog-close')?.addEventListener('click', () => setCoreLogOpen(false));

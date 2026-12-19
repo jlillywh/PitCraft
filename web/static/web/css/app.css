@@ -262,6 +262,8 @@ body.draw-mode #view { cursor: crosshair; }
 .label { color: #fff; font-size: 11px; font-weight: 600; text-shadow: 0 0 3px #000, 0 0 2px #000;
   pointer-events: none; }
 body.hide-labels .label-facility { display: none !important; }
+body.hide-dh-labels .label-dh,
+body.hide-dh-labels .label-ore { display: none !important; }
 .label-click { background: rgba(18, 22, 28, 0.78); border: 1px solid #4fc3f7; border-radius: 3px;
   padding: 0 4px; font-weight: 700; }
 .label-dh { background: rgba(18, 22, 28, 0.78); border: 1px solid #6b7c74; border-radius: 3px;

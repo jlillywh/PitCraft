@@ -296,3 +296,23 @@ def test_message_developer_tool_command_and_inbox_api(tmp_path, monkeypatch):
     assert ack["marked_read"] == 2
     assert c.get("/api/inbox?unread=1").json()["messages"] == []
 
+
+def test_set_display_tool_controls_drillhole_and_component_labels(bare_world):
+    assert bare_world.display["show_drillholes"] is True
+    assert bare_world.display["show_drillhole_labels"] is False
+    assert bare_world.display["show_labels"] is False
+
+    r1 = tools.set_display(bare_world, show_drillhole_labels=True, show_labels=True)
+    assert r1["ok"] is True
+    assert bare_world.state()["display"] == {
+        "show_drillholes": True,
+        "show_drillhole_labels": True,
+        "show_labels": True,
+    }
+
+    r2 = tools.set_display(bare_world, show_drillhole_labels=False)
+    assert r2["ok"] is True
+    assert bare_world.state()["display"]["show_drillhole_labels"] is False
+    assert bare_world.state()["display"]["show_labels"] is True
+
+

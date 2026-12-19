@@ -2516,6 +2516,31 @@ def message_developer(
     }
 
 
+def set_display(
+    world: World,
+    show_drillholes: bool | None = None,
+    show_drillhole_labels: bool | None = None,
+    show_labels: bool | None = None,
+) -> dict:
+    """Toggle 3D viewport display layers (drillhole sticks, drillhole labels, component labels)."""
+    if show_drillholes is None and show_drillhole_labels is None and show_labels is None:
+        return {"ok": False, "message": "Specify at least one display toggle (show_drillholes, show_drillhole_labels, or show_labels)."}
+    with world.lock:
+        if show_drillholes is not None:
+            world.display["show_drillholes"] = bool(show_drillholes)
+        if show_drillhole_labels is not None:
+            world.display["show_drillhole_labels"] = bool(show_drillhole_labels)
+        if show_labels is not None:
+            world.display["show_labels"] = bool(show_labels)
+        d = dict(world.display)
+    parts = [
+        f"drillholes {'ON' if d['show_drillholes'] else 'OFF'}",
+        f"drillhole labels {'ON' if d['show_drillhole_labels'] else 'OFF'}",
+        f"component labels {'ON' if d['show_labels'] else 'OFF'}",
+    ]
+    return {"ok": True, "message": "Display updated: " + ", ".join(parts) + ".", "display": d}
+
+
 # --- tool registry & JSON-schema specs for the Anthropic agent (Task 5) -----
 TOOLS: dict[str, Callable] = {
     "propose_pit": propose_pit,
@@ -2561,6 +2586,7 @@ TOOLS: dict[str, Callable] = {
     "exploration_summary": exploration_summary,
     "load_dem": load_dem,
     "set_deposit": set_deposit,
+    "set_display": set_display,
     "message_developer": message_developer,
 }
 
@@ -3195,6 +3221,19 @@ TOOL_SPECS: list[dict] = [
                 "rainfall_mm_day": {"type": "number"},
                 "evaporation_mm_day": {"type": "number"},
                 "zero_discharge": {"type": "boolean"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "set_display",
+        "description": "Show or hide 3D viewport layers: drillhole sticks (show_drillholes), drillhole assay labels (show_drillhole_labels), and component/facility labels (show_labels).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "show_drillholes": {"type": "boolean"},
+                "show_drillhole_labels": {"type": "boolean"},
+                "show_labels": {"type": "boolean"},
             },
             "required": [],
         },
