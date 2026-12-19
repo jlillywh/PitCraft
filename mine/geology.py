@@ -26,6 +26,70 @@ DOMAIN_SULFIDE = 3
 
 DOMAIN_NAMES: tuple[str, ...] = ("overburden", "oxide", "transition", "sulfide")
 
+# Educational geological strata descriptions keyed by (deposit, domain)
+STRATA_INFO: dict[str, dict[str, dict]] = {
+    "gold": {
+        "overburden": {"code": "OVB", "lithology": "Alluvium & colluvium", "texture": "Unconsolidated soil, sand & gravel", "rqd_base": 30},
+        "oxide": {"code": "OXD", "lithology": "Oxidized saprolite", "texture": "Limonite-stained clay & weathered host rock; free-milling gold", "rqd_base": 54},
+        "transition": {"code": "TRN", "lithology": "Transition rock", "texture": "Partially oxidized rock with minor fresh pyrite veinlets", "rqd_base": 70},
+        "sulfide": {"code": "SUL", "lithology": "Fresh pyritic host rock", "texture": "Competent quartz-veined bedrock with disseminated pyrite (PAF)", "rqd_base": 86},
+    },
+    "gold_copper": {
+        "overburden": {"code": "OVB", "lithology": "Alluvium & colluvium", "texture": "Unconsolidated valley fill & weathered regolith", "rqd_base": 30},
+        "oxide": {"code": "OXD", "lithology": "Oxide gold cap", "texture": "Iron-oxide gossan & weathered porphyry with malachite stains", "rqd_base": 55},
+        "transition": {"code": "TRN", "lithology": "Supergene transition", "texture": "Mixed oxides with secondary chalcocite & covellite enrichment", "rqd_base": 72},
+        "sulfide": {"code": "SUL", "lithology": "Hypogene Au-Cu porphyry", "texture": "Fresh intrusive stockwork with chalcopyrite + pyrite (PAF)", "rqd_base": 88},
+    },
+    "copper": {
+        "overburden": {"code": "OVB", "lithology": "Alluvium & leached cap", "texture": "Barren weathered cover & leached iron-oxide cap", "rqd_base": 32},
+        "oxide": {"code": "OXD", "lithology": "Oxide copper blanket", "texture": "Green malachite & chrysocolla fractures in weathered rock", "rqd_base": 56},
+        "transition": {"code": "TRN", "lithology": "Supergene enriched zone", "texture": "Chalcocite-coated fractures & transitional porphyry", "rqd_base": 73},
+        "sulfide": {"code": "SUL", "lithology": "Primary Cu porphyry", "texture": "Competent intrusive with chalcopyrite-pyrite stockwork (PAF)", "rqd_base": 88},
+    },
+    "iron": {
+        "overburden": {"code": "OVB", "lithology": "Lateritic canga & soil", "texture": "Weathered iron-rich duricrust & loose gravel cover", "rqd_base": 38},
+        "oxide": {"code": "OXD", "lithology": "Supergene hematite beds", "texture": "Red-brown friable martite-goethite banded ironstone", "rqd_base": 66},
+        "transition": {"code": "TRN", "lithology": "Martite-hematite BIF", "texture": "Interbedded silica & hematitic banded iron formation", "rqd_base": 78},
+        "sulfide": {"code": "SUL", "lithology": "Primary magnetite BIF", "texture": "Dense dark-grey banded magnetite-chert bedrock (NAF)", "rqd_base": 90},
+    },
+}
+
+
+def describe_strata_interval(
+    deposit: str,
+    domain: str,
+    grade_val: float,
+    cutoff_val: float,
+    paf: bool,
+    depth_m: float,
+) -> dict:
+    """Return educational lithology, alteration halo, and geotechnical RQD for a drill interval."""
+    dep_map = STRATA_INFO.get(deposit, STRATA_INFO["gold"])
+    meta = dep_map.get(domain, dep_map["overburden"])
+
+    ratio = (float(grade_val) / max(float(cutoff_val), 1e-6)) if cutoff_val > 0 else 0.0
+    if domain == "overburden":
+        alteration = "Unaltered surficial cover"
+    elif ratio >= 2.2:
+        alteration = "Intense mineralized core / rich veining" if deposit != "iron" else "High-grade direct-shipping ironstone"
+    elif ratio >= 1.0:
+        alteration = "Ore-grade stockwork / mineralization" if deposit != "iron" else "Ore-grade banded ironstone"
+    elif ratio >= 0.45:
+        alteration = "Proximal alteration halo (ore nearby)"
+    else:
+        alteration = "Weakly altered barren host"
+
+    # Slight deterministic RQD increase with depth inside each domain
+    rqd = int(min(96, max(15, round(meta["rqd_base"] + min(depth_m * 0.12, 8.0)))))
+    return {
+        "rock_code": meta["code"],
+        "lithology": meta["lithology"],
+        "texture": meta["texture"],
+        "alteration": alteration,
+        "rqd_pct": rqd,
+        "geochem": "PAF" if paf else "NAF",
+    }
+
 DEPOSIT_PRESETS: dict[str, dict] = {
     "gold": {
         "label": "Gold (Au)",
@@ -140,6 +204,34 @@ class Drillhole:
             if float(iv["grade_gt"]) >= c - EPS
         )
 
+    def strata_summary(self) -> list[dict]:
+        """Merge contiguous intervals with the same domain into stratigraphic layers."""
+        layers: list[dict] = []
+        for iv in self.intervals:
+            dom = str(iv.get("domain", "overburden"))
+            lith = str(iv.get("lithology", dom))
+            code = str(iv.get("rock_code", dom[:3].upper()))
+            paf = bool(iv.get("paf", False))
+            f0 = float(iv["from_m"])
+            f1 = float(iv["to_m"])
+            if layers and layers[-1]["domain"] == dom and abs(layers[-1]["to_m"] - f0) < 1e-3:
+                layers[-1]["to_m"] = round(f1, 2)
+                layers[-1]["thickness_m"] = round(layers[-1]["to_m"] - layers[-1]["from_m"], 2)
+                layers[-1]["paf"] = layers[-1]["paf"] or paf
+            else:
+                layers.append(
+                    {
+                        "domain": dom,
+                        "rock_code": code,
+                        "lithology": lith,
+                        "from_m": round(f0, 2),
+                        "to_m": round(f1, 2),
+                        "thickness_m": round(f1 - f0, 2),
+                        "paf": paf,
+                    }
+                )
+        return layers
+
     def to_dict(self, cutoff_gt: float = 0.8) -> dict:
         return {
             "id": self.id,
@@ -155,6 +247,7 @@ class Drillhole:
             "max_fe_pct": round(self.max_fe_pct, 2),
             "has_paf": self.has_paf,
             "ore_metres": round(self.ore_metres(cutoff_gt), 2),
+            "strata": self.strata_summary(),
             "intervals": [dict(iv) for iv in self.intervals],
         }
 
@@ -450,11 +543,18 @@ class BlockModel:
 
         intervals: list[dict] = []
         d0 = 0.0
+        default_co = float(self.preset["default_cutoff"])
         while d0 < df - EPS:
             d1 = min(d0 + step, df)
-            z_mid = self.ground_elevation_m - 0.5 * (d0 + d1)
+            d_mid = 0.5 * (d0 + d1)
+            z_mid = self.ground_elevation_m - d_mid
             el = self.element_grades_at(xf, yf, z_mid)
             primary_val = el[self.primary_element]
+            dom = self.domain_at(xf, yf, z_mid)
+            paf = self.is_paf_at(xf, yf, z_mid)
+            strata = describe_strata_interval(
+                self.deposit, dom, primary_val, default_co, paf, d_mid
+            )
             intervals.append(
                 {
                     "from_m": round(d0, 2),
@@ -464,8 +564,9 @@ class BlockModel:
                     "au_gt": round(el["Au"], 3),
                     "cu_pct": round(el["Cu"], 3),
                     "fe_pct": round(el["Fe"], 2),
-                    "domain": self.domain_at(xf, yf, z_mid),
-                    "paf": self.is_paf_at(xf, yf, z_mid),
+                    "domain": dom,
+                    "paf": paf,
+                    **strata,
                 }
             )
             d0 = d1

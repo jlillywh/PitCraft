@@ -1265,10 +1265,18 @@ def drill(world: World, x: float, y: float, depth_m: float | None = None) -> dic
             return {"ok": False, "message": str(e)}
         cutoff = world.sim.cutoff_grade_gt
         data = dh.to_dict(cutoff_gt=cutoff)
+        strata = data.get("strata") or []
+        strata_str = " -> ".join(
+            f"{s['from_m']:g}-{s['to_m']:g}m {s['lithology']}{' [PAF]' if s['paf'] else ''}"
+            for s in strata
+        )
 
+    msg = _format_hole_line(dh, cutoff) + "."
+    if strata_str:
+        msg += f" Strata: {strata_str}."
     return {
         "ok": True,
-        "message": _format_hole_line(dh, cutoff) + ".",
+        "message": msg,
         "drillhole": data,
     }
 

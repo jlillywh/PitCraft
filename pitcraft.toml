@@ -75,6 +75,7 @@ interval_m = 5.0            # assay composite interval downhole
 max_depth_m = 100.0         # maximum allowed exploration hole depth
 default_grid_spacing_m = 40.0 # default hole spacing for drill_grid
 max_grid_holes = 25         # maximum holes drilled in a single drill_grid call
+min_holes_for_3d = 4        # minimum exploration drillholes required to build a 3D orebody model
 
 [plant]
 default_width_m = 60.0      # default processing plant east-west footprint

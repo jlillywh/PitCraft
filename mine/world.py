@@ -127,11 +127,11 @@ class World:
 
     def orebody(
         self,
-        source: str = "true",
+        source: str = "drilled",
         cutoff: float | None = None,
         include_mined: bool = False,
     ) -> dict:
-        """Return the 3D subsurface orebody payload (true block model or drillhole IDW)."""
+        """Return the 3D subsurface orebody payload (drillhole IDW by default, or true model)."""
         with self.lock:
             payload = build_orebody_payload(
                 self.sim,

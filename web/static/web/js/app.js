@@ -78,7 +78,8 @@ const S = {
   simTime: 0, passTime: 30, running: false,
   sub: {
     open: false,
-    source: 'true',
+    source: 'drilled',
+    minHoles: 4,
     mode: 'shell_blocks',
     colorBy: 'grade',
     cutoff: null,
@@ -100,6 +101,9 @@ const S = {
     lastDrillCount: -1,
     lastPitRemoved: -1,
   },
+  coreLogOpen: false,
+  selectedHoleId: null,
+  coreLogCount: -1,
 };
 const toV = (x, y, z) => new THREE.Vector3(x, z - S.zRef, -y);
 
@@ -1002,15 +1006,35 @@ function updateSubsurfaceLegend(data, cutoff, colorBy) {
 function updateSubsurfaceSummary(data, cutoff) {
   if (!data) return;
   const { grades, flags, block_tonnes: bt, primary_element: pe, deposit } = data;
+  const minH = Number(data.min_holes_for_3d || S.sub.minHoles || 4);
+  const nHoles = Number(data.drillhole_count || 0);
+  const isReady = Boolean(data.ready);
+
+  const clsEl = $('sub-class-label');
+  const badgeEl = $('sub-holes-badge');
+  const barEl = $('sub-holes-bar');
+  if (clsEl) clsEl.textContent = data.resource_class || (isReady ? 'Inferred' : 'Insufficient data');
+  if (badgeEl) {
+    badgeEl.textContent = data.source === 'true'
+      ? 'True deposit'
+      : `${nHoles} / ${minH} holes`;
+  }
+  if (barEl) {
+    const pct = data.source === 'true' ? 100 : Math.min(100, (nHoles / Math.max(1, minH)) * 100);
+    barEl.style.width = `${pct}%`;
+  }
+
   let blocks = 0;
   let gradeSum = 0;
   let pafBlocks = 0;
-  for (let i = 0; i < grades.length; i++) {
-    const g = grades[i];
-    if (g >= cutoff - 1e-6 && (flags[i] & 4)) {
-      blocks++;
-      gradeSum += g;
-      if (flags[i] & 2) pafBlocks++;
+  if (isReady) {
+    for (let i = 0; i < grades.length; i++) {
+      const g = grades[i];
+      if (g >= cutoff - 1e-6 && (flags[i] & 4)) {
+        blocks++;
+        gradeSum += g;
+        if (flags[i] & 2) pafBlocks++;
+      }
     }
   }
   const tonnes = blocks * bt;
@@ -1028,19 +1052,20 @@ function updateSubsurfaceSummary(data, cutoff) {
     }
   }
   const dec = pe === 'Fe' ? 1 : 2;
-  $('sub-tonnes').textContent = blocks ? `${fmt(tonnes)} t (${fmt(blocks)} blk)` : '0 t';
-  $('sub-grade').textContent = blocks ? `${avg.toFixed(dec)} ${data.unit}` : '–';
-  $('sub-metal').textContent = metalTxt;
-  $('sub-paf').textContent = blocks ? `${pafPct.toFixed(0)}%` : '–';
+  $('sub-tonnes').textContent = isReady ? (blocks ? `${fmt(tonnes)} t (${fmt(blocks)} blk)` : '0 t') : 'Needs drilling';
+  $('sub-grade').textContent = isReady && blocks ? `${avg.toFixed(dec)} ${data.unit}` : '–';
+  $('sub-metal').textContent = isReady ? metalTxt : '–';
+  $('sub-paf').textContent = isReady && blocks ? `${pafPct.toFixed(0)}%` : '–';
 
   const note = $('sub-note');
   if (note) {
-    if (data.source === 'drilled' && data.drillhole_count === 0) {
-      note.textContent = 'No drillholes yet. Drill exploration holes to build a 3D IDW estimate, or switch to True Model (X-Ray).';
+    if (data.source === 'drilled' && !isReady) {
+      const need = Math.max(1, minH - nHoles);
+      note.textContent = `Drill ${need} more exploration hole${need === 1 ? '' : 's'} (${nHoles}/${minH}) to triangulate and interpolate the 3D orebody model. Your downhole drill traces & strata are visible underground.`;
     } else if (data.source === 'drilled') {
-      note.textContent = `3D IDW estimate interpolated from ${data.drillhole_count} drillhole${data.drillhole_count === 1 ? '' : 's'}. Orbit freely below ground.`;
+      note.textContent = `3D IDW model built strictly from your ${nHoles} drillholes (${data.resource_class}). Drill infill holes to tighten the grade shells, or open Core Log to inspect rock strata.`;
     } else {
-      note.textContent = `${data.deposit_label} block model (${data.nx}×${data.ny}×${data.nz}). Orbit freely below ground or drag slices.`;
+      note.textContent = `Spoiler view: actual ${data.deposit_label} deposit (${data.nx}×${data.ny}×${data.nz}). Uncheck spoiler to return to your drillhole-interpolated 3D model.`;
     }
   }
 }
@@ -1068,20 +1093,23 @@ function rebuildSubsurfaceMeshes() {
     ? [0x2dd4bf, 0x0ea5e9]
     : (d.deposit === 'iron' ? [0xf97316, 0xdc2626] : [0xfacc15, 0xf97316]);
 
-  const iso = cutoff > 0 ? cutoff : Math.max(0.01, d.cutoff * 0.25);
-  if (mode === 'shell' || mode === 'shell_blocks') {
-    const outerOp = mode === 'shell' ? 0.38 : 0.22;
-    g.add(buildMarchingCubesShell(d, iso, shellHue[0], outerOp, planes));
-    if (mode === 'shell') {
-      const highIso = iso + 0.45 * Math.max(d.max_grade - iso, 0.1);
-      if (highIso < d.max_grade * 0.98) {
-        g.add(buildMarchingCubesShell(d, highIso, shellHue[1], 0.86, planes));
+  // Only render the 3D interpolated orebody once enough holes are drilled (or in spoiler mode)
+  if (d.ready) {
+    const iso = cutoff > 0 ? cutoff : Math.max(0.01, d.cutoff * 0.25);
+    if (mode === 'shell' || mode === 'shell_blocks') {
+      const outerOp = mode === 'shell' ? 0.38 : 0.22;
+      g.add(buildMarchingCubesShell(d, iso, shellHue[0], outerOp, planes));
+      if (mode === 'shell') {
+        const highIso = iso + 0.45 * Math.max(d.max_grade - iso, 0.1);
+        if (highIso < d.max_grade * 0.98) {
+          g.add(buildMarchingCubesShell(d, highIso, shellHue[1], 0.86, planes));
+        }
       }
     }
-  }
-  if (mode === 'blocks' || mode === 'shell_blocks') {
-    const blocksMesh = buildSubsurfaceBlocks(d, cutoff, colorBy, planes);
-    if (blocksMesh) g.add(blocksMesh);
+    if (mode === 'blocks' || mode === 'shell_blocks') {
+      const blocksMesh = buildSubsurfaceBlocks(d, cutoff, colorBy, planes);
+      if (blocksMesh) g.add(blocksMesh);
+    }
   }
   g.add(buildSubsurfaceBoxAndTraces(d, colorBy, cutoff, planes));
 
@@ -1089,6 +1117,148 @@ function rebuildSubsurfaceMeshes() {
   S.sub.group = g;
   updateSubsurfaceLegend(d, cutoff, colorBy);
   updateSubsurfaceSummary(d, cutoff);
+}
+
+// ---------------------------------------------------------------- geological core log & strata viewer
+function escHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function setCoreLogOpen(open) {
+  S.coreLogOpen = Boolean(open);
+  const panel = $('corelog-panel');
+  const btn = $('btn-corelog');
+  if (panel) panel.hidden = !S.coreLogOpen;
+  if (btn) btn.classList.toggle('active', S.coreLogOpen);
+  if (S.coreLogOpen) renderCoreLog();
+}
+
+function buildGeologistNotes(dh, cutoff) {
+  const intervals = Array.isArray(dh.intervals) ? dh.intervals : [];
+  const strata = Array.isArray(dh.strata) ? dh.strata : [];
+  const notes = [];
+
+  const sulf = strata.find((s) => s.domain === 'sulfide');
+  const ox = strata.find((s) => s.domain === 'oxide');
+  if (ox && sulf) {
+    notes.push(`Weathering contact: oxidized rock down to ${ox.to_m} m; fresh sulfide bedrock starts at ${sulf.from_m} m.`);
+  } else if (sulf) {
+    notes.push(`Fresh sulfide bedrock encountered from ${sulf.from_m} m to ${sulf.to_m} m.`);
+  }
+
+  const oreIvs = intervals.filter((iv) => Number(iv.grade_gt || 0) >= cutoff - 1e-6);
+  const haloIvs = intervals.filter((iv) => Number(iv.grade_gt || 0) >= cutoff * 0.45 && Number(iv.grade_gt || 0) < cutoff);
+  if (oreIvs.length) {
+    const oreDoms = [...new Set(oreIvs.map((iv) => iv.domain))];
+    const procHint = S.deposit === 'iron'
+      ? 'Beneficiation crush-screen feed.'
+      : (oreDoms.includes('sulfide')
+        ? (S.deposit === 'gold' ? 'CIL gold mill recommended for fresh sulfide ore.' : 'Flotation concentrator recommended for sulfide ore.')
+        : 'Oxide ore is amenable to low-cost Heap Leach or CIL.');
+    notes.push(`Ore intercept (${Number(dh.ore_metres || 0).toFixed(0)} m in ${oreDoms.join('/')}). ${procHint}`);
+  } else if (haloIvs.length) {
+    notes.push('Alteration halo detected (weakly elevated grade below cutoff) — drill step-out holes nearby to vector into the orebody core.');
+  } else {
+    notes.push('Barren host rock throughout this hole — step out across the map to locate mineralized zones.');
+  }
+
+  if (dh.has_paf) {
+    notes.push('PAF sulfide rock present: plan an engineered PAF Dump + ARD lime treatment if mining into the sulfide horizon.');
+  } else {
+    notes.push('All intersected rock is NAF (Non-Acid Forming).');
+  }
+  return notes.join(' ');
+}
+
+function renderCoreLog() {
+  const list = Array.isArray(S.lastLayout?.drillholes) ? S.lastLayout.drillholes : [];
+  const minH = Number(S.sub.minHoles || 4);
+  const n = list.length;
+
+  const btnCore = $('btn-corelog');
+  if (btnCore) btnCore.textContent = n ? `Core Log (${n})` : 'Core Log';
+  const btnSub = $('btn-subsurface');
+  if (btnSub) btnSub.textContent = n >= minH ? 'Subsurface 3D' : `Subsurface 3D (${n}/${minH})`;
+
+  const progTxt = $('core-progress-txt');
+  const progBar = $('core-progress-bar');
+  if (progTxt) progTxt.textContent = n >= minH ? `${n} holes (3D ready)` : `${n} / ${minH} holes`;
+  if (progBar) progBar.style.width = `${Math.min(100, (n / Math.max(1, minH)) * 100)}%`;
+
+  const sel = $('sel-core-hole');
+  if (!sel) return;
+  if (!n) {
+    sel.innerHTML = '<option value="">No holes drilled yet</option>';
+    if ($('core-meta')) $('core-meta').textContent = 'Use the Drill or Drill Grid tool on the left to log rock strata and assays.';
+    if ($('core-strata-layers')) $('core-strata-layers').innerHTML = '';
+    if ($('core-intervals')) $('core-intervals').innerHTML = '';
+    if ($('core-notes')) $('core-notes').textContent = `Geologists combine assays and rock strata from at least ${minH} exploration holes to construct a 3D orebody model.`;
+    return;
+  }
+
+  // Auto-select latest hole whenever a new hole is drilled
+  if (n !== S.coreLogCount || !list.some((d) => d.id === S.selectedHoleId)) {
+    S.selectedHoleId = list[list.length - 1].id;
+    S.coreLogCount = n;
+  }
+
+  sel.innerHTML = list.map((d) => {
+    const hit = Number(d.ore_metres || 0) > 0 ? '★ ' : '';
+    const paf = d.has_paf ? ' [PAF]' : '';
+    return `<option value="${d.id}">${hit}DH${d.id} (${d.x.toFixed(0)}, ${d.y.toFixed(0)}) · peak ${Number(d.max_grade_gt).toFixed(2)} ${d.unit}${paf}</option>`;
+  }).join('');
+  sel.value = String(S.selectedHoleId);
+
+  const dh = list.find((d) => d.id === S.selectedHoleId) || list[list.length - 1];
+  const cutoff = S.cutoffGrade;
+  const dec = dh.primary_element === 'Fe' ? 1 : 2;
+  if ($('core-meta')) {
+    $('core-meta').innerHTML =
+      `Collar <b>(${dh.x.toFixed(1)}, ${dh.y.toFixed(1)})</b>, elev <b>${dh.collar_z.toFixed(1)} m</b>, depth <b>${dh.depth_m.toFixed(0)} m</b> · ` +
+      `Ore: <b>${Number(dh.ore_metres || 0).toFixed(0)} m</b> (cutoff ${cutoff.toFixed(dec)} ${escHtml(dh.unit)})`;
+  }
+
+  const strata = Array.isArray(dh.strata) ? dh.strata : [];
+  const layersEl = $('core-strata-layers');
+  if (layersEl) {
+    layersEl.innerHTML = strata.map((s) =>
+      `<div class="core-layer dom-${escHtml(s.domain)}">` +
+      `<span class="core-layer-depth">${Number(s.from_m).toFixed(0)}–${Number(s.to_m).toFixed(0)} m</span>` +
+      `<span class="core-layer-name">${escHtml(s.lithology)}</span>` +
+      `<span class="geochem-tag ${s.paf ? 'geochem-PAF' : 'geochem-NAF'}">${s.paf ? 'PAF' : 'NAF'}</span>` +
+      `</div>`
+    ).join('');
+  }
+
+  const intervals = Array.isArray(dh.intervals) ? dh.intervals : [];
+  const maxBar = Math.max(cutoff * 2.5, Number(dh.max_grade_gt || 0), 0.1);
+  const ivEl = $('core-intervals');
+  if (ivEl) {
+    ivEl.innerHTML = intervals.map((iv) => {
+      const g = Number(iv.grade_gt || 0);
+      const isOre = g >= cutoff - 1e-6;
+      const pct = Math.min(100, Math.max(2, (g / maxBar) * 100));
+      const code = iv.rock_code || String(iv.domain || 'OVB').slice(0, 3).toUpperCase();
+      const tip = `${iv.lithology || iv.domain} — ${iv.texture || ''} (${iv.alteration || ''})`;
+      const rqd = iv.rqd_pct != null ? `RQD ${iv.rqd_pct}%` : '';
+      return `<div class="core-iv ${isOre ? 'is-ore' : ''}" title="${escHtml(tip)}">` +
+        `<span class="core-iv-depth">${Number(iv.from_m).toFixed(0)}–${Number(iv.to_m).toFixed(0)}m</span>` +
+        `<span class="rock-badge rock-${escHtml(code)}">${escHtml(code)}</span>` +
+        `<span class="core-grade-wrap"><span class="core-grade-bar-bg"><span class="core-grade-bar" style="width:${pct.toFixed(0)}%"></span></span>` +
+        `<span class="core-grade-num">${g.toFixed(dec)}</span></span>` +
+        `<span class="core-rqd">${escHtml(rqd)}</span>` +
+        `<span class="geochem-tag ${iv.paf ? 'geochem-PAF' : 'geochem-NAF'}">${iv.paf ? 'PAF' : 'NAF'}</span>` +
+        `</div>`;
+    }).join('');
+  }
+
+  if ($('core-notes')) {
+    $('core-notes').textContent = buildGeologistNotes(dh, cutoff);
+  }
 }
 
 async function fetchSubsurfaceOrebody({ preserveCutoff = false } = {}) {
@@ -1107,6 +1277,7 @@ async function fetchSubsurfaceOrebody({ preserveCutoff = false } = {}) {
     payload.flags = decodeUint8(payload.flags_b64);
     S.sub.data = payload;
     S.sub.lastDrillCount = payload.drillhole_count;
+    if (payload.min_holes_for_3d) S.sub.minHoles = Number(payload.min_holes_for_3d);
 
     // Configure slider ranges for the active deposit & map bounds
     const maxG = Math.max(payload.max_grade, payload.cutoff * 1.5, 0.5);
@@ -1157,6 +1328,7 @@ function updateLayout(layout) {
   if (!layout) return;
   S.lastLayout = layout;
   updateDrillholes(layout.drillholes);
+  renderCoreLog();
   const { drillholes: _dh, ...rest } = layout;
   const key = JSON.stringify(rest);
   if (key === S.layoutKey) return;
@@ -1609,10 +1781,17 @@ $('chk-drillholes')?.addEventListener('change', (e) => {
   S.drillholesKey = '';
   updateDrillholes(S.lastLayout?.drillholes || []);
 });
+$('btn-corelog')?.addEventListener('click', () => setCoreLogOpen(!S.coreLogOpen));
+$('btn-corelog-close')?.addEventListener('click', () => setCoreLogOpen(false));
+$('sel-core-hole')?.addEventListener('change', (e) => {
+  S.selectedHoleId = Number(e.target.value) || null;
+  renderCoreLog();
+});
+$('btn-core-open-3d')?.addEventListener('click', () => setSubsurfaceOpen(true));
 $('btn-subsurface')?.addEventListener('click', () => setSubsurfaceOpen(!S.sub.open));
 $('btn-sub-close')?.addEventListener('click', () => setSubsurfaceOpen(false));
-$('sel-sub-source')?.addEventListener('change', (e) => {
-  S.sub.source = e.target.value;
+$('chk-sub-spoiler')?.addEventListener('change', (e) => {
+  S.sub.source = e.target.checked ? 'true' : 'drilled';
   fetchSubsurfaceOrebody({ preserveCutoff: true });
 });
 $('sel-sub-mode')?.addEventListener('change', (e) => {
@@ -2296,6 +2475,10 @@ async function loadFull() {
   updateHud(full);
   S.simTime = full.time;
   S.sub.lastPitRemoved = Number(full.stats?.pit_removed_bank_m3 || 0);
+  // Reset spoiler mode on scenario reset so every new deposit starts drill-first
+  S.sub.source = 'drilled';
+  const chkSpoiler = $('chk-sub-spoiler');
+  if (chkSpoiler) chkSpoiler.checked = false;
   if (S.sub.open) {
     fetchSubsurfaceOrebody({ preserveCutoff: false });
   }

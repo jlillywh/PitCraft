@@ -24,8 +24,8 @@ def api_state(request):
 
 @require_GET
 def api_orebody(request):
-    """Subsurface 3D orebody grid (true block model or drillhole IDW estimate)."""
-    source = request.GET.get("source", "true")
+    """Subsurface 3D orebody grid (drillhole IDW by default, or true deposit spoiler)."""
+    source = request.GET.get("source", "drilled")
     raw_cutoff = request.GET.get("cutoff")
     cutoff = None
     if raw_cutoff not in (None, ""):

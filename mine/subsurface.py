@@ -182,11 +182,17 @@ def _effective_true_grade_grid(sim) -> np.ndarray:
 
 def build_orebody_payload(
     sim,
-    source: str = "true",
+    source: str = "drilled",
     cutoff: float | None = None,
     include_mined: bool = False,
+    min_holes: int | None = None,
 ) -> dict:
     """Build compact 3D subsurface orebody payload for browser Three.js visualization.
+
+    Defaults to ``source="drilled"`` (3D IDW estimated strictly from exploration drillholes),
+    gated by ``min_holes`` (from ``[drilling].min_holes_for_3d``, default 4). When fewer than
+    ``min_holes`` have been drilled, returns ``ready=False`` and zeroed grids so the viewer
+    shows only the underground drillhole sticks and strata until sufficient drilling is done.
 
     Returns grid metadata, in-place grade-tonnage resource summary, and base64-encoded
     flat typed arrays in C-order ``(nz, ny, nx)``:
@@ -194,14 +200,17 @@ def build_orebody_payload(
     - ``domain_b64``: ``uint8`` domain code (0=overburden, 1=oxide, 2=transition, 3=sulfide)
     - ``flags_b64``: ``uint8`` bitmask (`bit 0` = in-place unmined, `bit 1` = PAF, `bit 2` = drill-supported)
     """
-    src = str(source or "true").strip().lower()
+    src = str(source or "drilled").strip().lower()
     if src not in ("true", "drilled"):
-        raise ValueError(f"Unknown orebody source {source!r}; use 'true' or 'drilled'.")
+        raise ValueError(f"Unknown orebody source {source!r}; use 'drilled' or 'true'.")
 
     bm: BlockModel = sim.block_model
     terrain: Terrain = sim.terrain
     in_place = in_place_block_mask(bm, terrain)
     co = float(sim.cutoff_grade_gt if cutoff is None else cutoff)
+
+    cfg_dr = getattr(sim, "cfg", {}).get("drilling", {}) if hasattr(sim, "cfg") else {}
+    min_h = max(1, int(cfg_dr.get("min_holes_for_3d", 4) if min_holes is None else min_holes))
 
     dh_map = getattr(getattr(sim, "mine_layout", None), "drillholes", None)
     if isinstance(dh_map, dict):
@@ -211,15 +220,34 @@ def build_orebody_payload(
     else:
         drillholes = []
 
+    n_holes = len(drillholes)
     au_price_g = max(float(getattr(sim, "gold_price_usd_oz", 2600.0)) / 31.1034768, 1e-6)
     cu_price_t = float(getattr(sim, "copper_price_usd_t", 9000.0))
     cu_eq_factor = (cu_price_t * 0.01) / au_price_g if bm.deposit == "gold_copper" else 0.0
 
     if src == "drilled":
-        raw_grade, dom_grid, paf_grid, support = interpolate_drillholes_idw(
-            bm, drillholes, cu_eq_factor=cu_eq_factor
-        )
+        ready = n_holes >= min_h
+        holes_needed = max(0, min_h - n_holes)
+        if not ready:
+            raw_grade = np.zeros(bm.domains.shape, dtype=np.float32)
+            dom_grid = np.zeros(bm.domains.shape, dtype=np.uint8)
+            paf_grid = np.zeros(bm.domains.shape, dtype=np.uint8)
+            support = np.zeros(bm.domains.shape, dtype=bool)
+            resource_class = "Insufficient data"
+        else:
+            raw_grade, dom_grid, paf_grid, support = interpolate_drillholes_idw(
+                bm, drillholes, cu_eq_factor=cu_eq_factor
+            )
+            if n_holes >= 16:
+                resource_class = "Measured (dense grid)"
+            elif n_holes >= 9:
+                resource_class = "Indicated (infill drilling)"
+            else:
+                resource_class = "Inferred (early exploration)"
     else:
+        ready = True
+        holes_needed = 0
+        resource_class = "Ground truth (spoiler)"
         raw_grade = _effective_true_grade_grid(sim)
         dom_grid = bm.domains.astype(np.uint8)
         paf_grid = (
@@ -277,7 +305,11 @@ def build_orebody_payload(
         "unit": "g/t AuEq" if bm.deposit == "gold_copper" else bm.unit,
         "cutoff": round(co, 3),
         "max_grade": round(max_grade, 3),
-        "drillhole_count": len(drillholes),
+        "drillhole_count": n_holes,
+        "min_holes_for_3d": min_h,
+        "ready": bool(ready),
+        "holes_needed": holes_needed,
+        "resource_class": resource_class,
         "nx": bm.nx,
         "ny": bm.ny,
         "nz": bm.nz,

@@ -125,41 +125,114 @@ def test_http_api_orebody_and_state_secrecy(bare_client):
     assert "grades_gt" not in st
     assert "zones" not in st
 
-    # /api/orebody?source=true works
+    # Default /api/orebody is drill-first and gated until min_holes_for_3d (4) holes exist
+    r_def = c.get("/api/orebody")
+    assert r_def.status_code == 200
+    d0 = r_def.json()
+    assert d0["source"] == "drilled"
+    assert d0["min_holes_for_3d"] == 4
+    assert d0["ready"] is False
+    assert d0["holes_needed"] == 4
+    assert d0["resource_class"] == "Insufficient data"
+    assert d0["summary"]["in_place_blocks"] == 0
+
+    # Drilling 1..3 holes keeps the 3D model gated (teaches why sufficient drilling is needed)
+    z1 = world.sim.block_model.zones[0]
+    for dx, dy in [(0.0, 0.0), (25.0, 0.0), (0.0, 25.0)]:
+        r = tools.drill(world, x=z1.cx + dx, y=z1.cy + dy, depth_m=55.0)
+        assert r["ok"] is True
+        assert "Strata:" in r["message"]
+
+    d3 = c.get("/api/orebody?source=drilled").json()
+    assert d3["drillhole_count"] == 3
+    assert d3["ready"] is False
+    assert d3["holes_needed"] == 1
+    assert d3["summary"]["in_place_blocks"] == 0
+
+    # 4th hole unlocks the 3D IDW orebody model as Inferred
+    tools.drill(world, x=z1.cx - 25.0, y=z1.cy - 25.0, depth_m=55.0)
+    d4 = c.get("/api/orebody?source=drilled").json()
+    assert d4["drillhole_count"] == 4
+    assert d4["ready"] is True
+    assert d4["holes_needed"] == 0
+    assert "Inferred" in d4["resource_class"]
+    assert d4["summary"]["in_place_blocks"] > 0
+
+    # Infill drilling to >= 9 holes upgrades classification to Indicated
+    tools.drill_grid(
+        world,
+        x=max(10.0, z1.cx - 40.0),
+        y=max(10.0, z1.cy - 40.0),
+        width=80.0,
+        length=80.0,
+        spacing_m=40.0,
+        depth_m=55.0,
+    )
+    d_infill = c.get("/api/orebody?source=drilled").json()
+    assert d_infill["drillhole_count"] >= 9
+    assert "Indicated" in d_infill["resource_class"]
+
+    # Explicit spoiler mode (?source=true) still works for comparison
     r_true = c.get("/api/orebody?source=true")
     assert r_true.status_code == 200
     d_true = r_true.json()
     assert d_true["source"] == "true"
+    assert d_true["ready"] is True
     assert d_true["summary"]["in_place_blocks"] > 0
-
-    # /api/orebody?source=drilled returns 0 blocks before any drilling
-    r_d0 = c.get("/api/orebody?source=drilled")
-    assert r_d0.status_code == 200
-    d_d0 = r_d0.json()
-    assert d_d0["drillhole_count"] == 0
-    assert d_d0["summary"]["in_place_blocks"] == 0
-
-    # Drill one hole at Zone 1 and verify /api/orebody?source=drilled updates
-    z1 = world.sim.block_model.zones[0]
-    tools.drill(world, x=z1.cx, y=z1.cy, depth_m=55.0)
-    r_d1 = c.get("/api/orebody?source=drilled")
-    assert r_d1.status_code == 200
-    d_d1 = r_d1.json()
-    assert d_d1["drillhole_count"] == 1
-    assert d_d1["summary"]["in_place_blocks"] > 0
 
     # Bad query params return 400
     assert c.get("/api/orebody?source=bogus").status_code == 400
     assert c.get("/api/orebody?cutoff=notanumber").status_code == 400
 
 
+@pytest.mark.parametrize("deposit", list(DEPOSIT_PRESETS.keys()))
+def test_drillhole_strata_lithology_and_rqd_across_deposits(deposit):
+    cfg = merged(load_config(), {"scenario": {"start": "bare"}, "geology": {"deposit": deposit}})
+    world = World(cfg)
+    z1 = world.sim.block_model.zones[0]
+    res = tools.drill(world, x=z1.cx, y=z1.cy, depth_m=50.0)
+    assert res["ok"] is True
+    dh = res["drillhole"]
+
+    # Every 5 m interval includes educational strata / lithology / RQD / geochem metadata
+    assert len(dh["intervals"]) == 10
+    for iv in dh["intervals"]:
+        assert iv["rock_code"] in ("OVB", "OXD", "TRN", "SUL")
+        assert isinstance(iv["lithology"], str) and len(iv["lithology"]) > 3
+        assert isinstance(iv["alteration"], str) and len(iv["alteration"]) > 3
+        assert 15 <= iv["rqd_pct"] <= 96
+        assert iv["geochem"] in ("NAF", "PAF")
+        assert (iv["geochem"] == "PAF") == bool(iv["paf"])
+
+    # Contiguous strata summary spans 0 -> depth_m cleanly
+    strata = dh["strata"]
+    assert len(strata) >= 2
+    assert strata[0]["from_m"] == 0.0
+    assert strata[-1]["to_m"] == 50.0
+    for prev, nxt in zip(strata, strata[1:]):
+        assert prev["to_m"] == pytest.approx(nxt["from_m"])
+        assert prev["domain"] != nxt["domain"]
+
+    if deposit == "iron":
+        assert dh["has_paf"] is False
+    else:
+        assert dh["has_paf"] is True
+
+
 def test_browser_subsurface_ui_and_js_syntax(bare_client):
     c, _ = bare_client
     html = c.get("/").content.decode("utf-8")
     for elem_id in (
+        "btn-corelog",
+        "corelog-panel",
+        "sel-core-hole",
+        "core-strata-layers",
+        "core-intervals",
+        "core-notes",
         "btn-subsurface",
         "subsurface-panel",
-        "sel-sub-source",
+        "sub-readiness",
+        "chk-sub-spoiler",
         "sel-sub-mode",
         "sel-sub-color",
         "rng-sub-cutoff",
@@ -177,7 +250,9 @@ def test_browser_subsurface_ui_and_js_syntax(bare_client):
 
     css = APP_CSS.read_text(encoding="utf-8")
     assert "#subsurface-panel" in css
+    assert "#corelog-panel" in css
     assert "#btn-subsurface" in css
+    assert "#btn-corelog" in css
 
     js = APP_JS.read_text(encoding="utf-8")
     for token in (
@@ -188,6 +263,9 @@ def test_browser_subsurface_ui_and_js_syntax(bare_client):
         "buildMarchingCubesShell",
         "buildSubsurfaceBlocks",
         "setSubsurfaceOpen",
+        "renderCoreLog",
+        "buildGeologistNotes",
+        "setCoreLogOpen",
     ):
         assert token in js
 

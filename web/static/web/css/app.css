@@ -36,11 +36,55 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 #btn-play.running { background: #6b4f12; border-color: var(--accent); }
 #btn-drill { background: #1e4b5a; border-color: #4fc3f7; }
 #btn-drill:hover { background: #266074; }
+#btn-corelog { background: #1f4d3f; border-color: #34d399; }
+#btn-corelog:hover { background: #286351; }
+#btn-corelog.active { background: #0f766e; border-color: #99f6e4; color: #fff; font-weight: 600; }
 #btn-subsurface { background: #3b2a5a; border-color: #c084fc; }
 #btn-subsurface:hover { background: #4c3673; }
 #btn-subsurface.active { background: #6b21a8; border-color: #e9d5ff; color: #fff; font-weight: 600; }
 #btn-blast { background: #5a3418; border-color: #c97a3a; }
 #btn-blast:hover { background: #73421e; }
+
+#corelog-panel { top: 64px; left: 156px; width: 332px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 6px; z-index: 16; max-height: calc(100% - 290px); overflow-y: auto; }
+#corelog-panel[hidden] { display: none; }
+#btn-corelog-close { padding: 1px 7px; font-size: 14px; line-height: 1.1; }
+.core-meta { font-size: 11px; line-height: 1.35; }
+.core-progress, .sub-readiness { background: rgba(255,255,255,0.04); border: 1px solid var(--line);
+  border-radius: 5px; padding: 6px 8px; font-size: 11px; }
+.core-progress .bar, .sub-readiness .bar { margin: 4px 0 0; }
+.core-layers { display: flex; flex-direction: column; gap: 3px; }
+.core-layer { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 3px 6px;
+  border-radius: 4px; background: rgba(255,255,255,0.04); border-left: 4px solid #64748b; }
+.core-layer.dom-overburden { border-left-color: #a8a29e; }
+.core-layer.dom-oxide { border-left-color: #f59e0b; }
+.core-layer.dom-transition { border-left-color: #14b8a6; }
+.core-layer.dom-sulfide { border-left-color: #a855f7; }
+.core-layer-depth { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 58px; }
+.core-layer-name { flex: 1; color: var(--text); }
+.core-intervals { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px 0; }
+.core-iv { display: grid; grid-template-columns: 46px 34px 1fr 48px 34px; align-items: center; gap: 5px;
+  font-size: 11px; padding: 2px 3px; border-radius: 3px; }
+.core-iv.is-ore { background: rgba(242, 182, 50, 0.14); }
+.core-iv-depth { font-variant-numeric: tabular-nums; color: var(--muted); }
+.rock-badge { font-size: 10px; font-weight: 700; text-align: center; border-radius: 3px; padding: 0 3px; color: #111; }
+.rock-OVB { background: #a8a29e; }
+.rock-OXD { background: #f59e0b; }
+.rock-TRN { background: #14b8a6; }
+.rock-SUL { background: #c084fc; }
+.core-grade-wrap { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.core-grade-bar-bg { flex: 1; height: 6px; background: #2a323d; border-radius: 3px; overflow: hidden; }
+.core-grade-bar { height: 100%; background: #64748b; }
+.core-iv.is-ore .core-grade-bar { background: var(--accent); }
+.core-grade-num { font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
+.core-rqd { font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; font-size: 10px; }
+.geochem-tag { font-size: 9px; font-weight: 700; text-align: center; border-radius: 3px; padding: 1px 3px; }
+.geochem-NAF { background: #14532d; color: #86efac; }
+.geochem-PAF { background: #6b21a8; color: #f3e8ff; }
+.core-notes { font-size: 11px; line-height: 1.4; background: rgba(52, 211, 153, 0.08);
+  border: 1px solid rgba(52, 211, 153, 0.28); border-radius: 5px; padding: 6px 8px; color: var(--text); }
+.spoiler-toggle { color: #fca5a5 !important; font-size: 11px; }
 
 #subsurface-panel { top: 64px; right: 285px; width: 258px; padding: 10px 12px;
   display: flex; flex-direction: column; gap: 6px; z-index: 15; max-height: calc(100% - 84px); overflow-y: auto; }

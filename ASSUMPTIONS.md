@@ -96,6 +96,7 @@ Keep the two in step.
 | drilling.max_depth_m | 100 m | Matches `geology.max_depth_m`. |
 | drilling.default_grid_spacing_m | 40 m | Typical starter exploration grid spacing over a target area. |
 | drilling.max_grid_holes | 25 | Caps a single `drill_grid` call so the map stays readable and fast. |
+| drilling.min_holes_for_3d | 4 | Minimum exploration drillholes required to interpolate a 3D subsurface orebody model (enough points to span a 3D volume; teaches why exploration drilling precedes resource modelling). |
 
 ## Processing plant
 | Key | Value | Reason |

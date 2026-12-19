@@ -33,7 +33,8 @@
     </label>
     <button id="btn-drill" type="button" title="Drill an exploration hole at the last clicked point">Drill</button>
     <label class="toggle" title="Show or hide 3D drillhole sticks and assay labels"><input id="chk-drillholes" type="checkbox" checked> Drillholes</label>
-    <button id="btn-subsurface" type="button" title="Visualize the 3D subsurface orebody in place (blocks, smooth grade shells, cross-sections)">Subsurface 3D</button>
+    <button id="btn-corelog" type="button" title="Inspect geological strata, rock quality (RQD), and downhole assays from your drillholes">Core Log</button>
+    <button id="btn-subsurface" type="button" title="Visualize the 3D subsurface orebody interpolated from your drillholes">Subsurface 3D</button>
     <button id="btn-blast" type="button" title="Blast the next shot of in-situ rock">Blast</button>
     <label class="toggle"><input id="chk-autoblast" type="checkbox" checked> Auto-blast</label>
     <label>Deposit
@@ -70,17 +71,36 @@
     </div>
   </section>
 
+  <section id="corelog-panel" class="panel" hidden aria-label="Geological Core Log and Strata">
+    <div class="sub-header">
+      <h2>Geological Core Log &amp; Strata</h2>
+      <button id="btn-corelog-close" type="button" title="Close core log">×</button>
+    </div>
+    <div class="sub-row">
+      <label for="sel-core-hole">Hole</label>
+      <select id="sel-core-hole"></select>
+    </div>
+    <div id="core-meta" class="core-meta muted">Drill an exploration hole to inspect rock strata and downhole assays.</div>
+    <div id="core-progress-box" class="core-progress">
+      <div class="sub-slider-head"><span>3D model readiness</span><span id="core-progress-txt">0 / 4 holes</span></div>
+      <div class="bar"><div id="core-progress-bar"></div></div>
+    </div>
+    <div id="core-strata-layers" class="core-layers"></div>
+    <div id="core-intervals" class="core-intervals"></div>
+    <div id="core-notes" class="core-notes muted"></div>
+    <div class="opt-actions">
+      <button id="btn-core-open-3d" type="button">Open Subsurface 3D</button>
+    </div>
+  </section>
+
   <section id="subsurface-panel" class="panel" hidden aria-label="Subsurface 3D Orebody Controls">
     <div class="sub-header">
       <h2>Subsurface 3D Orebody</h2>
       <button id="btn-sub-close" type="button" title="Close subsurface 3D view">×</button>
     </div>
-    <div class="sub-row">
-      <label for="sel-sub-source">Model</label>
-      <select id="sel-sub-source">
-        <option value="true" selected>True Model (X-Ray)</option>
-        <option value="drilled">Drilled Estimate (3D IDW)</option>
-      </select>
+    <div id="sub-readiness" class="sub-readiness">
+      <div class="sub-slider-head"><span id="sub-class-label">Resource class</span><span id="sub-holes-badge">0 / 4 holes</span></div>
+      <div class="bar"><div id="sub-holes-bar"></div></div>
     </div>
     <div class="sub-row">
       <label for="sel-sub-mode">Display</label>
@@ -94,7 +114,7 @@
       <label for="sel-sub-color">Color by</label>
       <select id="sel-sub-color">
         <option value="grade" selected>Grade</option>
-        <option value="domain">Ore Domain</option>
+        <option value="domain">Ore Domain / Strata</option>
         <option value="paf">PAF / NAF Geochem</option>
       </select>
     </div>
@@ -130,12 +150,16 @@
     </div>
     <div id="sub-legend"></div>
     <dl id="sub-summary">
-      <dt>In-place ore</dt><dd id="sub-tonnes">–</dd>
+      <dt>Est. in-place ore</dt><dd id="sub-tonnes">–</dd>
       <dt>Avg grade</dt><dd id="sub-grade">–</dd>
       <dt>Contained metal</dt><dd id="sub-metal">–</dd>
       <dt>PAF share</dt><dd id="sub-paf">–</dd>
     </dl>
     <div id="sub-note" class="muted"></div>
+    <hr class="opt-sep">
+    <div class="sub-checks">
+      <label class="toggle spoiler-toggle" title="Reveal the actual hidden deposit to compare against your drillhole-interpolated 3D model"><input id="chk-sub-spoiler" type="checkbox"> Compare vs. true deposit (spoiler)</label>
+    </div>
   </section>
 
   <aside id="toolbar" class="panel" aria-label="Map tools">
