@@ -14,7 +14,7 @@
     }
   </script>
 </head>
-<body>
+<body class="hide-labels">
   <div id="view"></div>
 
   <header id="topbar">
@@ -38,6 +38,7 @@
     </span>
     <button id="btn-drill" type="button" title="Drill an exploration hole at the last clicked point">Drill</button>
     <label class="toggle" title="Show or hide 3D drillhole sticks and assay labels"><input id="chk-drillholes" type="checkbox" checked> Drillholes</label>
+    <label class="toggle" title="Show or hide floating 3D component labels (hover or click any component to inspect)"><input id="chk-labels" type="checkbox"> Labels</label>
     <button id="btn-corelog" type="button" title="Inspect geological strata, rock quality (RQD), and downhole assays from your drillholes">Core Log</button>
     <button id="btn-subsurface" type="button" title="Visualize the 3D subsurface orebody interpolated from your drillholes">Subsurface 3D</button>
     <button id="btn-blast" type="button" title="Blast the next shot of in-situ rock">Blast</button>

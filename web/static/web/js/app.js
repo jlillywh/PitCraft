@@ -507,12 +507,12 @@ function buildLayout(layout) {
     const name = `Pit ${pit.id}`;
     const batter = pit.batter_angle_deg != null ? `, ${Number(pit.batter_angle_deg)}° batter` : '';
     const berm = pit.berm_width_m != null ? `, ${Number(pit.berm_width_m)} m berm` : '';
-    const pitLabel = label(`${name} (${pw}×${pl} m, ${pit.depth} m deep${batter}${berm})`);
+    const pitLabel = label(`${name} (${pw}×${pl} m, ${pit.depth} m deep${batter}${berm})`, 'label label-facility');
     pitLabel.position.copy(toV(px + pw / 2, py + pl + 6, heightAt(px + pw / 2, py + pl) + 2));
     g.add(pitLabel);
     if (pit.loading_point) {
       const [lx, ly] = pit.loading_point;
-      const loadLabel = label(pits.length > 1 ? `Loading ${pit.id}` : 'Loading point');
+      const loadLabel = label(pits.length > 1 ? `Loading ${pit.id}` : 'Loading point', 'label label-facility');
       loadLabel.position.copy(toV(lx + 8, ly - 10, heightAt(lx, ly) + 2));
       g.add(loadLabel);
     }
@@ -554,7 +554,7 @@ function buildLayout(layout) {
     } else {
       text = `Waste dump ${dump.id}`;
     }
-    const dumpLabel = label(text);
+    const dumpLabel = label(text, 'label label-facility');
     dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, heightAt(dx + dw / 2, dy) + 2));
     g.add(dumpLabel);
   }
@@ -636,7 +636,7 @@ function buildLayout(layout) {
       : (pl.cu_recovered_t > 0 && pl.gold_recovered_oz > 0
         ? `${fmt(pl.gold_recovered_oz, 1)} oz Au · ${fmt(pl.cu_recovered_t, 1)} t Cu`
         : (pl.cu_recovered_t > 0 ? `${fmt(pl.cu_recovered_t, 1)} t Cu` : `${fmt(pl.gold_recovered_oz, 1)} oz Au`));
-    const plLabel = label(`${pl.route_label || 'Plant'} ${pl.id} (${fmt(pl.throughput_tpd)} t/d · ${pl.state} · ${prodTxt})`);
+    const plLabel = label(`${pl.route_label || 'Plant'} ${pl.id} (${fmt(pl.throughput_tpd)} t/d · ${pl.state} · ${prodTxt})`, 'label label-facility');
     plLabel.position.copy(toV(px + pw / 2, py + plLen + 5, z0 + 15));
     g.add(plLabel);
   }
@@ -671,7 +671,8 @@ function buildLayout(layout) {
       g.add(pond);
     }
     const tsfLabel = label(
-      `TSF ${tsf.id} (${fmt(tsf.solids_t)} t · pond ${fmt(tsf.pond_volume_m3)} m³ · FB ${Number(tsf.freeboard_m).toFixed(1)} m)`
+      `TSF ${tsf.id} (${fmt(tsf.solids_t)} t · pond ${fmt(tsf.pond_volume_m3)} m³ · FB ${Number(tsf.freeboard_m).toFixed(1)} m)`,
+      'label label-facility'
     );
     tsfLabel.position.copy(toV(tx + tw / 2, ty + tl + 6, baseZ + h + 3));
     g.add(tsfLabel);
@@ -729,7 +730,7 @@ function buildLayout(layout) {
       S.conveyorBelts.push({ p1, p2, lumps });
     }
     const midPt = pts[Math.floor(pts.length / 2)];
-    const cvTag = label(`Conveyor ${cv.id} (${Math.round(cv.length_m || 0)} m)`);
+    const cvTag = label(`Conveyor ${cv.id} (${Math.round(cv.length_m || 0)} m)`, 'label label-facility');
     cvTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 6.0));
     g.add(cvTag);
   }
@@ -781,7 +782,7 @@ function buildLayout(layout) {
       }
     }
     const midPt = pts[Math.floor(pts.length / 2)];
-    const ppTag = label(`Slurry/Reclaim Pipe ${pp.id} (${Math.round(pp.length_m || 0)} m)`);
+    const ppTag = label(`Slurry/Reclaim Pipe ${pp.id} (${Math.round(pp.length_m || 0)} m)`, 'label label-facility');
     ppTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 4.0));
     g.add(ppTag);
   }
@@ -815,7 +816,7 @@ function buildLayout(layout) {
     surf.rotation.x = -Math.PI / 2;
     surf.position.copy(toV(wx + ww / 2, wy + wl / 2, waterZ + 0.1));
     g.add(surf);
-    const wpTag = label(`${wp.label} ${wp.id} (${fmt(wp.volume_m3)} / ${fmt(wp.capacity_m3)} m³)`);
+    const wpTag = label(`${wp.label} ${wp.id} (${fmt(wp.volume_m3)} / ${fmt(wp.capacity_m3)} m³)`, 'label label-facility');
     wpTag.position.copy(toV(wx + ww / 2, wy + wl + 5, baseZ + h + 2.5));
     g.add(wpTag);
   }
@@ -848,7 +849,7 @@ function buildLayout(layout) {
       g.add(grp);
     }
     const midPt = pts[Math.floor(pts.length / 2)];
-    const cTag = label(`${isDiv ? 'Diversion' : 'Drainage'} Ch. ${ch.id} (${Math.round(ch.length_m || 0)} m)`);
+    const cTag = label(`${isDiv ? 'Diversion' : 'Drainage'} Ch. ${ch.id} (${Math.round(ch.length_m || 0)} m)`, 'label label-facility');
     cTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 3.2));
     g.add(cTag);
   }
@@ -880,7 +881,7 @@ function buildLayout(layout) {
       g.add(grp);
     }
     const midPt = pts[Math.floor(pts.length / 2)];
-    const pTag = label(`Water Pipe ${wp.id} (${Math.round(wp.length_m || 0)} m)`);
+    const pTag = label(`Water Pipe ${wp.id} (${Math.round(wp.length_m || 0)} m)`, 'label label-facility');
     pTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 3.2));
     g.add(pTag);
   }
@@ -899,7 +900,7 @@ function buildLayout(layout) {
     motor.rotation.z = Math.PI / 2;
     motor.position.set(1.2, 2.0, 0);
     pg.add(motor);
-    const pmTag = label(`Pump ${pm.id} (${fmt(pm.capacity_m3_day)} m³/d)`);
+    const pmTag = label(`Pump ${pm.id} (${fmt(pm.capacity_m3_day)} m³/d)`, 'label label-facility');
     pmTag.position.set(0, 5.2, 0);
     pg.add(pmTag);
     g.add(pg);
@@ -2016,7 +2017,7 @@ function updatePitLakeVisual(s) {
   lake.rotation.x = -Math.PI / 2;
   lake.position.copy(toV(x + w / 2, y + l / 2, Number(elev)));
   g.add(lake);
-  const tag = label(`Pit Lake (${depth.toFixed(1)} m · ${fmt(s.pit_water_m3 ?? 0)} m³)`, 'label');
+  const tag = label(`Pit Lake (${depth.toFixed(1)} m · ${fmt(s.pit_water_m3 ?? 0)} m³)`, 'label label-facility');
   tag.position.copy(toV(x + w / 2, y + l / 2, Number(elev) + 2.5));
   g.add(tag);
   scene.add(g);
@@ -2663,6 +2664,9 @@ $('chk-drillholes')?.addEventListener('change', (e) => {
   S.showDrillholes = Boolean(e.target.checked);
   S.drillholesKey = '';
   updateDrillholes(S.lastLayout?.drillholes || []);
+});
+$('chk-labels')?.addEventListener('change', (e) => {
+  document.body.classList.toggle('hide-labels', !e.target.checked);
 });
 $('btn-corelog')?.addEventListener('click', () => setCoreLogOpen(!S.coreLogOpen));
 $('btn-corelog-close')?.addEventListener('click', () => setCoreLogOpen(false));
