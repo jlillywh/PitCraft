@@ -2376,10 +2376,15 @@ def describe_mine(world: World) -> dict:
             lines.append("Roads: none")
 
         if layout.conveyors:
-            cv_parts = [
-                f"conveyor {cid} (stockpile {c['stockpile_id']}->plant {c['plant_id']}, {c['length_m']:.0f} m)"
-                for cid, c in sorted(layout.conveyors.items())
-            ]
+            cv_parts = []
+            for cid in sorted(layout.conveyors):
+                ct = layout.conveyor_telemetry(cid, sim_time_s=float(sim.env.now))
+                cv_parts.append(
+                    f"conveyor {cid} (stockpile {ct['stockpile_id']}->plant {ct['plant_id']}, "
+                    f"{ct['length_m']:.0f} m, {ct['state']}, {ct['rate_tph']:.1f} t/h / "
+                    f"{ct['rate_tpd']:,.0f} t/d, util {ct['utilization_pct']:.0f}%, "
+                    f"{ct['ore_conveyed_t']:,.0f} t conveyed)"
+                )
             lines.append("Conveyors: " + "; ".join(cv_parts))
         if layout.pipelines:
             pp_parts = [

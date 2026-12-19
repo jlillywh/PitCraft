@@ -730,7 +730,10 @@ function buildLayout(layout) {
       S.conveyorBelts.push({ p1, p2, lumps });
     }
     const midPt = pts[Math.floor(pts.length / 2)];
-    const cvTag = label(`Conveyor ${cv.id} (${Math.round(cv.length_m || 0)} m)`, 'label label-facility');
+    const rateTxt = Number(cv.rate_tph ?? 0) > 0
+      ? `${fmt(cv.rate_tph, 1)} t/h · ${fmt(cv.utilization_pct ?? 0, 0)}%`
+      : String(cv.state || 'standby').replace(/_/g, ' ');
+    const cvTag = label(`Conveyor ${cv.id} (${Math.round(cv.length_m || 0)} m · ${rateTxt})`, 'label label-facility');
     cvTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 6.0));
     g.add(cvTag);
   }
@@ -2219,8 +2222,21 @@ function describeComponent(hit) {
     rows.push(['Active Fleet', `${s.trucks ?? 0} trucks`]);
   } else if (hit.type === 'conveyor') {
     title = `Ore Conveyor ${it.id}`;
+    const stText = String(it.state || (S.plantRunning ? 'running' : 'standby')).replace(/_/g, ' ');
+    const rateTph = Number(it.rate_tph ?? 0);
+    const rateTpd = Number(it.rate_tpd ?? 0);
+    const capTph = Number(it.capacity_tph ?? 0);
+    const util = Number(it.utilization_pct ?? 0);
+    const conveyed = Number(it.ore_conveyed_t ?? s.ore_processed_t ?? 0);
+    const bufH = Number(it.buffer_hours ?? 0);
+    rows.push(['Route', `Ore Stockpile ${it.stockpile_id ?? '?'} → Plant ${it.plant_id ?? '?'}`]);
     rows.push(['Length', `${fmt(it.length_m ?? 0)} m`]);
-    rows.push(['Status', S.plantRunning ? 'Running (feeding mill)' : 'Standby']);
+    rows.push(['Status', stText]);
+    rows.push(['Live Rate', `${fmt(rateTph, 1)} t/h (${fmt(rateTpd)} t/d)`]);
+    rows.push(['Capacity / Util', `${fmt(capTph, 1)} t/h · ${fmt(util, 1)}% util`]);
+    rows.push(['Total Conveyed', `${fmt(conveyed)} t`]);
+    rows.push(['Feed Buffer', `${fmt(it.stockpile_t ?? 0)} t (${bufH >= 24 ? `${(bufH / 24).toFixed(1)} d` : `${bufH.toFixed(1)} h`})`]);
+    rows.push(['Belt / Drive', `${Number(it.belt_speed_m_s ?? 0).toFixed(1)} m/s · ${fmt(it.power_kw ?? 0, 1)} kW`]);
   } else if (hit.type === 'pipeline') {
     title = `Slurry & Reclaim Pipeline ${it.id}`;
     rows.push(['Length', `${fmt(it.length_m ?? 0)} m`]);

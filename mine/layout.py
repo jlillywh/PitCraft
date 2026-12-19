@@ -372,7 +372,45 @@ class MineLayout:
                     best = cand
         return best
 
-    def to_dict(self, cutoff_gt: float = 0.8) -> dict:
+    def conveyor_telemetry(self, cid: int, sim_time_s: float = 0.0) -> dict:
+        """Compute live conveying telemetry for a conveyor linking an ore stockpile to a plant."""
+        c = dict(self.conveyors[cid])
+        pl = self.plants.get(int(c["plant_id"]))
+        sp = self.dumps.get(int(c["stockpile_id"]))
+        length_m = float(c.get("length_m", 0.0))
+        cap_tpd = float(pl.throughput_tpd) if pl is not None else 0.0
+        cap_tph = cap_tpd / 24.0
+        state = str(pl.state) if pl is not None else "standby"
+        running = state == "running" and pl is not None
+        rate_tpd = cap_tpd if running else 0.0
+        rate_tph = rate_tpd / 24.0
+        ore_conveyed_t = float(pl.ore_processed_t) if pl is not None else 0.0
+        active_s = float(pl.active_time_s) if pl is not None else 0.0
+        util_pct = min(100.0, (active_s / sim_time_s) * 100.0) if sim_time_s > 1e-6 else 0.0
+        sp_t = float(sp.placed_tonnes) if sp is not None else 0.0
+        feed_g = float(sp.avg_grade_gt) if sp is not None else 0.0
+        buf_h = (sp_t / cap_tph) if cap_tph > 1e-6 else 0.0
+        belt_speed = 2.2 if running else 0.0
+        power_kw = (rate_tph * length_m * 0.00045 + 15.0) if running else 0.0
+        c.update(
+            {
+                "state": state,
+                "rate_tph": round(rate_tph, 1),
+                "rate_tpd": round(rate_tpd, 1),
+                "capacity_tph": round(cap_tph, 1),
+                "capacity_tpd": round(cap_tpd, 1),
+                "ore_conveyed_t": round(ore_conveyed_t, 1),
+                "utilization_pct": round(util_pct, 1),
+                "stockpile_t": round(sp_t, 1),
+                "feed_grade_gt": round(feed_g, 3),
+                "buffer_hours": round(buf_h, 1),
+                "belt_speed_m_s": round(belt_speed, 1),
+                "power_kw": round(power_kw, 1),
+            }
+        )
+        return c
+
+    def to_dict(self, cutoff_gt: float = 0.8, sim_time_s: float = 0.0) -> dict:
         """Serializable layout lists for the browser."""
         return {
             "pits": [
@@ -427,7 +465,8 @@ class MineLayout:
                 wp.to_dict(wpid) for wpid, wp in sorted(self.water_ponds.items())
             ],
             "conveyors": [
-                dict(c) for _, c in sorted(self.conveyors.items())
+                self.conveyor_telemetry(cid, sim_time_s=sim_time_s)
+                for cid in sorted(self.conveyors)
             ],
             "pipelines": [
                 dict(p) for _, p in sorted(self.pipelines.items())

@@ -2117,7 +2117,10 @@ class MineSim:
 
     def layout(self) -> dict:
         """Built geometry (pits, dumps, roads, drillholes) for the browser."""
-        data = self.mine_layout.to_dict(cutoff_gt=self.cutoff_grade_gt)
+        data = self.mine_layout.to_dict(
+            cutoff_gt=self.cutoff_grade_gt,
+            sim_time_s=float(self.env.now),
+        )
         # Kept for Phase 1 compatibility (e.g. test_http_endpoints).
         data["route"] = self.route.to_list() if self.route is not None else []
         return data

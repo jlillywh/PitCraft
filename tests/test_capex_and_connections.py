@@ -166,6 +166,43 @@ def test_buy_truck_bucket_upgrade_plant_expansion_and_save_roundtrip(tmp_path):
     assert len(w2.layout.pipelines) == 1
 
 
+def test_conveyor_live_telemetry_in_layout_and_describe_mine():
+    w = World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    assert tools.propose_pit(w, cx=195.0, cy=185.0, width=80.0, length=80.0, depth=25.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_dump(w, x=340.0, y=260.0, width=80.0, length=80.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_stockpile(w, x=340.0, y=130.0, width=80.0, length=80.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_plant(w, x=200.0, y=290.0, width=60.0, length=40.0, route="cil", throughput_tpd=4800.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_tsf(w, x=40.0, y=260.0, width=100.0, length=80.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_haul_road(w, [[240.0, 185.0], [295.0, 185.0], [295.0, 300.0], [335.0, 300.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_haul_road(w, [[295.0, 185.0], [335.0, 170.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_conveyor(w)["ok"] and tools.confirm_build(w)["ok"]
+    assert tools.propose_pipeline(w)["ok"] and tools.confirm_build(w)["ok"]
+    assert tools.assign_excavator(w, 1, 1, stockpile_id=2)["ok"]
+
+    # Run 2 days so ore is stockpiled and conveyor feeds plant at 200 t/h (4,800 t/d)
+    w.advance(2 * 86400.0)
+    cv = w.sim.layout()["conveyors"][0]
+    assert cv["state"] == "running"
+    assert cv["rate_tpd"] == pytest.approx(4800.0)
+    assert cv["rate_tph"] == pytest.approx(200.0)
+    assert cv["utilization_pct"] > 0.0
+    assert cv["ore_conveyed_t"] > 0.0
+    assert cv["belt_speed_m_s"] > 0.0
+    assert cv["power_kw"] > 15.0
+
+    desc = tools.describe_mine(w)["message"]
+    assert "200.0 t/h" in desc
+    assert "4,800 t/d" in desc
+    assert "conveyed" in desc
+
+
 def test_browser_capex_and_conveyor_pipeline_ui(bare_client):
     c, _ = bare_client
     html = c.get("/").content.decode("utf-8")
