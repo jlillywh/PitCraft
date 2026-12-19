@@ -72,303 +72,351 @@
   </section>
 
   <section id="corelog-panel" class="panel" hidden aria-label="Geological Core Log and Strata">
-    <div class="sub-header">
+    <div class="panel-head sub-header">
       <h2>Geological Core Log &amp; Strata</h2>
-      <button id="btn-corelog-close" type="button" title="Close core log">×</button>
+      <div class="head-btns">
+        <button class="btn-collapse" type="button" data-collapse="corelog-panel" aria-expanded="true" title="Collapse or expand Core Log">▾</button>
+        <button id="btn-corelog-close" type="button" title="Close core log">×</button>
+      </div>
     </div>
-    <div class="sub-row">
-      <label for="sel-core-hole">Hole</label>
-      <select id="sel-core-hole"></select>
-    </div>
-    <div id="core-meta" class="core-meta muted">Drill an exploration hole to inspect rock strata and downhole assays.</div>
-    <div id="core-progress-box" class="core-progress">
-      <div class="sub-slider-head"><span>3D model readiness</span><span id="core-progress-txt">0 / 4 holes</span></div>
-      <div class="bar"><div id="core-progress-bar"></div></div>
-    </div>
-    <div id="core-strata-layers" class="core-layers"></div>
-    <div id="core-intervals" class="core-intervals"></div>
-    <div id="core-notes" class="core-notes muted"></div>
-    <div class="opt-actions">
-      <button id="btn-core-open-3d" type="button">Open Subsurface 3D</button>
+    <div class="panel-body">
+      <div class="sub-row">
+        <label for="sel-core-hole">Hole</label>
+        <select id="sel-core-hole"></select>
+      </div>
+      <div id="core-meta" class="core-meta muted">Drill an exploration hole to inspect rock strata and downhole assays.</div>
+      <div id="core-progress-box" class="core-progress">
+        <div class="sub-slider-head"><span>3D model readiness</span><span id="core-progress-txt">0 / 4 holes</span></div>
+        <div class="bar"><div id="core-progress-bar"></div></div>
+      </div>
+      <div id="core-strata-layers" class="core-layers"></div>
+      <div id="core-intervals" class="core-intervals"></div>
+      <div id="core-notes" class="core-notes muted"></div>
+      <div class="opt-actions">
+        <button id="btn-core-open-3d" type="button">Open Subsurface 3D</button>
+      </div>
     </div>
   </section>
 
   <section id="subsurface-panel" class="panel" hidden aria-label="Subsurface 3D Orebody Controls">
-    <div class="sub-header">
+    <div class="panel-head sub-header">
       <h2>Subsurface 3D Orebody</h2>
-      <button id="btn-sub-close" type="button" title="Close subsurface 3D view">×</button>
+      <div class="head-btns">
+        <button class="btn-collapse" type="button" data-collapse="subsurface-panel" aria-expanded="true" title="Collapse or expand Subsurface 3D">▾</button>
+        <button id="btn-sub-close" type="button" title="Close subsurface 3D view">×</button>
+      </div>
     </div>
-    <div id="sub-readiness" class="sub-readiness">
-      <div class="sub-slider-head"><span id="sub-class-label">Resource class</span><span id="sub-holes-badge">0 / 4 holes</span></div>
-      <div class="bar"><div id="sub-holes-bar"></div></div>
-    </div>
-    <div class="sub-row">
-      <label for="sel-sub-mode">Display</label>
-      <select id="sel-sub-mode">
-        <option value="shell_blocks" selected>Grade Shell + Blocks</option>
-        <option value="shell">Grade Shell (Smooth)</option>
-        <option value="blocks">Block Model (Voxels)</option>
-      </select>
-    </div>
-    <div class="sub-row">
-      <label for="sel-sub-color">Color by</label>
-      <select id="sel-sub-color">
-        <option value="grade" selected>Grade</option>
-        <option value="domain">Ore Domain / Strata</option>
-        <option value="paf">PAF / NAF Geochem</option>
-      </select>
-    </div>
-    <div class="sub-slider">
-      <div class="sub-slider-head"><span>Cutoff</span><span id="val-sub-cutoff">0.80 g/t</span></div>
-      <input id="rng-sub-cutoff" type="range" min="0" max="4" step="0.05" value="0.8">
-    </div>
-    <div class="sub-slider">
-      <div class="sub-slider-head"><span>Ground opacity</span><span id="val-sub-opacity">30%</span></div>
-      <input id="rng-sub-opacity" type="range" min="0.08" max="1" step="0.02" value="0.30">
-    </div>
-    <hr class="opt-sep">
-    <div class="sub-slider">
-      <div class="sub-slider-head"><span>E–W Slice (X)</span><span id="val-sub-sx">500 m</span></div>
-      <input id="rng-sub-slice-x" type="range" min="10" max="500" step="5" value="500">
-    </div>
-    <div class="sub-slider">
-      <div class="sub-slider-head"><span>N–S Slice (Y)</span><span id="val-sub-sy">400 m</span></div>
-      <input id="rng-sub-slice-y" type="range" min="10" max="400" step="5" value="400">
-    </div>
-    <div class="sub-slider">
-      <div class="sub-slider-head"><span>Depth Cut (Z)</span><span id="val-sub-sz">0 m</span></div>
-      <input id="rng-sub-slice-z" type="range" min="0" max="95" step="5" value="0">
-    </div>
-    <div class="sub-checks">
-      <label class="toggle"><input id="chk-sub-traces" type="checkbox" checked> Downhole traces</label>
-      <label class="toggle"><input id="chk-sub-wire" type="checkbox"> Ground wireframe</label>
-      <label class="toggle"><input id="chk-sub-mined" type="checkbox"> Include mined rock</label>
-    </div>
-    <div class="opt-actions">
-      <button id="btn-sub-refresh" type="button">Refresh</button>
-      <button id="btn-sub-reset" type="button">Reset slices</button>
-    </div>
-    <div id="sub-legend"></div>
-    <dl id="sub-summary">
-      <dt>Est. in-place ore</dt><dd id="sub-tonnes">–</dd>
-      <dt>Avg grade</dt><dd id="sub-grade">–</dd>
-      <dt>Contained metal</dt><dd id="sub-metal">–</dd>
-      <dt>PAF share</dt><dd id="sub-paf">–</dd>
-    </dl>
-    <div id="sub-note" class="muted"></div>
-    <hr class="opt-sep">
-    <div class="sub-checks">
-      <label class="toggle spoiler-toggle" title="Reveal the actual hidden deposit to compare against your drillhole-interpolated 3D model"><input id="chk-sub-spoiler" type="checkbox"> Compare vs. true deposit (spoiler)</label>
+    <div class="panel-body">
+      <div id="sub-readiness" class="sub-readiness">
+        <div class="sub-slider-head"><span id="sub-class-label">Resource class</span><span id="sub-holes-badge">0 / 4 holes</span></div>
+        <div class="bar"><div id="sub-holes-bar"></div></div>
+      </div>
+      <div class="sub-row">
+        <label for="sel-sub-mode">Display</label>
+        <select id="sel-sub-mode">
+          <option value="shell_blocks" selected>Grade Shell + Blocks</option>
+          <option value="shell">Grade Shell (Smooth)</option>
+          <option value="blocks">Block Model (Voxels)</option>
+        </select>
+      </div>
+      <div class="sub-row">
+        <label for="sel-sub-color">Color by</label>
+        <select id="sel-sub-color">
+          <option value="grade" selected>Grade</option>
+          <option value="domain">Ore Domain / Strata</option>
+          <option value="paf">PAF / NAF Geochem</option>
+        </select>
+      </div>
+      <div class="sub-slider">
+        <div class="sub-slider-head"><span>Cutoff</span><span id="val-sub-cutoff">0.80 g/t</span></div>
+        <input id="rng-sub-cutoff" type="range" min="0" max="4" step="0.05" value="0.8">
+      </div>
+      <div class="sub-slider">
+        <div class="sub-slider-head"><span>Ground opacity</span><span id="val-sub-opacity">30%</span></div>
+        <input id="rng-sub-opacity" type="range" min="0.08" max="1" step="0.02" value="0.30">
+      </div>
+      <hr class="opt-sep">
+      <div class="sub-slider">
+        <div class="sub-slider-head"><span>E–W Slice (X)</span><span id="val-sub-sx">500 m</span></div>
+        <input id="rng-sub-slice-x" type="range" min="10" max="500" step="5" value="500">
+      </div>
+      <div class="sub-slider">
+        <div class="sub-slider-head"><span>N–S Slice (Y)</span><span id="val-sub-sy">400 m</span></div>
+        <input id="rng-sub-slice-y" type="range" min="10" max="400" step="5" value="400">
+      </div>
+      <div class="sub-slider">
+        <div class="sub-slider-head"><span>Depth Cut (Z)</span><span id="val-sub-sz">0 m</span></div>
+        <input id="rng-sub-slice-z" type="range" min="0" max="95" step="5" value="0">
+      </div>
+      <div class="sub-checks">
+        <label class="toggle"><input id="chk-sub-traces" type="checkbox" checked> Downhole traces</label>
+        <label class="toggle"><input id="chk-sub-wire" type="checkbox"> Ground wireframe</label>
+        <label class="toggle"><input id="chk-sub-mined" type="checkbox"> Include mined rock</label>
+      </div>
+      <div class="opt-actions">
+        <button id="btn-sub-refresh" type="button">Refresh</button>
+        <button id="btn-sub-reset" type="button">Reset slices</button>
+      </div>
+      <div id="sub-legend"></div>
+      <dl id="sub-summary">
+        <dt>Est. in-place ore</dt><dd id="sub-tonnes">–</dd>
+        <dt>Avg grade</dt><dd id="sub-grade">–</dd>
+        <dt>Contained metal</dt><dd id="sub-metal">–</dd>
+        <dt>PAF share</dt><dd id="sub-paf">–</dd>
+      </dl>
+      <div id="sub-note" class="muted"></div>
+      <hr class="opt-sep">
+      <div class="sub-checks">
+        <label class="toggle spoiler-toggle" title="Reveal the actual hidden deposit to compare against your drillhole-interpolated 3D model"><input id="chk-sub-spoiler" type="checkbox"> Compare vs. true deposit (spoiler)</label>
+      </div>
     </div>
   </section>
 
   <aside id="toolbar" class="panel" aria-label="Map tools">
-    <h2>Tools</h2>
-    <button class="tool-btn active" data-tool="orbit" type="button" title="Orbit camera and drop P1-P10 markers (Esc)">Orbit</button>
-    <button class="tool-btn" data-tool="drill" type="button" title="Click on the map to drill an exploration hole">Drill</button>
-    <button class="tool-btn" data-tool="drill_grid" type="button" title="Drag a box on the map to drill a grid">Drill Grid</button>
-    <button class="tool-btn" data-tool="pit" type="button" title="Drag a rectangle on the map to propose a pit">Pit</button>
-    <button class="tool-btn" data-tool="topsoil" type="button" title="Drag a rectangle to propose an organic Topsoil Stockpile for reclamation">Topsoil Pile</button>
-    <button class="tool-btn" data-tool="dump" type="button" title="Drag a rectangle on the map to propose a waste dump">Waste Dump</button>
-    <button class="tool-btn" data-tool="paf_dump" type="button" title="Drag a rectangle to propose an engineered PAF (sulfide) waste dump">PAF Dump</button>
-    <button class="tool-btn" data-tool="stockpile" type="button" title="Drag a rectangle on the map to propose an ore stockpile">Ore Stockpile</button>
-    <button class="tool-btn" data-tool="plant" type="button" title="Drag a rectangle on the map to propose a processing plant">Plant</button>
-    <button class="tool-btn" data-tool="tsf" type="button" title="Drag a rectangle on the map to propose a Tailings Storage Facility">TSF (Tailings)</button>
-    <button class="tool-btn" data-tool="road" type="button" title="Click waypoints to draw a haul road (double-click or Enter to finish)">Haul Road</button>
-    <button class="tool-btn" data-tool="blast_strip" type="button" title="Drag a box inside a pit to blast a strip">Blast Strip</button>
-    <button class="tool-btn" data-tool="assign" type="button" title="Assign excavator and set ore cutoff grade">Assign &amp; Cutoff</button>
+    <div class="panel-head">
+      <h2>Tools</h2>
+      <button class="btn-collapse" type="button" data-collapse="toolbar" aria-expanded="true" title="Collapse or expand Tools">▾</button>
+    </div>
+    <div class="panel-body">
+      <button class="tool-btn active" data-tool="orbit" type="button" title="Orbit camera and drop P1-P10 markers (Esc)">Orbit</button>
+      <button class="tool-btn" data-tool="drill" type="button" title="Click on the map to drill an exploration hole">Drill</button>
+      <button class="tool-btn" data-tool="drill_grid" type="button" title="Drag a box on the map to drill a grid">Drill Grid</button>
+      <button class="tool-btn" data-tool="pit" type="button" title="Drag a rectangle on the map to propose a pit">Pit</button>
+      <button class="tool-btn" data-tool="topsoil" type="button" title="Drag a rectangle to propose an organic Topsoil Stockpile for reclamation">Topsoil Pile</button>
+      <button class="tool-btn" data-tool="dump" type="button" title="Drag a rectangle on the map to propose a waste dump">Waste Dump</button>
+      <button class="tool-btn" data-tool="paf_dump" type="button" title="Drag a rectangle to propose an engineered PAF (sulfide) waste dump">PAF Dump</button>
+      <button class="tool-btn" data-tool="stockpile" type="button" title="Drag a rectangle on the map to propose an ore stockpile">Ore Stockpile</button>
+      <button class="tool-btn" data-tool="plant" type="button" title="Drag a rectangle on the map to propose a processing plant">Plant</button>
+      <button class="tool-btn" data-tool="tsf" type="button" title="Drag a rectangle on the map to propose a Tailings Storage Facility">TSF (Tailings)</button>
+      <button class="tool-btn" data-tool="road" type="button" title="Click waypoints to draw a haul road (double-click or Enter to finish)">Haul Road</button>
+      <button class="tool-btn" data-tool="blast_strip" type="button" title="Drag a box inside a pit to blast a strip">Blast Strip</button>
+      <button class="tool-btn" data-tool="assign" type="button" title="Assign excavator and set ore cutoff grade">Assign &amp; Cutoff</button>
+    </div>
   </aside>
 
   <section id="tool-options" class="panel" hidden>
-    <div class="tool-opt-head">
+    <div class="panel-head tool-opt-head">
       <h2 id="tool-opt-title">Tool</h2>
-      <button id="btn-tool-close" type="button" title="Return to Orbit mode (Esc)">×</button>
-    </div>
-    <div id="tool-hint" class="muted"></div>
-    <div class="opt-group" data-for="drill" hidden>
-      <label>Depth (m) <input id="opt-drill-depth" type="number" value="50" min="5" max="100" step="5"></label>
-    </div>
-    <div class="opt-group" data-for="drill_grid" hidden>
-      <label>Spacing (m) <input id="opt-grid-spacing" type="number" value="40" min="10" max="200" step="5"></label>
-      <label>Depth (m) <input id="opt-grid-depth" type="number" value="50" min="5" max="100" step="5"></label>
-    </div>
-    <div class="opt-group" data-for="pit" hidden>
-      <label>Depth (m) <input id="opt-pit-depth" type="number" value="20" min="5" max="100" step="5"></label>
-      <label>Batter (°) <input id="opt-pit-batter" type="number" value="70" min="20" max="90" step="5"></label>
-      <label>Berm (m) <input id="opt-pit-berm" type="number" value="4" min="0" max="30" step="1"></label>
-      <div id="pit-slope-preview" class="muted">Overall slope: 40.7° · 5.8 m step/bench</div>
-    </div>
-    <div class="opt-group" data-for="dump stockpile paf_dump topsoil" hidden>
-      <label>Lift height (m) <input id="opt-pad-lift" type="number" value="10" min="1" max="50" step="1"></label>
-    </div>
-    <div class="opt-group" data-for="plant" hidden>
-      <label>Route
-        <select id="opt-plant-route">
-          <option value="cil">CIL Gold Mill</option>
-          <option value="heap_leach">Heap Leach</option>
-          <option value="flotation">Flotation</option>
-          <option value="beneficiation">Iron Benefic.</option>
-        </select>
-      </label>
-      <label>Rate (t/day) <input id="opt-plant-tpd" type="number" value="4000" min="100" max="50000" step="500"></label>
-      <label>Recovery (%) <input id="opt-plant-rec" type="number" value="92" min="10" max="100" step="1"></label>
-    </div>
-    <div class="opt-group" data-for="tsf" hidden>
-      <label>Dam height (m) <input id="opt-tsf-dam" type="number" value="15" min="3" max="60" step="1"></label>
-    </div>
-    <div class="opt-group" data-for="road" hidden>
-      <div class="muted" id="road-pts-count">0 waypoints</div>
-      <div class="opt-actions">
-        <button id="btn-road-finish" type="button">Finish</button>
-        <button id="btn-road-undo" type="button">Undo</button>
-        <button id="btn-road-clear" type="button">Clear</button>
+      <div class="head-btns">
+        <button class="btn-collapse" type="button" data-collapse="tool-options" aria-expanded="true" title="Collapse or expand tool options">▾</button>
+        <button id="btn-tool-close" type="button" title="Return to Orbit mode (Esc)">×</button>
       </div>
     </div>
-    <div class="opt-group" data-for="assign" hidden>
-      <label>Pit <select id="sel-assign-pit"></select></label>
-      <label>Waste dump <select id="sel-assign-dump"></select></label>
-      <label>Ore stockpile <select id="sel-assign-stockpile"></select></label>
-      <label>PAF dump <select id="sel-assign-paf"></select></label>
-      <div class="opt-actions">
-        <button id="btn-assign-go" type="button">Assign</button>
+    <div class="panel-body">
+      <div id="tool-hint" class="muted"></div>
+      <div class="opt-group" data-for="drill" hidden>
+        <label>Depth (m) <input id="opt-drill-depth" type="number" value="50" min="5" max="100" step="5"></label>
       </div>
-      <hr class="opt-sep">
-      <label><span id="lbl-cutoff">Cutoff (g/t)</span> <input id="opt-cutoff" type="number" value="0.8" min="0" max="100" step="0.1"></label>
-      <div class="opt-actions">
-        <button id="btn-cutoff-set" type="button">Set cutoff</button>
+      <div class="opt-group" data-for="drill_grid" hidden>
+        <label>Spacing (m) <input id="opt-grid-spacing" type="number" value="40" min="10" max="200" step="5"></label>
+        <label>Depth (m) <input id="opt-grid-depth" type="number" value="50" min="5" max="100" step="5"></label>
+      </div>
+      <div class="opt-group" data-for="pit" hidden>
+        <label>Depth (m) <input id="opt-pit-depth" type="number" value="20" min="5" max="100" step="5"></label>
+        <label>Batter (°) <input id="opt-pit-batter" type="number" value="70" min="20" max="90" step="5"></label>
+        <label>Berm (m) <input id="opt-pit-berm" type="number" value="4" min="0" max="30" step="1"></label>
+        <div id="pit-slope-preview" class="muted">Overall slope: 40.7° · 5.8 m step/bench</div>
+      </div>
+      <div class="opt-group" data-for="dump stockpile paf_dump topsoil" hidden>
+        <label>Lift height (m) <input id="opt-pad-lift" type="number" value="10" min="1" max="50" step="1"></label>
+      </div>
+      <div class="opt-group" data-for="plant" hidden>
+        <label>Route
+          <select id="opt-plant-route">
+            <option value="cil">CIL Gold Mill</option>
+            <option value="heap_leach">Heap Leach</option>
+            <option value="flotation">Flotation</option>
+            <option value="beneficiation">Iron Benefic.</option>
+          </select>
+        </label>
+        <label>Rate (t/day) <input id="opt-plant-tpd" type="number" value="4000" min="100" max="50000" step="500"></label>
+        <label>Recovery (%) <input id="opt-plant-rec" type="number" value="92" min="10" max="100" step="1"></label>
+      </div>
+      <div class="opt-group" data-for="tsf" hidden>
+        <label>Dam height (m) <input id="opt-tsf-dam" type="number" value="15" min="3" max="60" step="1"></label>
+      </div>
+      <div class="opt-group" data-for="road" hidden>
+        <div class="muted" id="road-pts-count">0 waypoints</div>
+        <div class="opt-actions">
+          <button id="btn-road-finish" type="button">Finish</button>
+          <button id="btn-road-undo" type="button">Undo</button>
+          <button id="btn-road-clear" type="button">Clear</button>
+        </div>
+      </div>
+      <div class="opt-group" data-for="assign" hidden>
+        <label>Pit <select id="sel-assign-pit"></select></label>
+        <label>Waste dump <select id="sel-assign-dump"></select></label>
+        <label>Ore stockpile <select id="sel-assign-stockpile"></select></label>
+        <label>PAF dump <select id="sel-assign-paf"></select></label>
+        <div class="opt-actions">
+          <button id="btn-assign-go" type="button">Assign</button>
+        </div>
+        <hr class="opt-sep">
+        <label><span id="lbl-cutoff">Cutoff (g/t)</span> <input id="opt-cutoff" type="number" value="0.8" min="0" max="100" step="0.1"></label>
+        <div class="opt-actions">
+          <button id="btn-cutoff-set" type="button">Set cutoff</button>
+        </div>
       </div>
     </div>
   </section>
 
   <aside id="stats" class="panel">
-    <h2>Budget &amp; Cashflow</h2>
-    <div id="finance-box">
-      <div class="fin-head">
-        <span class="muted">Cash balance</span>
-        <strong id="s-cash-balance">$25,000,000</strong>
-      </div>
-      <div class="bar fin-bar"><div id="s-budget-bar"></div></div>
-      <div class="fin-controls">
-        <label title="Total investor equity funding in millions (USD)">Investors ($M)
-          <input id="inp-budget-m" type="number" value="25" min="0" max="500" step="1">
-        </label>
-        <button id="btn-budget-set" type="button" title="Set starting investor budget">Set</button>
-        <button id="btn-invest-5m" type="button" title="Raise an additional $5M from investors">+$5M</button>
-      </div>
-      <svg id="cashflow-chart" viewBox="0 0 230 68" preserveAspectRatio="none" aria-label="Cash balance history"></svg>
-      <div class="fin-chart-labels">
-        <span id="cf-lbl-min">$0</span>
-        <span id="cf-lbl-status" class="muted">Seed funded</span>
-        <span id="cf-lbl-max">$25M</span>
-      </div>
+    <div class="panel-head">
+      <h2>Dashboard</h2>
+      <button class="btn-collapse" type="button" data-collapse="stats" aria-expanded="true" title="Collapse or expand Dashboard">▾</button>
     </div>
-    <dl>
-      <dt>Investor budget</dt><dd id="s-budget">$25,000,000</dd>
-      <dt>Drilling spend</dt><dd id="s-drill-cost">$0</dd>
-      <dt>CAPEX (builds)</dt><dd id="s-capex">$0</dd>
-      <dt>Project cashflow</dt><dd id="s-project-cf">$0</dd>
-    </dl>
-    <h2>Mine Sequence</h2>
-    <div id="readiness-box">
-      <ul id="readiness-list">
-        <li id="chk-seq-drill">1. Drill ≥ 4 holes (3D ore model)</li>
-        <li id="chk-seq-topsoil-fac">2. Pit + Topsoil Pile + Haul Road</li>
-        <li id="chk-seq-topsoil-strip">3. Strip topsoil (0.5 m, free-dig)</li>
-        <li id="chk-seq-ob">4. Waste Dump + Road → Free-Dig OB</li>
-        <li id="chk-seq-assign">5. Assign fleet &amp; mine bedrock</li>
-      </ul>
-      <div class="opt-actions">
-        <button id="btn-strip-topsoil" type="button" title="Strip 0.5 m organic topsoil from pit to connected Topsoil Pile ($0 explosives)">Strip Topsoil</button>
-        <button id="btn-strip-ob" type="button" title="Release Bench 1 overburden for free-digging to connected Waste Dump ($0 explosives)">Free-Dig OB</button>
-      </div>
+    <div class="panel-body">
+      <details open class="stats-sec">
+        <summary>Budget &amp; Cashflow</summary>
+        <div id="finance-box">
+          <div class="fin-head">
+            <span class="muted">Cash balance</span>
+            <strong id="s-cash-balance">$25,000,000</strong>
+          </div>
+          <div class="bar fin-bar"><div id="s-budget-bar"></div></div>
+          <div class="fin-controls">
+            <label title="Total investor equity funding in millions (USD)">Investors ($M)
+              <input id="inp-budget-m" type="number" value="25" min="0" max="500" step="1">
+            </label>
+            <button id="btn-budget-set" type="button" title="Set starting investor budget">Set</button>
+            <button id="btn-invest-5m" type="button" title="Raise an additional $5M from investors">+$5M</button>
+          </div>
+          <svg id="cashflow-chart" viewBox="0 0 230 68" preserveAspectRatio="none" aria-label="Cash balance history"></svg>
+          <div class="fin-chart-labels">
+            <span id="cf-lbl-min">$0</span>
+            <span id="cf-lbl-status" class="muted">Seed funded</span>
+            <span id="cf-lbl-max">$25M</span>
+          </div>
+        </div>
+        <dl>
+          <dt>Investor budget</dt><dd id="s-budget">$25,000,000</dd>
+          <dt>Drilling spend</dt><dd id="s-drill-cost">$0</dd>
+          <dt>CAPEX (builds)</dt><dd id="s-capex">$0</dd>
+          <dt>Project cashflow</dt><dd id="s-project-cf">$0</dd>
+        </dl>
+      </details>
+      <details open class="stats-sec">
+        <summary>Mine Sequence</summary>
+        <div id="readiness-box">
+          <ul id="readiness-list">
+            <li id="chk-seq-drill">1. Drill ≥ 4 holes (3D ore model)</li>
+            <li id="chk-seq-topsoil-fac">2. Pit + Topsoil Pile + Haul Road</li>
+            <li id="chk-seq-topsoil-strip">3. Strip topsoil (0.5 m, free-dig)</li>
+            <li id="chk-seq-ob">4. Waste Dump + Road → Free-Dig OB</li>
+            <li id="chk-seq-assign">5. Assign fleet &amp; mine bedrock</li>
+          </ul>
+          <div class="opt-actions">
+            <button id="btn-strip-topsoil" type="button" title="Strip 0.5 m organic topsoil from pit to connected Topsoil Pile ($0 explosives)">Strip Topsoil</button>
+            <button id="btn-strip-ob" type="button" title="Release Bench 1 overburden for free-digging to connected Waste Dump ($0 explosives)">Free-Dig OB</button>
+          </div>
+        </div>
+      </details>
+      <details open class="stats-sec">
+        <summary>Production</summary>
+        <dl>
+          <dt>Tonnes dug</dt><dd id="s-dug">0</dd>
+          <dt>Tonnes dumped</dt><dd id="s-dumped">0</dd>
+          <dt>On trucks</dt><dd id="s-ontruck">0</dd>
+          <dt>Loads</dt><dd id="s-loads">0</dd>
+          <dt>Productivity</dt><dd id="s-tph">0 t/h</dd>
+          <dt>Excavator utilisation</dt><dd id="s-util">0%</dd>
+          <dt>Queue per load</dt><dd id="s-queue">0 min</dd>
+        </dl>
+      </details>
+      <details open class="stats-sec">
+        <summary>Pit</summary>
+        <div class="bar"><div id="s-pitbar"></div></div>
+        <dl>
+          <dt>Progress</dt><dd id="s-pit">0%</dd>
+          <dt>Bench</dt><dd id="s-bench">1 / 1</dd>
+          <dt>Overall slope</dt><dd id="s-pit-slope">–</dd>
+          <dt>Wall stability</dt><dd id="s-pit-fos">–</dd>
+          <dt>Removed (bank)</dt><dd id="s-bank">0 m³</dd>
+          <dt>Topsoil saved</dt><dd id="s-topsoil-t">0 t</dd>
+          <dt>Free-dig OB</dt><dd id="s-freedig-m3">0 m³</dd>
+          <dt>Blasted (bank)</dt><dd id="s-blasted-bank">0 m³</dd>
+          <dt>Blasted (loose)</dt><dd id="s-blasted-loose">0 m³</dd>
+          <dt>Explosives</dt><dd id="s-explosives">0 kg</dd>
+          <dt>Dump (loose)</dt><dd id="s-dump">0 m³</dd>
+          <dt>Mass balance error</dt><dd id="s-mb">0 t</dd>
+        </dl>
+      </details>
+      <details open class="stats-sec">
+        <summary>Geology &amp; Ore</summary>
+        <dl>
+          <dt>Cutoff</dt><dd id="s-cutoff">0.8 g/t</dd>
+          <dt>Ore mined</dt><dd id="s-ore-dumped">0 t</dd>
+          <dt>Waste mined</dt><dd id="s-waste-dumped">0 t</dd>
+          <dt>Strip ratio</dt><dd id="s-strip">–</dd>
+          <dt>Ore grade</dt><dd id="s-ore-grade">0.00 g/t</dd>
+          <dt>Contained gold</dt><dd id="s-gold-oz">0.0 oz</dd>
+          <dt>Gold balance error</dt><dd id="s-gold-err">0 g</dd>
+        </dl>
+      </details>
+      <details open class="stats-sec">
+        <summary>Plant &amp; Economics</summary>
+        <dl>
+          <dt>Plant</dt><dd id="s-plant-state">none</dd>
+          <dt>Ore milled</dt><dd id="s-milled">0 t</dd>
+          <dt>Gold poured</dt><dd id="s-poured-oz">0.0 oz</dd>
+          <dt>Copper prod.</dt><dd id="s-cu-rec">0.0 t</dd>
+          <dt>Iron prod.</dt><dd id="s-fe-rec">0 t</dd>
+          <dt>Revenue</dt><dd id="s-revenue">$0</dd>
+          <dt>Mining &amp; haul</dt><dd id="s-mine-haul-cost">$0</dd>
+          <dt>Blast &amp; mill</dt><dd id="s-blast-mill-cost">$0</dd>
+          <dt>ARD lime cost</dt><dd id="s-ard-cost">$0</dd>
+          <dt>Total opex</dt><dd id="s-opex">$0</dd>
+          <dt>Operating CF</dt><dd id="s-cashflow">$0</dd>
+          <dt>Unit cost</dt><dd id="s-cpo">–</dd>
+        </dl>
+      </details>
+      <details open class="stats-sec">
+        <summary>Water &amp; Tailings</summary>
+        <dl>
+          <dt>TSF solids</dt><dd id="s-tsf-solids">0 t</dd>
+          <dt>TSF pond</dt><dd id="s-tsf-pond">0 m³</dd>
+          <dt>Freeboard</dt><dd id="s-tsf-fb">–</dd>
+          <dt>Reclaim water</dt><dd id="s-reclaim">0 m³</dd>
+          <dt>Make-up water</dt><dd id="s-makeup">0 m³</dd>
+          <dt>Pit water</dt><dd id="s-pit-water">0 m³</dd>
+          <dt>River discharge</dt><dd id="s-river">0 m³</dd>
+          <dt>NAF waste</dt><dd id="s-naf-waste">0 t</dd>
+          <dt>PAF segregated</dt><dd id="s-paf-seg">0 t</dd>
+          <dt>PAF unsegregated</dt><dd id="s-paf-unseg">0 t</dd>
+          <dt>ARD acidity</dt><dd id="s-ard-acid">0 kg</dd>
+          <dt>Lime used</dt><dd id="s-lime">0 kg</dd>
+          <dt>Untreated ARD</dt><dd id="s-ard-untreat">0 kg</dd>
+          <dt>Water err</dt><dd id="s-w-err">0 m³</dd>
+        </dl>
+        <label class="toggle stats-toggle"><input id="chk-dewater" type="checkbox" checked> Pit dewatering</label>
+        <label class="toggle stats-toggle"><input id="chk-ard-treat" type="checkbox" checked> ARD lime treatment</label>
+      </details>
+      <details open class="stats-sec">
+        <summary>Fleet</summary>
+        <ul id="fleet"></ul>
+      </details>
     </div>
-    <h2>Production</h2>
-    <dl>
-      <dt>Tonnes dug</dt><dd id="s-dug">0</dd>
-      <dt>Tonnes dumped</dt><dd id="s-dumped">0</dd>
-      <dt>On trucks</dt><dd id="s-ontruck">0</dd>
-      <dt>Loads</dt><dd id="s-loads">0</dd>
-      <dt>Productivity</dt><dd id="s-tph">0 t/h</dd>
-      <dt>Excavator utilisation</dt><dd id="s-util">0%</dd>
-      <dt>Queue per load</dt><dd id="s-queue">0 min</dd>
-    </dl>
-    <h2>Pit</h2>
-    <div class="bar"><div id="s-pitbar"></div></div>
-    <dl>
-      <dt>Progress</dt><dd id="s-pit">0%</dd>
-      <dt>Bench</dt><dd id="s-bench">1 / 1</dd>
-      <dt>Overall slope</dt><dd id="s-pit-slope">–</dd>
-      <dt>Wall stability</dt><dd id="s-pit-fos">–</dd>
-      <dt>Removed (bank)</dt><dd id="s-bank">0 m³</dd>
-      <dt>Topsoil saved</dt><dd id="s-topsoil-t">0 t</dd>
-      <dt>Free-dig OB</dt><dd id="s-freedig-m3">0 m³</dd>
-      <dt>Blasted (bank)</dt><dd id="s-blasted-bank">0 m³</dd>
-      <dt>Blasted (loose)</dt><dd id="s-blasted-loose">0 m³</dd>
-      <dt>Explosives</dt><dd id="s-explosives">0 kg</dd>
-      <dt>Dump (loose)</dt><dd id="s-dump">0 m³</dd>
-      <dt>Mass balance error</dt><dd id="s-mb">0 t</dd>
-    </dl>
-    <h2>Geology &amp; Ore</h2>
-    <dl>
-      <dt>Cutoff</dt><dd id="s-cutoff">0.8 g/t</dd>
-      <dt>Ore mined</dt><dd id="s-ore-dumped">0 t</dd>
-      <dt>Waste mined</dt><dd id="s-waste-dumped">0 t</dd>
-      <dt>Strip ratio</dt><dd id="s-strip">–</dd>
-      <dt>Ore grade</dt><dd id="s-ore-grade">0.00 g/t</dd>
-      <dt>Contained gold</dt><dd id="s-gold-oz">0.0 oz</dd>
-      <dt>Gold balance error</dt><dd id="s-gold-err">0 g</dd>
-    </dl>
-    <h2>Plant &amp; Economics</h2>
-    <dl>
-      <dt>Plant</dt><dd id="s-plant-state">none</dd>
-      <dt>Ore milled</dt><dd id="s-milled">0 t</dd>
-      <dt>Gold poured</dt><dd id="s-poured-oz">0.0 oz</dd>
-      <dt>Copper prod.</dt><dd id="s-cu-rec">0.0 t</dd>
-      <dt>Iron prod.</dt><dd id="s-fe-rec">0 t</dd>
-      <dt>Revenue</dt><dd id="s-revenue">$0</dd>
-      <dt>Mining &amp; haul</dt><dd id="s-mine-haul-cost">$0</dd>
-      <dt>Blast &amp; mill</dt><dd id="s-blast-mill-cost">$0</dd>
-      <dt>ARD lime cost</dt><dd id="s-ard-cost">$0</dd>
-      <dt>Total opex</dt><dd id="s-opex">$0</dd>
-      <dt>Operating CF</dt><dd id="s-cashflow">$0</dd>
-      <dt>Unit cost</dt><dd id="s-cpo">–</dd>
-    </dl>
-    <h2>Water &amp; Tailings</h2>
-    <dl>
-      <dt>TSF solids</dt><dd id="s-tsf-solids">0 t</dd>
-      <dt>TSF pond</dt><dd id="s-tsf-pond">0 m³</dd>
-      <dt>Freeboard</dt><dd id="s-tsf-fb">–</dd>
-      <dt>Reclaim water</dt><dd id="s-reclaim">0 m³</dd>
-      <dt>Make-up water</dt><dd id="s-makeup">0 m³</dd>
-      <dt>Pit water</dt><dd id="s-pit-water">0 m³</dd>
-      <dt>River discharge</dt><dd id="s-river">0 m³</dd>
-      <dt>NAF waste</dt><dd id="s-naf-waste">0 t</dd>
-      <dt>PAF segregated</dt><dd id="s-paf-seg">0 t</dd>
-      <dt>PAF unsegregated</dt><dd id="s-paf-unseg">0 t</dd>
-      <dt>ARD acidity</dt><dd id="s-ard-acid">0 kg</dd>
-      <dt>Lime used</dt><dd id="s-lime">0 kg</dd>
-      <dt>Untreated ARD</dt><dd id="s-ard-untreat">0 kg</dd>
-      <dt>Water err</dt><dd id="s-w-err">0 m³</dd>
-    </dl>
-    <label class="toggle stats-toggle"><input id="chk-dewater" type="checkbox" checked> Pit dewatering</label>
-    <label class="toggle stats-toggle"><input id="chk-ard-treat" type="checkbox" checked> ARD lime treatment</label>
-    <h2>Fleet</h2>
-    <ul id="fleet"></ul>
   </aside>
 
   <section id="console" class="panel">
-    <div id="log"></div>
+    <div class="panel-head">
+      <h2>Console</h2>
+      <button class="btn-collapse" type="button" data-collapse="console" aria-expanded="true" title="Collapse or expand Console">▾</button>
+    </div>
     <div id="pending-bar" hidden>
       <span id="pending-text"></span>
       <button id="btn-confirm" type="button">Confirm</button>
       <button id="btn-cancel" type="button">Cancel</button>
     </div>
-    <form id="cmd-form" autocomplete="off">
-      <input id="cmd" type="text" placeholder="Type a command or plain English (e.g. pit here 100 80 20, dump here 120 100, or ask the AI)">
-      <button id="btn-voice" type="button" title="Speak a command or plain-English request (Web Speech API)">Voice</button>
-      <button type="submit">Send</button>
-      <button id="btn-clear-clicks" type="button" title="Clear clicked P1–P10 map waypoint markers (use the Drillholes checkbox in the top bar to hide drillholes)">Clear points</button>
-    </form>
+    <div class="panel-body">
+      <div id="log"></div>
+      <form id="cmd-form" autocomplete="off">
+        <input id="cmd" type="text" placeholder="Type a command or plain English (e.g. pit here 100 80 20, dump here 120 100, or ask the AI)">
+        <button id="btn-voice" type="button" title="Speak a command or plain-English request (Web Speech API)">Voice</button>
+        <button type="submit">Send</button>
+        <button id="btn-clear-clicks" type="button" title="Clear clicked P1–P10 map waypoint markers (use the Drillholes checkbox in the top bar to hide drillholes)">Clear points</button>
+      </form>
+    </div>
   </section>
 
   <script type="module" src="{% static 'web/js/app.js' %}"></script>

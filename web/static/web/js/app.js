@@ -1153,7 +1153,10 @@ function setCoreLogOpen(open) {
   S.coreLogOpen = Boolean(open);
   const panel = $('corelog-panel');
   const btn = $('btn-corelog');
-  if (panel) panel.hidden = !S.coreLogOpen;
+  if (panel) {
+    panel.hidden = !S.coreLogOpen;
+    if (S.coreLogOpen) setPanelCollapsed(panel, false);
+  }
   if (btn) btn.classList.toggle('active', S.coreLogOpen);
   if (S.coreLogOpen) renderCoreLog();
 }
@@ -1335,7 +1338,10 @@ function setSubsurfaceOpen(open) {
   S.sub.open = Boolean(open);
   const panel = $('subsurface-panel');
   const btn = $('btn-subsurface');
-  if (panel) panel.hidden = !S.sub.open;
+  if (panel) {
+    panel.hidden = !S.sub.open;
+    if (S.sub.open) setPanelCollapsed(panel, false);
+  }
   if (btn) btn.classList.toggle('active', S.sub.open);
   applyTerrainSubsurfaceStyle();
   if (S.sub.open) {
@@ -2366,16 +2372,53 @@ function refreshAssignOptions() {
   }
 }
 
-function syncTopbarOffset() {
+function syncLayoutOffsets() {
+  const root = document.documentElement.style;
   const bar = $('topbar');
-  if (!bar) return;
-  const bottom = Math.ceil(bar.getBoundingClientRect().bottom + 8);
-  document.documentElement.style.setProperty('--top-offset', `${bottom}px`);
+  if (bar) {
+    root.setProperty('--top-offset', `${Math.ceil(bar.getBoundingClientRect().bottom + 8)}px`);
+  }
+  const tb = $('toolbar');
+  if (tb) {
+    root.setProperty('--left-offset', `${Math.ceil(tb.getBoundingClientRect().right + 8)}px`);
+  }
+  const st = $('stats');
+  if (st) {
+    root.setProperty('--right-offset', `${Math.ceil(st.getBoundingClientRect().width + 18)}px`);
+  }
+  const con = $('console');
+  if (con) {
+    root.setProperty('--bottom-offset', `${Math.ceil(con.getBoundingClientRect().height + 18)}px`);
+  }
 }
-syncTopbarOffset();
-window.addEventListener('resize', syncTopbarOffset);
-if (typeof ResizeObserver !== 'undefined' && $('topbar')) {
-  new ResizeObserver(syncTopbarOffset).observe($('topbar'));
+
+function setPanelCollapsed(panel, collapsed) {
+  if (!panel) return;
+  panel.classList.toggle('collapsed', Boolean(collapsed));
+  const btn = panel.querySelector(':scope > .panel-head .btn-collapse');
+  if (btn) {
+    btn.textContent = collapsed ? '▸' : '▾';
+    btn.setAttribute('aria-expanded', String(!collapsed));
+  }
+  syncLayoutOffsets();
+}
+
+document.querySelectorAll('.panel > .panel-head').forEach((head) => {
+  head.addEventListener('click', (e) => {
+    if (e.target.closest('button') && !e.target.closest('.btn-collapse')) return;
+    const panel = head.closest('.panel');
+    if (panel) setPanelCollapsed(panel, !panel.classList.contains('collapsed'));
+  });
+});
+
+syncLayoutOffsets();
+window.addEventListener('resize', syncLayoutOffsets);
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(syncLayoutOffsets);
+  ['topbar', 'toolbar', 'stats', 'console'].forEach((id) => {
+    const el = $(id);
+    if (el) ro.observe(el);
+  });
 }
 
 function setTool(name) {
@@ -2392,6 +2435,7 @@ function setTool(name) {
   const opts = $('tool-options');
   if (opts) {
     opts.hidden = name === 'orbit';
+    if (name !== 'orbit') setPanelCollapsed(opts, false);
     const title = $('tool-opt-title');
     if (title) title.textContent = TOOL_TITLES[name] || name;
     const hint = $('tool-hint');

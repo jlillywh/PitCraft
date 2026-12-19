@@ -113,6 +113,9 @@ def test_index_renders_graphical_toolbar_and_options(bare_client):
         assert f'data-tool="{tool}"' in html
     for elem in ("sel-assign-pit", "sel-assign-dump", "sel-assign-stockpile", "btn-assign-go", "btn-cutoff-set"):
         assert f'id="{elem}"' in html
+    for panel in ("toolbar", "tool-options", "stats", "console", "corelog-panel", "subsurface-panel"):
+        assert f'data-collapse="{panel}"' in html
+    assert 'class="stats-sec"' in html
 
 
 def test_toolbar_app_js_passes_node_syntax_check():
