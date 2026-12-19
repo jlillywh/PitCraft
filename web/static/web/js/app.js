@@ -9,6 +9,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 100;
+const IDLE_POLL_MS = 1000;
 
 // ---------------------------------------------------------------- network
 function csrf() {
@@ -74,7 +75,7 @@ const S = {
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null,
-  simTime: 0, passTime: 30,
+  simTime: 0, passTime: 30, running: false,
   sub: {
     open: false,
     source: 'true',
@@ -1500,6 +1501,7 @@ function updateHud(state) {
     chkArd.checked = s.ard_treatment_on;
   }
 
+  S.running = Boolean(state.running);
   const btn = $('btn-play');
   btn.textContent = state.running ? 'Pause' : 'Start';
   btn.classList.toggle('running', state.running);
@@ -1552,6 +1554,7 @@ async function command(text) {
     const r = await post('/api/command', { text });
     if (r.reply) log(r.reply);
     if (r.reset) await loadFull();
+    else pollNow();
   } catch (e) {
     log(`Error: ${e.message}`);
   }
@@ -1562,6 +1565,7 @@ async function callTool(name, args = {}) {
     const r = await post('/api/tool', { name, args });
     if (r.reply) log(r.reply);
     if (r.reset) await loadFull();
+    else pollNow();
     return r;
   } catch (e) {
     log(`Error: ${e.message}`);
@@ -1582,6 +1586,7 @@ async function say(text) {
       if (usageLine) log(usageLine, 'usage');
     }
     if (r.reset) await loadFull();
+    else pollNow();
   } catch (e) {
     thinking.remove();
     log(`Error: ${e.message}`);
@@ -2312,7 +2317,33 @@ async function loadFull() {
 }
 
 let lastPoll = performance.now();
+let pollTimer = null;
+let pollInFlight = false;
+
+function schedulePoll(delay) {
+  if (pollTimer !== null) clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, delay);
+}
+
+function pollNow() {
+  if (document.hidden) return;
+  if (!pollInFlight) schedulePoll(0);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null; }
+  } else {
+    lastPoll = performance.now();
+    pollNow();
+  }
+});
+
 async function poll() {
+  pollTimer = null;
+  if (document.hidden) return;
+  if (pollInFlight) return;
+  pollInFlight = true;
   const now = performance.now();
   const realDt = (now - lastPoll) / 1000;
   lastPoll = now;
@@ -2347,8 +2378,12 @@ async function poll() {
     }
   } catch (e) {
     console.warn(e);
+  } finally {
+    pollInFlight = false;
   }
-  setTimeout(poll, POLL_MS);
+  if (!document.hidden) {
+    schedulePoll(S.running ? POLL_MS : IDLE_POLL_MS);
+  }
 }
 
 let lastFrame = performance.now();

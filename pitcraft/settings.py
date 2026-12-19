@@ -44,3 +44,45 @@ DATABASES = {}
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 USE_TZ = True
+
+
+def _skip_tick_ok(record) -> bool:
+    """Suppress routine 200 OK /api/tick poll lines so the server terminal stays readable."""
+    msg = record.getMessage()
+    if "POST /api/tick" in msg and (getattr(record, "status_code", None) == 200 or '" 200 ' in msg):
+        return False
+    return True
+
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {
+        "skip_tick_ok": {
+            "()": "django.utils.log.CallbackFilter",
+            "callback": _skip_tick_ok,
+        },
+    },
+    "formatters": {
+        "django.server": {
+            "()": "django.utils.log.ServerFormatter",
+            "format": "[{server_time}] {message}",
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "django.server": {
+            "level": "INFO",
+            "class": "logging.StreamHandler",
+            "formatter": "django.server",
+            "filters": ["skip_tick_ok"],
+        },
+    },
+    "loggers": {
+        "django.server": {
+            "handlers": ["django.server"],
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
+}
