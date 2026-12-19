@@ -35,8 +35,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #1b2330;
 #topbar > * { white-space: nowrap; }
 #topbar label { display: inline-flex; align-items: center; gap: 5px; }
 #topbar .brand { font-weight: 700; color: var(--accent); letter-spacing: 0.5px; font-size: 15px; }
-#topbar #clock { margin-left: auto; font-variant-numeric: tabular-nums; }
-#topbar #cursor { font-variant-numeric: tabular-nums; min-width: 145px; text-align: right; }
+#topbar #clock { margin-left: auto; font-variant-numeric: tabular-nums; min-width: 112px; flex-shrink: 0; }
+#topbar #cursor { font-variant-numeric: tabular-nums; width: 205px; flex-shrink: 0; text-align: right; }
 button, select, input { font: inherit; color: var(--text); background: #2a323d;
   border: 1px solid #3b4552; border-radius: 5px; padding: 4px 10px; }
 button { cursor: pointer; }
@@ -56,7 +56,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-skip:hover { background: #31465e; border-color: #6b90b8; }
 #btn-drill { background: #1e4b5a; border-color: #4fc3f7; }
 #btn-drill:hover { background: #266074; }
-#btn-corelog { background: #1f4d3f; border-color: #34d399; }
+#btn-corelog { background: #1f4d3f; border-color: #34d399; min-width: 98px; }
 #btn-corelog:hover { background: #286351; }
 #btn-corelog.active { background: #0f766e; border-color: #99f6e4; color: #fff; font-weight: 600; }
 #btn-subsurface { background: #3b2a5a; border-color: #c084fc; }

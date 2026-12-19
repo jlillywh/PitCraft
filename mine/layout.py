@@ -15,7 +15,7 @@ from .water import TailingsFacility
 class MineLayout:
     """Holds everything built on the terrain: pits, dumps, plants, TSFs, roads, drillholes."""
 
-    def __init__(self, roads: RoadNetwork | None = None):
+    def __init__(self, roads: RoadNetwork | None = None, access_m: float = 20.0):
         self.pits: dict[int, Pit] = {}
         self.dumps: dict[int, Dump] = {}
         self.plants: dict[int, ProcessingPlant] = {}
@@ -23,6 +23,7 @@ class MineLayout:
         self.conveyors: dict[int, dict] = {}
         self.pipelines: dict[int, dict] = {}
         self.roads: RoadNetwork = roads if roads is not None else RoadNetwork()
+        self.access_m: float = float(access_m)
         self.loading_points: dict[int, tuple[float, float]] = {}
         self.tip_points: dict[int, tuple[float, float]] = {}
         self.drillholes: dict[int, Drillhole] = {}
@@ -37,7 +38,10 @@ class MineLayout:
     @classmethod
     def from_config(cls, cfg: dict) -> "MineLayout":
         """Create an empty layout using road settings from cfg."""
-        return cls(roads=RoadNetwork.from_config(cfg))
+        return cls(
+            roads=RoadNetwork.from_config(cfg),
+            access_m=float(cfg.get("roads", {}).get("access_m", 20.0)),
+        )
 
     @classmethod
     def demo(cls, cfg: dict, terrain: Terrain) -> "MineLayout":
@@ -228,18 +232,51 @@ class MineLayout:
         self.dumps[dump_id].tip_point = pt
         self.dumps[dump_id].set_tip(pt)
 
+    @staticmethod
+    def _pt_to_rect_dist(px: float, py: float, rect: tuple[float, float, float, float]) -> float:
+        x0, y0, w, l = rect
+        dx = max(x0 - px, 0.0, px - (x0 + w))
+        dy = max(y0 - py, 0.0, py - (y0 + l))
+        return math.hypot(dx, dy)
+
+    def _road_nodes_near_rect(
+        self,
+        rect: tuple[float, float, float, float],
+        max_dist: float,
+    ) -> list[int]:
+        out = []
+        for nid, (px, py) in self.roads.nodes.items():
+            if self._pt_to_rect_dist(px, py, rect) <= max_dist + 1e-6:
+                out.append(nid)
+        return out
+
     def route_between(
         self,
         pit_id: int,
         dump_id: int,
         max_dist: float | None = None,
     ) -> Route | None:
-        """Shortest road route from pit's loading_point to dump's tip_point, or None."""
+        """Shortest road route from pit to dump (tries primary access points, then any rim-touching road)."""
         lp = self.loading_points.get(pit_id)
         tp = self.tip_points.get(dump_id)
-        if lp is None or tp is None:
+        if lp is not None and tp is not None:
+            r = self.roads.shortest_path(lp, tp, max_dist=max_dist)
+            if r is not None:
+                return r
+        pit = self.pits.get(pit_id)
+        dump = self.dumps.get(dump_id)
+        if pit is None or dump is None:
             return None
-        return self.roads.shortest_path(lp, tp, max_dist=max_dist)
+        limit = self.access_m if max_dist is None else float(max_dist)
+        pit_nodes = self._road_nodes_near_rect(pit.rect, limit)
+        dump_nodes = self._road_nodes_near_rect(dump.rect, limit)
+        best: Route | None = None
+        for pn in pit_nodes:
+            for dn in dump_nodes:
+                cand = self.roads.shortest_path(pn, dn)
+                if cand is not None and (best is None or cand.length < best.length):
+                    best = cand
+        return best
 
     def to_dict(self, cutoff_gt: float = 0.8) -> dict:
         """Serializable layout lists for the browser."""

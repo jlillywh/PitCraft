@@ -206,3 +206,26 @@ def test_bare_world_commands_and_http_state(monkeypatch):
     assert full["layout"]["roads"] == []
     assert full["trucks"] == []
     assert full["excavator"] is None
+
+
+def test_route_between_connects_roads_on_different_pit_sides(cfg):
+    terrain = Terrain.from_config(cfg)
+    layout = MineLayout.from_config(cfg)
+    pit_id = layout.add_pit(
+        Pit(terrain, 160, 160, 70, 65, depth=20, bench_height=5, start_xy=(195, 155)),
+        loading_point=(195, 155),  # south side
+    )
+    topsoil_id = layout.add_dump(
+        Dump(terrain, 170, 90, 50, 40, lift_height=5, tip_xy=(195, 135), kind="topsoil"),
+        tip_point=(195, 135),
+    )
+    waste_id = layout.add_dump(
+        Dump(terrain, 290, 240, 60, 60, lift_height=10, tip_xy=(285, 260), kind="waste"),
+        tip_point=(285, 260),
+    )
+    # Road 1 connects south side of pit to topsoil pile; Road 2 connects east side of pit to waste dump
+    layout.add_road([(195, 155), (195, 135)])
+    layout.add_road([(235, 195), (285, 260)])
+
+    assert layout.route_between(pit_id, topsoil_id) is not None
+    assert layout.route_between(pit_id, waste_id) is not None
