@@ -2050,6 +2050,23 @@ $('btn-play').addEventListener('click', () => {
   command(starting ? 'start' : 'pause');
 });
 $('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
+let skipBusy = false;
+document.querySelectorAll('.btn-skip').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    if (skipBusy) return;
+    const spec = btn.dataset.skip;
+    if (!spec) return;
+    skipBusy = true;
+    const allSkip = document.querySelectorAll('.btn-skip');
+    allSkip.forEach((b) => { b.disabled = true; });
+    try {
+      await command(`advance ${spec}`);
+    } finally {
+      skipBusy = false;
+      allSkip.forEach((b) => { b.disabled = false; });
+    }
+  });
+});
 $('sel-deposit')?.addEventListener('change', (e) => command(`deposit ${e.target.value}`));
 $('sel-terrain')?.addEventListener('change', (e) => command(e.target.value === 'sample' ? 'dem sample' : 'dem flat'));
 $('btn-drill').addEventListener('click', () => command('drill'));

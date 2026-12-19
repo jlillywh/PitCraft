@@ -47,6 +47,11 @@ def test_advance_and_status(world):
     assert world.sim.now == pytest.approx(7200)
     assert "dug" in run_command(world, "status")
     assert abs(world.sim.mass_balance()["error_t"]) < 1e-6
+    reply = run_command(world, "skip 1 d")
+    assert world.sim.now == pytest.approx(7200 + 86400)
+    assert "Day 2" in reply
+    run_command(world, "advance 1 w")
+    assert world.sim.now == pytest.approx(7200 + 8 * 86400)
 
 
 def test_pit_resize_resets_scenario(world):

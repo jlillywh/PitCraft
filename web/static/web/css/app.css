@@ -50,6 +50,10 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .save-row label { min-width: 52px; color: var(--muted); font-size: 12px; }
 .save-row input, .save-row select { flex: 1; }
 #btn-play.running { background: #6b4f12; border-color: var(--accent); }
+.skip-group { display: inline-flex; align-items: center; gap: 4px; }
+.skip-group .muted { font-size: 12px; margin-right: 1px; }
+.btn-skip { padding: 3px 7px; font-size: 12px; background: #263547; border-color: #466180; }
+.btn-skip:hover { background: #31465e; border-color: #6b90b8; }
 #btn-drill { background: #1e4b5a; border-color: #4fc3f7; }
 #btn-drill:hover { background: #266074; }
 #btn-corelog { background: #1f4d3f; border-color: #34d399; }

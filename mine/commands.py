@@ -12,8 +12,8 @@ from .world import World
 
 HELP = """Commands:
   start | pause                 run or pause the simulation
-  speed N                       simulated seconds per real second (e.g. speed 60)
-  advance N [s|min|h]           jump ahead N units of sim time (default minutes)
+  speed N                       simulated seconds per real second (e.g. speed 20)
+  advance | skip N [s|min|h|d|w]  leap forward N units of sim time (default minutes)
   trucks N                      set the fleet size
   add truck [N] | remove truck [N]
   pit here W L [D]              propose a pit centred on the last clicked point
@@ -118,14 +118,30 @@ def reset(world: World) -> str:
 
 
 def advance(world: World, amount: float, unit: str = "min") -> str:
-    mult = {"s": 1, "sec": 1, "min": 60, "m": 60, "h": 3600, "hr": 3600, "hours": 3600}.get(unit)
+    mult = {
+        "s": 1, "sec": 1, "secs": 1,
+        "m": 60, "min": 60, "mins": 60,
+        "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
+        "d": 86400, "day": 86400, "days": 86400,
+        "w": 7 * 86400, "week": 7 * 86400, "weeks": 7 * 86400,
+    }.get(unit.lower())
     if mult is None:
-        return f"Unknown time unit '{unit}'. Use s, min or h."
+        return f"Unknown time unit '{unit}'. Use s, min, h, d or w."
     secs = float(amount) * mult
     if not 0 < secs <= 30 * 24 * 3600:
         return "Advance between 1 s and 30 days."
+    dug_before = world.sim.dug_t
     world.advance(secs)
-    return f"Advanced {amount:g} {unit}."
+    s = world.sim.stats()
+    dug_delta = s["tonnes_dug"] - dug_before
+    t_now = float(s["sim_time_s"])
+    day = int(t_now // 86400) + 1
+    hh = int((t_now % 86400) // 3600)
+    mm = int((t_now % 3600) // 60)
+    clock_str = f"Day {day} {hh:02d}:{mm:02d}"
+    if dug_delta > 0.5:
+        return f"Advanced {amount:g} {unit} (+{dug_delta:,.0f} t dug, pit {s['pit_progress']:.1%}, now {clock_str})."
+    return f"Advanced {amount:g} {unit} (now {clock_str})."
 
 
 def status(world: World) -> str:
@@ -203,7 +219,7 @@ def run_command(world: World, text: str) -> str:
             return pause(world)
         if cmd == "speed" and args:
             return set_speed(world, _num(args[0]))
-        if cmd == "advance" and args:
+        if cmd in ("advance", "skip") and args:
             return advance(world, _num(args[0]), args[1] if len(args) > 1 else "min")
         if cmd in ("trucks", "fleet") and args:
             return set_fleet(world, int(_num(args[0])))
