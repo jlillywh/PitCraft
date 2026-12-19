@@ -23,6 +23,10 @@ HELP = """Commands:
   plant here [W L] [ROUTE]      propose a plant (cil|heap_leach|flotation|beneficiation)
   plant rate TPD                set processing plant throughput (tonnes/day)
   tsf here [W L [H]]            propose a Tailings Storage Facility centred on the last clicked point
+  conveyor [SP PLANT]           propose an Ore Conveyor from Ore Stockpile to Plant
+  pipeline [PLANT TSF]          propose a Slurry & Reclaim Pipeline from Plant to TSF
+  buy excavator|truck [N]       purchase capital equipment from cash balance
+  upgrade bucket|plant [TPD]    invest in excavator bucket/hydraulics or plant expansion
   dewater on|off                toggle pit dewatering pumps
   ard treat on|off              toggle hydrated-lime ARD neutralization treatment
   water                         show site-wide water and tailings balance
@@ -378,6 +382,28 @@ def run_command(world: World, text: str) -> str:
             if sub == "topsoil":
                 return tools.strip_topsoil(world, pit_id=pid, topsoil_id=did)["message"]
             return tools.strip_overburden(world, pit_id=pid, dump_id=did)["message"]
+        if cmd == "conveyor":
+            if not args:
+                pts = [list(p) for p in world.clicks] if len(world.clicks) >= 2 else None
+                return tools.propose_conveyor(world, points=pts)["message"]
+            if len(args) == 2 and _is_num(args[0]) and _is_num(args[1]):
+                return tools.propose_conveyor(world, stockpile_id=int(_num(args[0])), plant_id=int(_num(args[1])))["message"]
+            return "Bad arguments for 'conveyor'. Use: conveyor [STOCKPILE_ID PLANT_ID]."
+        if cmd in ("pipeline", "pipe"):
+            if not args:
+                pts = [list(p) for p in world.clicks] if len(world.clicks) >= 2 else None
+                return tools.propose_pipeline(world, points=pts)["message"]
+            if len(args) == 2 and _is_num(args[0]) and _is_num(args[1]):
+                return tools.propose_pipeline(world, plant_id=int(_num(args[0])), tsf_id=int(_num(args[1])))["message"]
+            return "Bad arguments for 'pipeline'. Use: pipeline [PLANT_ID TSF_ID]."
+        if cmd == "buy" and args:
+            kind = args[0]
+            count = int(_num(args[1])) if len(args) >= 2 and _is_num(args[1]) else 1
+            return tools.buy_equipment(world, kind, count=count)["message"]
+        if cmd == "upgrade" and args:
+            kind = args[0]
+            add_tpd = _num(args[1]) if len(args) >= 2 and _is_num(args[1]) else 2000.0
+            return tools.buy_upgrade(world, kind, add_tpd=add_tpd)["message"]
         if cmd == "assign" and len(args) in (2, 3, 4):
             if not (_is_num(args[0]) and _is_num(args[1])):
                 return "Bad arguments for 'assign'. Use: assign PIT DUMP [STOCKPILE|none] [PAF_DUMP]."

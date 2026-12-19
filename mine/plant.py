@@ -263,10 +263,20 @@ def estimate_road_capex_usd(cfg: dict, length_m: float) -> float:
     return max(0.0, float(length_m)) * rate
 
 
-def compute_layout_capex(cfg: dict, layout) -> dict:
-    """Compute itemized infrastructure CAPEX (USD) for built plants, TSFs, PAF dumps, and roads."""
-    import math as _math
+def estimate_conveyor_capex_usd(cfg: dict, length_m: float) -> float:
+    """Estimate overland ore conveyor & feeder construction CAPEX from polyline length."""
+    rate = float(cfg.get("economics", {}).get("conveyor_capex_usd_m", 450.0))
+    return max(0.0, float(length_m)) * rate
 
+
+def estimate_pipeline_capex_usd(cfg: dict, length_m: float) -> float:
+    """Estimate twin HDPE tailings slurry + reclaim water pipeline CAPEX from polyline length."""
+    rate = float(cfg.get("economics", {}).get("pipeline_capex_usd_m", 320.0))
+    return max(0.0, float(length_m)) * rate
+
+
+def compute_layout_capex(cfg: dict, layout) -> dict:
+    """Compute itemized infrastructure CAPEX (USD) for built plants, TSFs, PAF dumps, roads, conveyors, and pipelines."""
     plant_capex = sum(
         estimate_plant_capex_usd(cfg, p.route, p.throughput_tpd)
         for p in getattr(layout, "plants", {}).values()
@@ -289,12 +299,18 @@ def compute_layout_capex(cfg: dict, layout) -> dict:
                 if u < v:
                     road_len += float(w)
     road_capex = estimate_road_capex_usd(cfg, road_len)
-    total = plant_capex + tsf_capex + paf_capex + road_capex
+    conv_len = sum(float(c.get("length_m", 0.0)) for c in getattr(layout, "conveyors", {}).values())
+    conv_capex = estimate_conveyor_capex_usd(cfg, conv_len)
+    pipe_len = sum(float(p.get("length_m", 0.0)) for p in getattr(layout, "pipelines", {}).values())
+    pipe_capex = estimate_pipeline_capex_usd(cfg, pipe_len)
+    total = plant_capex + tsf_capex + paf_capex + road_capex + conv_capex + pipe_capex
     return {
         "plant_capex_usd": round(plant_capex, 2),
         "tsf_capex_usd": round(tsf_capex, 2),
         "paf_capex_usd": round(paf_capex, 2),
         "road_capex_usd": round(road_capex, 2),
+        "conveyor_capex_usd": round(conv_capex, 2),
+        "pipeline_capex_usd": round(pipe_capex, 2),
         "capex_usd": round(total, 2),
     }
 
@@ -315,6 +331,7 @@ def compute_economics(
     lime_consumed_kg: float = 0.0,
     investor_budget_usd: float | None = None,
     capex_breakdown: dict | None = None,
+    equipment_capex_usd: float = 0.0,
     topsoil_stripped_t: float = 0.0,
 ) -> dict:
     """Compute cumulative operating costs, CAPEX, revenue, cash balance, and cashflow in USD."""
@@ -340,7 +357,13 @@ def compute_economics(
     tsf_capex = float(cap.get("tsf_capex_usd", 0.0))
     paf_capex = float(cap.get("paf_capex_usd", 0.0))
     road_capex = float(cap.get("road_capex_usd", 0.0))
-    capex_usd = float(cap.get("capex_usd", plant_capex + tsf_capex + paf_capex + road_capex))
+    conv_capex = float(cap.get("conveyor_capex_usd", 0.0))
+    pipe_capex = float(cap.get("pipeline_capex_usd", 0.0))
+    equip_capex = max(0.0, float(equipment_capex_usd))
+    infra_capex = float(
+        cap.get("capex_usd", plant_capex + tsf_capex + paf_capex + road_capex + conv_capex + pipe_capex)
+    )
+    capex_usd = infra_capex + equip_capex
 
     gold_oz = grams_to_oz(gold_recovered_g)
     au_rev = gold_oz * gold_price
@@ -389,6 +412,9 @@ def compute_economics(
         "tsf_capex_usd": round(tsf_capex, 2),
         "paf_capex_usd": round(paf_capex, 2),
         "road_capex_usd": round(road_capex, 2),
+        "conveyor_capex_usd": round(conv_capex, 2),
+        "pipeline_capex_usd": round(pipe_capex, 2),
+        "equipment_capex_usd": round(equip_capex, 2),
         "capex_usd": round(capex_usd, 2),
         "total_spend_usd": round(total_cost + capex_usd, 2),
         "net_cashflow_usd": round(net_cashflow, 2),

@@ -25,6 +25,9 @@ def _build_mine_for_deposit(preset: str, route: str, depth: float = 30.0) -> Wor
     assert tools.confirm_build(w)["ok"]
     assert tools.propose_tsf(w, x=20.0, y=270.0, width=100.0, length=80.0)["ok"]
     assert tools.confirm_build(w)["ok"]
+    assert tools.propose_conveyor(w)["ok"] and tools.confirm_build(w)["ok"]
+    if route != "heap_leach":
+        assert tools.propose_pipeline(w)["ok"] and tools.confirm_build(w)["ok"]
 
     rim_x = cx + 45.0
     branch_x = max(rim_x + 35.0, 290.0)

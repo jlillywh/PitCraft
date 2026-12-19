@@ -52,6 +52,7 @@ class Truck:
     route: Route | None = field(default=None, repr=False)
     dest_dump: Dump | None = field(default=None, repr=False)
     in_pit: bool = False
+    excavator_slot: int = 0
     ramp_rim: tuple[float, float, float] | None = field(default=None, repr=False)
     ramp_ex: tuple[float, float, float] | None = field(default=None, repr=False)
 
@@ -107,7 +108,12 @@ class MineSim:
         self.topsoil_depth_m = float(cfg["material"].get("topsoil_depth_m", 0.5))
         self.topsoil_density = float(cfg["material"].get("topsoil_density_t_m3", 1.6))
         self.topsoil_swell = float(cfg["material"].get("topsoil_swell_factor", 1.25))
-        self.bucket_t = bucket_payload_t(cfg)
+        self.base_bucket_t = bucket_payload_t(cfg)
+        self.bucket_t = self.base_bucket_t
+        self.base_pass_time_s = float(cfg["excavator"]["pass_time_s"])
+        self.pass_time_s = self.base_pass_time_s
+        self.bucket_upgrade_level = 0
+        self.equipment_capex_usd = 0.0
         tk = cfg["trucks"]
         self.payload_t = tk["payload_t"]
         self.v_loaded = kmh_to_ms(tk["speed_loaded_kmh"])
@@ -145,7 +151,12 @@ class MineSim:
         self.drill_interval_m = float(dr.get("interval_m", 5.0))
         self.max_drill_depth_m = float(dr.get("max_depth_m", self.block_model.max_depth_m))
 
-        self.excavator = simpy.Resource(self.env, capacity=1)
+        self.excavator_count = 1
+        self._excavator_pool: simpy.Store = simpy.Store(self.env)
+        self._excavator_pool.put(0)
+        self._excavator_slots: list[dict] = [
+            {"id": 1, "state": "idle", "busy_s": 0.0, "truck_id": None}
+        ]
         self.excavator_state = "idle"
         self.excavator_busy_s = 0.0
         self.load_queue: list[Truck] = []
@@ -189,6 +200,7 @@ class MineSim:
 
         pl = cfg.get("plant", {})
         self.plant_step_s = float(pl.get("step_s", 300.0))
+        self.require_plant_connections = bool(pl.get("require_connections", True))
         self._last_plant_t = 0.0
         self._plant_process_started = False
 
@@ -321,11 +333,18 @@ class MineSim:
             self._last_plant_t = self.env.now
             self.env.process(self._plant_loop())
 
-    def _reclaim_ore_for_plant(self, want_t: float) -> tuple[float, dict[str, float], dict[str, float]]:
+    def _reclaim_ore_for_plant(
+        self,
+        want_t: float,
+        allowed_ids: list[int] | None = None,
+    ) -> tuple[float, dict[str, float], dict[str, float]]:
         taken_t = 0.0
         metals = {"Au_g": 0.0, "Cu_t": 0.0, "Fe_t": 0.0}
         domains = {"overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0}
-        for _, dump in sorted(self.mine_layout.dumps.items()):
+        allowed_set = set(allowed_ids) if allowed_ids is not None else None
+        for did, dump in sorted(self.mine_layout.dumps.items()):
+            if allowed_set is not None and did not in allowed_set:
+                continue
             if dump.kind != "ore" or dump.placed_tonnes <= EPS:
                 continue
             need = want_t - taken_t
@@ -359,13 +378,18 @@ class MineSim:
         self.ard_treatment_on = bool(on)
         return self.ard_treatment_on
 
-    def _on_tailings_generated(self, tailings_t: float, dt_s: float) -> None:
+    def _on_tailings_generated(
+        self,
+        tailings_t: float,
+        dt_s: float,
+        tsf_id: int | None = None,
+    ) -> None:
         """Route plant tailings slurry into the TSF (solids beach + supernatant + reclaim)."""
         if tailings_t <= EPS:
             return
         c_s = self.slurry_solids_pct / 100.0
         slurry_water_m3 = tailings_t * (1.0 - c_s) / c_s
-        tsf = self._primary_tsf()
+        tsf = self.mine_layout.tsfs.get(tsf_id) if tsf_id is not None else self._primary_tsf()
         if tsf is None:
             self.water.makeup_m3 += slurry_water_m3
             self.water.entrained_m3 += slurry_water_m3
@@ -481,9 +505,21 @@ class MineSim:
     def _advance_plant(self, dt: float) -> None:
         if dt <= EPS or not self.mine_layout.plants:
             return
-        for _, plant in sorted(self.mine_layout.plants.items()):
+        for pid, plant in sorted(self.mine_layout.plants.items()):
+            allowed_sp: list[int] | None = None
+            target_tsf_id: int | None = None
+            if self.require_plant_connections:
+                allowed_sp = self.mine_layout.connected_stockpile_ids_for_plant(pid)
+                if not allowed_sp:
+                    plant.state = "needs_conveyor"
+                    continue
+                if plant.route_spec["generates_slurry"]:
+                    target_tsf_id = self.mine_layout.connected_tsf_id_for_plant(pid)
+                    if target_tsf_id is None:
+                        plant.state = "needs_pipeline"
+                        continue
             want_t = plant.rate_t_per_s * dt
-            ore_t, metals, domains = self._reclaim_ore_for_plant(want_t)
+            ore_t, metals, domains = self._reclaim_ore_for_plant(want_t, allowed_ids=allowed_sp)
             res = plant.process_multi(ore_t, metals, domains, dt)
             if res["ore_t"] > EPS:
                 self.ore_processed_t += res["ore_t"]
@@ -498,7 +534,7 @@ class MineSim:
                 self.fe_tailings_t += res["fe_tailings_t"]
                 self.tailings_solids_t += res["tailings_t"]
                 if res["tailings_t"] > EPS and res["generates_slurry"]:
-                    self._on_tailings_generated(res["tailings_t"], dt)
+                    self._on_tailings_generated(res["tailings_t"], dt, tsf_id=target_tsf_id)
 
     def _plant_loop(self):
         step = max(1.0, self.plant_step_s)
@@ -584,6 +620,7 @@ class MineSim:
             lime_consumed_kg=getattr(self.water, "lime_consumed_kg", 0.0),
             investor_budget_usd=self.investor_budget_usd,
             capex_breakdown=capex,
+            equipment_capex_usd=self.equipment_capex_usd,
             topsoil_stripped_t=self.topsoil_stripped_t,
         )
 
@@ -828,7 +865,147 @@ class MineSim:
         got, _ = self._dig_bucket_m3_and_gold(pit, want_m3)
         return got
 
-    # --- fleet ------------------------------------------------------------
+    # --- fleet & capital improvements -------------------------------------
+    def _sync_excavator_state(self) -> None:
+        states = [s["state"] for s in self._excavator_slots]
+        if "loading" in states:
+            self.excavator_state = "loading"
+        elif "waiting_for_blast" in states:
+            self.excavator_state = "waiting_for_blast"
+        elif "waiting" in states:
+            self.excavator_state = "waiting"
+        else:
+            self.excavator_state = "idle"
+
+    def _rebuild_excavator_pool(self, count: int) -> None:
+        n = max(1, min(6, int(count)))
+        self.excavator_count = n
+        self._excavator_pool = simpy.Store(self.env)
+        self._excavator_slots = []
+        for idx in range(n):
+            self._excavator_pool.put(idx)
+            self._excavator_slots.append({"id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None})
+        self._sync_excavator_state()
+
+    def add_excavator(self) -> int:
+        if self.excavator_count >= 6:
+            raise ValueError("Maximum fleet of 6 excavators reached")
+        idx = self.excavator_count
+        self.excavator_count += 1
+        self._excavator_slots.append({"id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None})
+        self._excavator_pool.put(idx)
+        return self.excavator_count
+
+    def apply_bucket_upgrade_level(self, level: int) -> None:
+        lvl = max(0, min(3, int(level)))
+        self.bucket_upgrade_level = lvl
+        self.bucket_t = self.base_bucket_t * (1.0 + 0.25 * lvl)
+        self.pass_time_s = self.base_pass_time_s * (0.90 ** lvl)
+
+    def buy_excavator(self, count: int = 1) -> dict:
+        n = int(count)
+        if n < 1 or n > 5:
+            raise ValueError("Count must be between 1 and 5")
+        if self.excavator_count + n > 6:
+            raise ValueError(f"Cannot exceed 6 excavators (currently {self.excavator_count})")
+        unit_cost = float(self.cfg.get("economics", {}).get("excavator_capex_usd", 2500000.0))
+        cost = unit_cost * n
+        cash = self.economics()["cash_balance_usd"]
+        if cash < cost - EPS:
+            raise ValueError(
+                f"Insufficient cash (${cash:,.0f} available, need ${cost:,.0f} for {n} excavator(s)). "
+                f"Raise investor funding (+$5M) or wait for metal revenue."
+            )
+        for _ in range(n):
+            self.add_excavator()
+        self.equipment_capex_usd += cost
+        self.record_cashflow_point(force=True)
+        return {
+            "kind": "excavator",
+            "count": n,
+            "capex_usd": round(cost, 2),
+            "excavators": self.excavator_count,
+            "cash_balance_usd": self.economics()["cash_balance_usd"],
+        }
+
+    def buy_truck(self, count: int = 1) -> dict:
+        n = int(count)
+        if n < 1 or n > 20:
+            raise ValueError("Count must be between 1 and 20")
+        if not self.ready:
+            raise ValueError("Assign your excavator to a pit and waste dump before purchasing extra haul trucks")
+        if self.active_trucks + n > 50:
+            raise ValueError(f"Cannot exceed 50 haul trucks (currently {self.active_trucks})")
+        unit_cost = float(self.cfg.get("economics", {}).get("truck_capex_usd", 1200000.0))
+        cost = unit_cost * n
+        cash = self.economics()["cash_balance_usd"]
+        if cash < cost - EPS:
+            raise ValueError(
+                f"Insufficient cash (${cash:,.0f} available, need ${cost:,.0f} for {n} haul truck(s)). "
+                f"Raise investor funding (+$5M) or wait for metal revenue."
+            )
+        for _ in range(n):
+            self.add_truck()
+        self.equipment_capex_usd += cost
+        self.record_cashflow_point(force=True)
+        return {
+            "kind": "truck",
+            "count": n,
+            "capex_usd": round(cost, 2),
+            "trucks": self.active_trucks,
+            "cash_balance_usd": self.economics()["cash_balance_usd"],
+        }
+
+    def buy_bucket_upgrade(self) -> dict:
+        if self.bucket_upgrade_level >= 3:
+            raise ValueError("Excavator hydraulics & bucket are already at maximum upgrade level (Tier 3)")
+        cost = float(self.cfg.get("economics", {}).get("bucket_upgrade_capex_usd", 600000.0))
+        cash = self.economics()["cash_balance_usd"]
+        if cash < cost - EPS:
+            raise ValueError(
+                f"Insufficient cash (${cash:,.0f} available, need ${cost:,.0f} for bucket/hydraulics upgrade). "
+                f"Raise investor funding (+$5M) or wait for metal revenue."
+            )
+        self.apply_bucket_upgrade_level(self.bucket_upgrade_level + 1)
+        self.equipment_capex_usd += cost
+        self.record_cashflow_point(force=True)
+        return {
+            "kind": "bucket_upgrade",
+            "level": self.bucket_upgrade_level,
+            "bucket_t": round(self.bucket_t, 2),
+            "pass_time_s": round(self.pass_time_s, 1),
+            "capex_usd": round(cost, 2),
+            "cash_balance_usd": self.economics()["cash_balance_usd"],
+        }
+
+    def expand_plant_capacity(self, add_tpd: float = 2000.0, plant_id: int | None = None) -> dict:
+        if not self.mine_layout.plants:
+            raise ValueError("No processing plant built yet. Build a processing plant first.")
+        pid = min(self.mine_layout.plants) if plant_id is None else int(plant_id)
+        if pid not in self.mine_layout.plants:
+            raise ValueError(f"Unknown plant id {pid}")
+        delta = float(add_tpd)
+        if delta <= 0 or delta > 20000:
+            raise ValueError("Plant expansion must be between 1 and 20,000 t/day")
+        plant = self.mine_layout.plants[pid]
+        from .plant import estimate_plant_capex_usd
+        cost = estimate_plant_capex_usd(self.cfg, plant.route, delta)
+        cash = self.economics()["cash_balance_usd"]
+        if cash < cost - EPS:
+            raise ValueError(
+                f"Insufficient cash (${cash:,.0f} available, need ${cost:,.0f} to expand plant by +{delta:,.0f} t/d)."
+            )
+        plant.throughput_tpd += delta
+        self.record_cashflow_point(force=True)
+        return {
+            "kind": "plant_expansion",
+            "plant_id": pid,
+            "add_tpd": round(delta, 1),
+            "throughput_tpd": round(plant.throughput_tpd, 1),
+            "capex_usd": round(cost, 2),
+            "cash_balance_usd": self.economics()["cash_balance_usd"],
+        }
+
     def add_truck(self) -> Truck:
         if not self.ready:
             raise ValueError("Cannot add a truck before a pit, dump and connecting road are assigned")
@@ -856,13 +1033,25 @@ class MineSim:
         rx, ry = route.start
         return rx, ry, self.terrain.height_at(rx, ry)
 
-    def _excavator_xyz(self, pit: Pit, route: Route) -> tuple[float, float, float]:
+    def _excavator_xyz(self, pit: Pit, route: Route, slot_idx: int = 0) -> tuple[float, float, float]:
         cell = pit.current_cell()
+        lx, ly = route.start
         if cell is None:
-            lx, ly = route.start
-            x, y = lx - 10.0, ly
+            bx, by = lx - 10.0, ly
         else:
-            x, y = self.terrain.cell_center(cell)
+            bx, by = self.terrain.cell_center(cell)
+        if slot_idx <= 0:
+            return bx, by, pit.floor_elevation()
+        # Space additional excavators laterally along the bench (~20 m bay spacing) inside the pit
+        dx, dy = lx - bx, ly - by
+        d = math.hypot(dx, dy)
+        ux, uy = (-dy / d, dx / d) if d > EPS else (0.0, 1.0)
+        rank = (slot_idx + 1) // 2
+        sign = 1.0 if (slot_idx % 2 == 1) else -1.0
+        px0, py0, pw, pl = pit.rect
+        margin = 4.0
+        x = min(max(bx + sign * rank * 20.0 * ux, px0 + margin), px0 + pw - margin)
+        y = min(max(by + sign * rank * 20.0 * uy, py0 + margin), py0 + pl - margin)
         return x, y, pit.floor_elevation()
 
     def ramp_leg_length(
@@ -910,12 +1099,15 @@ class MineSim:
                     truck.ramp_rim = None
                     truck.ramp_ex = None
 
-                # Queue for the excavator
+                # Queue for an available excavator slot
                 truck.set("queue", env.now)
                 self.load_queue.append(truck)
                 t_arrive = env.now
-                with self.excavator.request() as req:
-                    yield req
+                slot_idx = yield self._excavator_pool.get()
+                slot = self._excavator_slots[slot_idx]
+                truck.excavator_slot = slot_idx
+                slot["truck_id"] = truck.id
+                try:
                     while True:
                         pit, dump = self.pit, self.dump
                         route = self._resolve_route()
@@ -933,7 +1125,8 @@ class MineSim:
                             truck.queue_time_s += env.now - t_arrive
                             self._park(truck)
                             return
-                        self.excavator_state = "waiting_for_blast"
+                        slot["state"] = "waiting_for_blast"
+                        self._sync_excavator_state()
                         yield self._blast_event
 
                     self.load_queue.remove(truck)
@@ -945,29 +1138,31 @@ class MineSim:
                     truck.in_pit = in_pit_load
                     if in_pit_load:
                         truck.ramp_rim = self._rim_xyz(route)
-                        truck.ramp_ex = self._excavator_xyz(pit, route)
+                        truck.ramp_ex = self._excavator_xyz(pit, route, slot_idx)
                     else:
                         truck.ramp_rim = None
                         truck.ramp_ex = None
 
                     truck.set("spot", env.now, self.cfg["trucks"]["spot_time_s"])
-                    self.excavator_state = "waiting"
+                    slot["state"] = "waiting"
+                    self._sync_excavator_state()
                     yield env.timeout(self.cfg["trucks"]["spot_time_s"])
 
                     truck.set("load", env.now)
-                    self.excavator_state = "loading"
-                    pass_time = self.cfg["excavator"]["pass_time_s"]
+                    slot["state"] = "loading"
+                    self._sync_excavator_state()
+                    pass_time = self.pass_time_s
                     # Whole buckets until within half a bucket of rated payload.
                     while truck.payload_t < self.payload_t - 0.5 * self.bucket_t:
                         if in_pit_load and not pit.complete:
                             prev_bench = pit.bench
-                            cur_ex = self._excavator_xyz(pit, route)
+                            cur_ex = self._excavator_xyz(pit, route, slot_idx)
                         got_m3, got_m, got_d, got_paf = self._dig_bucket_geology(pit, self.bucket_t / self.density)
                         if got_m3 <= 0:
                             break
                         if in_pit_load:
                             if not pit.complete and pit.bench == prev_bench:
-                                truck.ramp_ex = self._excavator_xyz(pit, route)
+                                truck.ramp_ex = self._excavator_xyz(pit, route, slot_idx)
                             else:
                                 truck.ramp_ex = cur_ex
                         got_t = got_m3 * self.density
@@ -984,11 +1179,19 @@ class MineSim:
                         self.fe_dug_t += got_m["Fe_t"]
                         truck.t1 = env.now + pass_time
                         yield env.timeout(pass_time)
+                        slot["busy_s"] += pass_time
                         self.excavator_busy_s += pass_time
                     if not pit.complete and not pit.has_blasted_on_current_bench() and not self.auto_blast:
-                        self.excavator_state = "waiting_for_blast"
+                        slot["state"] = "waiting_for_blast"
                     else:
-                        self.excavator_state = "idle"
+                        slot["state"] = "idle"
+                    self._sync_excavator_state()
+                finally:
+                    slot["truck_id"] = None
+                    if slot["state"] in ("loading", "waiting"):
+                        slot["state"] = "idle"
+                        self._sync_excavator_state()
+                    self._excavator_pool.put(slot_idx)
 
                 if truck.payload_t <= 0:
                     if self.pit is None or self.pit.complete:
@@ -1315,22 +1518,30 @@ class MineSim:
             "z": round(z, 2), "heading": round(heading, 4),
             "payload_t": round(t.payload_t, 1), "material": t.material,
             "grade_gt": round(grade_gt, 2), "loads": t.loads, "retiring": t.retire,
+            "excavator_slot": t.excavator_slot,
         }
 
-    def excavator_pose(self) -> dict | None:
+    def excavator_poses(self) -> list[dict]:
         if self.pit is None or self.route is None:
-            return None
-        cell = self.pit.current_cell()
+            return []
         lx, ly = self.route.start
-        if cell is None:
-            x, y = lx - 10.0, ly
-        else:
-            x, y = self.terrain.cell_center(cell)
-        return {
-            "x": round(x, 2), "y": round(y, 2), "z": round(self.pit.floor_elevation(), 2),
-            "heading": round(math.atan2(ly - y, lx - x), 4),
-            "state": "done" if self.pit.complete and self.excavator_state != "loading" else self.excavator_state,
-        }
+        poses = []
+        for idx, slot in enumerate(self._excavator_slots):
+            x, y, z = self._excavator_xyz(self.pit, self.route, idx)
+            st = "done" if self.pit.complete and slot["state"] != "loading" else slot["state"]
+            poses.append({
+                "id": slot["id"],
+                "slot": idx,
+                "x": round(x, 2), "y": round(y, 2), "z": round(z, 2),
+                "heading": round(math.atan2(ly - y, lx - x), 4),
+                "state": st,
+                "truck_id": slot["truck_id"],
+            })
+        return poses
+
+    def excavator_pose(self) -> dict | None:
+        poses = self.excavator_poses()
+        return poses[0] if poses else None
 
     def stats(self) -> dict:
         hours = self.env.now / 3600.0
@@ -1366,6 +1577,17 @@ class MineSim:
         any_topsoil_stripped = any(p.topsoil_stripped for p in pits.values())
         any_overburden_ready = any(p.overburden_free_dig_done for p in pits.values())
         min_holes_3d = int(self.cfg.get("drilling", {}).get("min_holes_for_3d", 4))
+        plants_dict = self.mine_layout.plants
+        has_plant = bool(plants_dict)
+        conveyor_connected = any(
+            bool(self.mine_layout.connected_stockpile_ids_for_plant(pid))
+            for pid in plants_dict
+        )
+        slurry_plants = [pid for pid, pl in plants_dict.items() if pl.route_spec["generates_slurry"]]
+        pipeline_connected = (
+            True if (has_plant and not slurry_plants)
+            else any(self.mine_layout.connected_tsf_id_for_plant(pid) is not None for pid in slurry_plants)
+        )
         readiness = {
             "drilled_ready": len(self.mine_layout.drillholes) >= min_holes_3d,
             "has_pit": has_pit,
@@ -1376,6 +1598,9 @@ class MineSim:
             "waste_connected": waste_connected,
             "overburden_ready": any_overburden_ready,
             "assigned": self.ready,
+            "has_plant": has_plant,
+            "conveyor_connected": conveyor_connected,
+            "pipeline_connected": pipeline_connected,
         }
         if self.pit is not None:
             pit_bench = min(self.pit.bench + 1, self.pit.n_benches)
@@ -1423,7 +1648,12 @@ class MineSim:
             "mass_balance_error_t": mb["error_t"],
             "loads": self.loads_dumped,
             "productivity_tph": round(mb["dumped_t"] / hours, 1) if hours > 0 else 0.0,
-            "excavator_utilisation": round(self.excavator_busy_s / self.env.now, 3) if self.env.now else 0.0,
+            "excavator_utilisation": round(
+                min(1.0, self.excavator_busy_s / (self.env.now * max(1, self.excavator_count))), 3
+            ) if self.env.now else 0.0,
+            "excavators": self.excavator_count,
+            "bucket_upgrade_level": self.bucket_upgrade_level,
+            "pass_time_s": round(self.pass_time_s, 1),
             "avg_queue_min_per_load": round(sum(t.queue_time_s for t in self.trucks) / loads / 60.0, 2),
             "pit_removed_bank_m3": round(pit_removed, 1),
             "pit_design_bank_m3": round(pit_design, 1),
@@ -1498,6 +1728,9 @@ class MineSim:
             "tsf_capex_usd": econ["tsf_capex_usd"],
             "paf_capex_usd": econ["paf_capex_usd"],
             "road_capex_usd": econ["road_capex_usd"],
+            "conveyor_capex_usd": econ["conveyor_capex_usd"],
+            "pipeline_capex_usd": econ["pipeline_capex_usd"],
+            "equipment_capex_usd": econ["equipment_capex_usd"],
             "capex_usd": econ["capex_usd"],
             "total_spend_usd": econ["total_spend_usd"],
             "net_cashflow_usd": econ["net_cashflow_usd"],
@@ -1543,6 +1776,7 @@ class MineSim:
             "time": round(self.env.now, 2),
             "trucks": [self.truck_pose(t) for t in self.trucks],
             "excavator": self.excavator_pose(),
+            "excavators": self.excavator_poses(),
             "stats": self.stats(),
             "layout": self.layout(),
             "terrain_diff": {

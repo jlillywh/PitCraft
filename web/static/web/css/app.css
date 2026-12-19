@@ -191,6 +191,15 @@ body.draw-mode #view { cursor: crosshair; }
   margin-top: 2px; font-variant-numeric: tabular-nums; }
 #readiness-box { background: rgba(255,255,255,0.04); border: 1px solid var(--line); border-radius: 6px;
   padding: 6px 8px; margin-bottom: 6px; }
+#capex-shop { display: flex; flex-direction: column; gap: 5px; background: rgba(255,255,255,0.04);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-bottom: 4px; font-size: 11px; }
+.cap-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cap-row span { color: var(--muted); }
+.cap-row strong { color: var(--text); }
+.cap-row button { padding: 2px 7px; font-size: 11px; background: #233b2e; border-color: #34d399; color: #d1fae5; }
+.cap-row button:hover { background: #2c4c3b; }
+#btn-link-autoroute { background: #1e4b5a; border-color: #38bdf8; }
+#btn-link-autoroute:hover { background: #266074; }
 #readiness-list { list-style: none; margin: 0 0 6px; padding: 0; font-size: 11px; display: flex; flex-direction: column; gap: 2px; }
 #readiness-list li { color: var(--muted); }
 #readiness-list li::before { content: "○ "; color: #64748b; }

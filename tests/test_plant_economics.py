@@ -18,9 +18,13 @@ def _setup_mine_with_stockpile_and_plant(world: World):
     # Ore stockpile 2
     assert tools.propose_stockpile(world, x=360.0, y=70.0, width=80.0, length=80.0)["ok"]
     assert tools.confirm_build(world)["ok"]
-    # Processing plant 1
+    # Processing plant 1 + TSF 1 + Ore Conveyor + Slurry Pipeline
     assert tools.propose_plant(world, x=250.0, y=310.0, width=60.0, length=40.0)["ok"]
     assert tools.confirm_build(world)["ok"]
+    assert tools.propose_tsf(world, x=20.0, y=270.0, width=100.0, length=80.0)["ok"]
+    assert tools.confirm_build(world)["ok"]
+    assert tools.propose_conveyor(world)["ok"] and tools.confirm_build(world)["ok"]
+    assert tools.propose_pipeline(world)["ok"] and tools.confirm_build(world)["ok"]
     # Roads
     assert tools.propose_haul_road(world, [[230.0, 180.0], [300.0, 180.0], [355.0, 300.0]])["ok"]
     assert tools.confirm_build(world)["ok"]
@@ -32,11 +36,15 @@ def _setup_mine_with_stockpile_and_plant(world: World):
 def test_plant_hand_calculated_reclaim_recovery_and_terrain_volume():
     cfg = merged(load_config(), {"scenario": {"start": "bare"}})
     w = World(cfg)
-    # Build just an ore stockpile and a 4,000 t/day, 92% recovery plant
+    # Build an ore stockpile, 4,000 t/day CIL plant, TSF, conveyor, and slurry pipeline
     assert tools.propose_stockpile(w, x=300.0, y=100.0, width=80.0, length=80.0)["ok"]
     assert tools.confirm_build(w)["ok"]
     assert tools.propose_plant(w, x=200.0, y=100.0, width=60.0, length=40.0, throughput_tpd=4000.0, recovery=0.92)["ok"]
     assert tools.confirm_build(w)["ok"]
+    assert tools.propose_tsf(w, x=40.0, y=100.0, width=100.0, length=80.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_conveyor(w)["ok"] and tools.confirm_build(w)["ok"]
+    assert tools.propose_pipeline(w)["ok"] and tools.confirm_build(w)["ok"]
 
     sp = w.layout.dumps[1]
     # Seed stockpile with 10,000 t of 2.0 g/t ore (= 20,000 g Au)

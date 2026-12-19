@@ -110,6 +110,7 @@ Keep the two in step.
 | plant.throughput_tpd | 4,000 t/day | Typical mid-tier open-pit CIL gold plant (~1.46 Mt/year). |
 | plant.recovery | 0.92 (92%) | Standard CIL/CIP metallurgical gold recovery for free-milling hard-rock ore. |
 | plant.step_s | 300 s | Continuous SimPy integration cadence (plus exact flush at the end of every `run_for`). |
+| plant.require_connections | `true` | Requires an Ore Conveyor (or haul road link) from an Ore Stockpile to the Plant, and a Slurry Pipeline from the Plant to a TSF for slurry-generating routes (`cil`, `flotation`, `beneficiation`). |
 
 ## Economics (USD)
 | Key | Value | Reason |
@@ -118,6 +119,11 @@ Keep the two in step.
 | economics.plant_capex_usd_per_tpd | $1,500 /tpd | Baseline CIL mill capital cost per t/day capacity (`$6.0M` at 4,000 t/d), scaled by route (`0.45×` Heap Leach, `0.90×` Flotation, `0.40×` Iron Beneficiation). |
 | economics.tsf_capex_usd_m2 | $45 /m² | Tailings Storage Facility embankment & basin prep CAPEX (`$360k` for 100 × 80 m basin). |
 | economics.paf_dump_capex_usd_m2 | $25 /m² | Engineered PAF waste dump compacted clay/HDPE basal liner & encapsulation CAPEX (`$160k` for 80 × 80 m pad). |
+| economics.conveyor_capex_usd_m | $450 /m | Overland troughed belt conveyor & apron feeder from Ore Stockpile to Plant crusher/mill. |
+| economics.pipeline_capex_usd_m | $320 /m | Twin HDPE tailings slurry discharge & reclaim water return pipeline corridor between Plant and TSF. |
+| economics.excavator_capex_usd | $2,500,000 | Purchase CAPEX for each additional ~200 t class hydraulic excavator (adds parallel loading capacity). |
+| economics.truck_capex_usd | $1,200,000 | Purchase CAPEX for each additional ~90 t rigid haul truck. |
+| economics.bucket_upgrade_capex_usd | $600,000 | High-capacity rock bucket & hydraulics upgrade (+25% bucket payload, −10% cycle pass time). |
 | economics.road_capex_usd_m | $250 /m | Engineered mine haul road construction CAPEX (`$50k` per 200 m). |
 | economics.gold_price_usd_oz | $2,600 /oz | Broad recent realized gold price assumption. |
 | economics.copper_price_usd_t | $9,000 /t | Realized copper price for copper and gold-copper porphyry presets. |

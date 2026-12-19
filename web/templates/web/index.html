@@ -194,6 +194,8 @@
       <button class="tool-btn" data-tool="plant" type="button" title="Drag a rectangle on the map to propose a processing plant">Plant</button>
       <button class="tool-btn" data-tool="tsf" type="button" title="Drag a rectangle on the map to propose a Tailings Storage Facility">TSF (Tailings)</button>
       <button class="tool-btn" data-tool="road" type="button" title="Click waypoints to draw a haul road (double-click or Enter to finish)">Haul Road</button>
+      <button class="tool-btn" data-tool="conveyor" type="button" title="Connect an Ore Stockpile to a Processing Plant with an overland Ore Conveyor">Ore Conveyor</button>
+      <button class="tool-btn" data-tool="pipeline" type="button" title="Connect a Processing Plant to a TSF with a twin Slurry &amp; Reclaim Pipeline">Slurry Pipe</button>
       <button class="tool-btn" data-tool="blast_strip" type="button" title="Drag a box inside a pit to blast a strip">Blast Strip</button>
       <button class="tool-btn" data-tool="assign" type="button" title="Assign excavator and set ore cutoff grade">Assign &amp; Cutoff</button>
     </div>
@@ -240,12 +242,15 @@
       <div class="opt-group" data-for="tsf" hidden>
         <label>Dam height (m) <input id="opt-tsf-dam" type="number" value="15" min="3" max="60" step="1"></label>
       </div>
-      <div class="opt-group" data-for="road" hidden>
+      <div class="opt-group" data-for="road conveyor pipeline" hidden>
         <div class="muted" id="road-pts-count">0 waypoints</div>
         <div class="opt-actions">
           <button id="btn-road-finish" type="button">Finish</button>
           <button id="btn-road-undo" type="button">Undo</button>
           <button id="btn-road-clear" type="button">Clear</button>
+        </div>
+        <div class="opt-actions" id="link-autoroute-row" hidden>
+          <button id="btn-link-autoroute" type="button" title="Automatically route a direct link between built facilities">Auto-route link</button>
         </div>
       </div>
       <div class="opt-group" data-for="assign" hidden>
@@ -301,6 +306,27 @@
         </dl>
       </details>
       <details open class="stats-sec">
+        <summary>Capital Improvements</summary>
+        <div id="capex-shop">
+          <div class="cap-row">
+            <span>Excavators (<strong id="s-ex-count">1</strong>/6)</span>
+            <button id="btn-buy-excavator" type="button" title="Buy an additional 200 t hydraulic excavator to load trucks in parallel ($2.5M CAPEX)">+$2.5M</button>
+          </div>
+          <div class="cap-row">
+            <span>Haul Truck (+1)</span>
+            <button id="btn-buy-truck" type="button" title="Buy an additional 90 t rigid haul truck ($1.2M CAPEX)">+$1.2M</button>
+          </div>
+          <div class="cap-row">
+            <span>Bucket (<strong id="s-bucket-tier">T0</strong>/3)</span>
+            <button id="btn-buy-bucket" type="button" title="Upgrade excavator bucket &amp; hydraulics: +25% payload, -10% pass time ($0.6M CAPEX)">+$0.6M</button>
+          </div>
+          <div class="cap-row">
+            <span>Expand Plant (+2k t/d)</span>
+            <button id="btn-buy-plant-exp" type="button" title="Expand processing plant throughput by +2,000 t/day (CAPEX scales by route)">Expand</button>
+          </div>
+        </div>
+      </details>
+      <details open class="stats-sec">
         <summary>Mine Sequence</summary>
         <div id="readiness-box">
           <ul id="readiness-list">
@@ -309,6 +335,7 @@
             <li id="chk-seq-topsoil-strip">3. Strip topsoil (0.5 m, free-dig)</li>
             <li id="chk-seq-ob">4. Waste Dump + Road → Free-Dig OB</li>
             <li id="chk-seq-assign">5. Assign fleet &amp; mine bedrock</li>
+            <li id="chk-seq-process">6. Ore Conveyor + Slurry Pipe → Mill</li>
           </ul>
           <div class="opt-actions">
             <button id="btn-strip-topsoil" type="button" title="Strip 0.5 m organic topsoil from pit to connected Topsoil Pile ($0 explosives)">Strip Topsoil</button>

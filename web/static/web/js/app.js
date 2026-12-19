@@ -74,7 +74,8 @@ const S = {
   blastEffects: [],
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
-  trucks: new Map(), excavator: null,
+  trucks: new Map(), excavator: null, excavators: new Map(),
+  conveyorBelts: [],
   simTime: 0, passTime: 30, running: false, assigned: false,
   sub: {
     open: false,
@@ -674,6 +675,115 @@ function buildLayout(layout) {
     );
     tsfLabel.position.copy(toV(tx + tw / 2, ty + tl + 6, baseZ + h + 3));
     g.add(tsfLabel);
+  }
+
+  // Render Ore Conveyors (elevated steel truss gallery + troughed belt + ore lumps).
+  S.conveyorBelts = [];
+  const trussMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+  const beltMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+  const oreRibbonMat = new THREE.MeshLambertMaterial({ color: 0xeab308 });
+  for (const cv of layout.conveyors || []) {
+    const pts = cv.points || [];
+    if (pts.length < 2) continue;
+    const elev = 3.2;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+      const z1 = heightAt(x1, y1) + elev;
+      const z2 = heightAt(x2, y2) + elev;
+      const p1 = toV(x1, y1, z1), p2 = toV(x2, y2, z2);
+      const seg = p2.clone().sub(p1);
+      const len = seg.length();
+      if (len < 0.2) continue;
+      const mid = p1.clone().add(p2).multiplyScalar(0.5);
+      const yaw = Math.atan2(-seg.z, seg.x);
+      const pitch = Math.asin(Math.max(-1, Math.min(1, seg.y / len)));
+      const grp = new THREE.Group();
+      grp.position.copy(mid);
+      grp.rotation.order = 'YXZ';
+      grp.rotation.y = yaw;
+      grp.rotation.z = pitch;
+      grp.add(box(len, 0.75, 2.2, trussMat, 0, -0.35, 0));
+      grp.add(box(len, 0.28, 1.5, beltMat, 0, 0.12, 0));
+      grp.add(box(len * 0.98, 0.28, 0.9, oreRibbonMat, 0, 0.34, 0));
+      g.add(grp);
+      // Support trestle legs every ~18 m
+      const nLegs = Math.max(2, Math.ceil(len / 18) + 1);
+      for (let li = 0; li < nLegs; li++) {
+        const t = li / (nLegs - 1);
+        const lx = x1 + (x2 - x1) * t;
+        const ly = y1 + (y2 - y1) * t;
+        const lz = heightAt(lx, ly);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.45, elev, 2.0), trussMat);
+        leg.position.copy(toV(lx, ly, lz + elev * 0.5));
+        leg.rotation.y = yaw;
+        g.add(leg);
+      }
+      // Animated ore lumps riding along the belt
+      const nLumps = Math.max(2, Math.min(12, Math.floor(len / 10)));
+      const lumps = [];
+      for (let ki = 0; ki < nLumps; ki++) {
+        const lump = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.55, 0.95), ORE_LOAD);
+        g.add(lump);
+        lumps.push({ mesh: lump, phase: ki / nLumps });
+      }
+      S.conveyorBelts.push({ p1, p2, lumps });
+    }
+    const midPt = pts[Math.floor(pts.length / 2)];
+    const cvTag = label(`Conveyor ${cv.id} (${Math.round(cv.length_m || 0)} m)`);
+    cvTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 6.0));
+    g.add(cvTag);
+  }
+
+  // Render Twin HDPE Slurry Discharge + Reclaim Water Return Pipelines.
+  const slurryPipeMat = new THREE.MeshLambertMaterial({ color: 0xc26d38 });
+  const reclaimPipeMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+  const sleeperMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+  for (const pp of layout.pipelines || []) {
+    const pts = pp.points || [];
+    if (pts.length < 2) continue;
+    const elev = 1.05;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+      const z1 = heightAt(x1, y1) + elev;
+      const z2 = heightAt(x2, y2) + elev;
+      const p1 = toV(x1, y1, z1), p2 = toV(x2, y2, z2);
+      const seg = p2.clone().sub(p1);
+      const len = seg.length();
+      if (len < 0.2) continue;
+      const mid = p1.clone().add(p2).multiplyScalar(0.5);
+      const yaw = Math.atan2(-seg.z, seg.x);
+      const pitch = Math.asin(Math.max(-1, Math.min(1, seg.y / len)));
+      const grp = new THREE.Group();
+      grp.position.copy(mid);
+      grp.rotation.order = 'YXZ';
+      grp.rotation.y = yaw;
+      grp.rotation.z = pitch;
+      const slCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, len, 10), slurryPipeMat);
+      slCyl.rotation.z = Math.PI / 2;
+      slCyl.position.set(0, 0.2, -0.75);
+      grp.add(slCyl);
+      const rcCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, len, 10), reclaimPipeMat);
+      rcCyl.rotation.z = Math.PI / 2;
+      rcCyl.position.set(0, 0.2, 0.75);
+      grp.add(rcCyl);
+      g.add(grp);
+      // Pipe support sleepers every ~14 m
+      const nSup = Math.max(2, Math.ceil(len / 14) + 1);
+      for (let si = 0; si < nSup; si++) {
+        const t = si / (nSup - 1);
+        const sx = x1 + (x2 - x1) * t;
+        const sy = y1 + (y2 - y1) * t;
+        const sz = heightAt(sx, sy);
+        const slp = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.75, 2.4), sleeperMat);
+        slp.position.copy(toV(sx, sy, sz + 0.4));
+        slp.rotation.y = yaw;
+        g.add(slp);
+      }
+    }
+    const midPt = pts[Math.floor(pts.length / 2)];
+    const ppTag = label(`Slurry/Reclaim Pipe ${pp.id} (${Math.round(pp.length_m || 0)} m)`);
+    ppTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 4.0));
+    g.add(ppTag);
   }
 
   scene.add(g);
@@ -1435,6 +1545,12 @@ function pendingSummary(pending) {
   if (pending.type === 'road') {
     return `Pending haul road (${pending.points.length} points)`;
   }
+  if (pending.type === 'conveyor') {
+    return `Pending Ore Conveyor (${Math.round(pending.length_m || 0)} m, CAPEX $${fmt(pending.capex_usd || 0)})`;
+  }
+  if (pending.type === 'pipeline') {
+    return `Pending Slurry & Reclaim Pipe (${Math.round(pending.length_m || 0)} m, CAPEX $${fmt(pending.capex_usd || 0)})`;
+  }
   return `Pending ${pending.type || 'proposal'}`;
 }
 
@@ -1467,9 +1583,10 @@ function updatePending(pending) {
     const tag = label(pendingSummary(pending));
     tag.position.copy(toV(x + w / 2, y + l + 6, heightAt(x + w / 2, y + l) + 2.5));
     g.add(tag);
-  } else if (pending.type === 'road' && Array.isArray(pending.points) && pending.points.length >= 2) {
+  } else if ((pending.type === 'road' || pending.type === 'conveyor' || pending.type === 'pipeline') && Array.isArray(pending.points) && pending.points.length >= 2) {
     const pts = pending.points.map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
-    g.add(dashedLine(pts, 0xffe082));
+    const col = pending.type === 'conveyor' ? 0xf59e0b : (pending.type === 'pipeline' ? 0x38bdf8 : 0xffe082);
+    g.add(dashedLine(pts, col));
     const mid = pending.points[Math.floor(pending.points.length / 2)];
     const tag = label(pendingSummary(pending));
     tag.position.copy(toV(mid[0], mid[1], heightAt(mid[0], mid[1]) + 2.5));
@@ -1535,7 +1652,7 @@ function solveExcavatorIK(rTarget, yTarget) {
   return { boomAngle, stickAngle };
 }
 
-function makeExcavator() {
+function makeExcavator(id = 1) {
   const g = new THREE.Group();
   // Undercarriage tracks + slew ring
   g.add(box(7.0, 1.4, 1.6, DARK, 0, 0.7, 2.4));
@@ -1602,19 +1719,20 @@ function makeExcavator() {
   stickPivot.rotation.z = rest.stickAngle;
   bucketPivot.rotation.z = -0.3;
 
-  const tag = label('EX1');
+  const tag = label(`EX${id}`);
   tag.position.set(0, 10.5, 0);
   g.add(tag);
   scene.add(g);
-  return { obj: g, target: null };
+  return { id, obj: g, target: null };
 }
 
 function removeExcavator() {
-  if (S.excavator) {
-    S.excavator.obj.traverse((o) => { if (o.element) o.element.remove(); });
-    scene.remove(S.excavator.obj);
-    S.excavator = null;
+  for (const ex of S.excavators.values()) {
+    ex.obj.traverse((o) => { if (o.element) o.element.remove(); });
+    scene.remove(ex.obj);
   }
+  S.excavators.clear();
+  S.excavator = null;
 }
 
 function clearEquipment() {
@@ -1643,12 +1761,24 @@ function setTargets(state) {
       S.trucks.delete(id);
     }
   }
-  if (state.excavator) {
-    if (!S.excavator) S.excavator = makeExcavator();
-    S.excavator.target = state.excavator;
-  } else {
-    removeExcavator();
+  const exList = Array.isArray(state.excavators) && state.excavators.length
+    ? state.excavators
+    : (state.excavator ? [{ id: 1, slot: 0, ...state.excavator }] : []);
+  const seenEx = new Set();
+  for (const exData of exList) {
+    const eid = Number(exData.id ?? 1);
+    seenEx.add(eid);
+    if (!S.excavators.has(eid)) S.excavators.set(eid, makeExcavator(eid));
+    S.excavators.get(eid).target = exData;
   }
+  for (const [eid, ex] of S.excavators) {
+    if (!seenEx.has(eid)) {
+      ex.obj.traverse((o) => { if (o.element) o.element.remove(); });
+      scene.remove(ex.obj);
+      S.excavators.delete(eid);
+    }
+  }
+  S.excavator = S.excavators.get(1) || null;
 }
 
 function angleLerp(a, b, f) {
@@ -1659,21 +1789,22 @@ function angleLerp(a, b, f) {
 function visualGoalForEntity(entity, isTruck) {
   const t = entity.target;
   const goal = toV(t.x, t.y, t.z);
-  if (isTruck && S.excavator && S.excavator.target) {
-    const ex = S.excavator.target;
-    const dEx = Math.hypot(t.x - ex.x, t.y - ex.y);
-    if ((t.state === 'spot' || t.state === 'load') && dEx < 6.0) {
-      // Visually spot the truck 11.2 m ahead along its haul heading so its bed sits
-      // directly under the excavator's swing arc (9.9 m from slew axis) without overlapping EX1.
-      const offset = 11.2;
-      goal.x += offset * Math.cos(t.heading);
-      goal.z -= offset * Math.sin(t.heading);
-    } else if (t.state === 'queue' && dEx > 6.0 && dEx < 60.0) {
-      // Keep waiting queue trucks clearly spaced behind the offset loading truck.
-      const ux = (t.x - ex.x) / dEx;
-      const uy = (t.y - ex.y) / dEx;
-      goal.x += 10.5 * ux;
-      goal.z -= 10.5 * uy;
+  if (isTruck && S.excavators.size) {
+    const slotId = Number(t.excavator_slot ?? 0) + 1;
+    const exObj = S.excavators.get(slotId) || S.excavator;
+    const ex = exObj && exObj.target;
+    if (ex) {
+      const dEx = Math.hypot(t.x - ex.x, t.y - ex.y);
+      if ((t.state === 'spot' || t.state === 'load') && dEx < 6.0) {
+        const offset = 11.2;
+        goal.x += offset * Math.cos(t.heading);
+        goal.z -= offset * Math.sin(t.heading);
+      } else if (t.state === 'queue' && dEx > 6.0 && dEx < 60.0) {
+        const ux = (t.x - ex.x) / dEx;
+        const uy = (t.y - ex.y) / dEx;
+        goal.x += 10.5 * ux;
+        goal.z -= 10.5 * uy;
+      }
     }
   }
   return goal;
@@ -1799,7 +1930,9 @@ function updateHud(state) {
   $('chk-seq-topsoil-strip')?.classList.toggle('done', Boolean(rd.topsoil_stripped));
   $('chk-seq-ob')?.classList.toggle('done', Boolean(rd.has_waste_dump && rd.waste_connected && rd.overburden_ready));
   $('chk-seq-assign')?.classList.toggle('done', Boolean(rd.assigned));
+  $('chk-seq-process')?.classList.toggle('done', Boolean(rd.has_plant && rd.conveyor_connected && rd.pipeline_connected));
   S.assigned = Boolean(rd.assigned);
+  if (typeof s.pass_time_s === 'number' && s.pass_time_s > 0) S.passTime = s.pass_time_s;
   $('s-blasted-bank').textContent = `${fmt(s.blasted_in_place_m3 ?? 0)} m³`;
   $('s-blasted-loose').textContent = `${fmt(s.blasted_in_place_loose_m3 ?? 0)} m³`;
   $('s-explosives').textContent = `${fmt(s.explosives_kg ?? 0)} kg`;
@@ -1869,8 +2002,21 @@ function updateHud(state) {
   if (capEl) {
     capEl.textContent = fmtUsd(capex);
     capEl.title = `Plant ${fmtUsd(s.plant_capex_usd ?? 0)} · TSF ${fmtUsd(s.tsf_capex_usd ?? 0)} · ` +
-      `PAF ${fmtUsd(s.paf_capex_usd ?? 0)} · Roads ${fmtUsd(s.road_capex_usd ?? 0)}`;
+      `PAF ${fmtUsd(s.paf_capex_usd ?? 0)} · Roads ${fmtUsd(s.road_capex_usd ?? 0)} · ` +
+      `Conveyors ${fmtUsd(s.conveyor_capex_usd ?? 0)} · Pipelines ${fmtUsd(s.pipeline_capex_usd ?? 0)} · ` +
+      `Equipment ${fmtUsd(s.equipment_capex_usd ?? 0)}`;
   }
+  const exCnt = Number(s.excavators ?? 1);
+  const bTier = Number(s.bucket_upgrade_level ?? 0);
+  if ($('s-ex-count')) $('s-ex-count').textContent = String(exCnt);
+  if ($('s-bucket-tier')) $('s-bucket-tier').textContent = `T${bTier}`;
+  if ($('btn-buy-excavator')) $('btn-buy-excavator').disabled = exCnt >= 6;
+  if ($('btn-buy-truck')) $('btn-buy-truck').disabled = !S.assigned || (s.trucks ?? 0) >= 50;
+  if ($('btn-buy-bucket')) {
+    $('btn-buy-bucket').disabled = bTier >= 3;
+    $('btn-buy-bucket').textContent = bTier >= 3 ? 'MAX' : '+$0.6M';
+  }
+  if ($('btn-buy-plant-exp')) $('btn-buy-plant-exp').disabled = !rd.has_plant;
   const pcfEl = $('s-project-cf');
   if (pcfEl) {
     pcfEl.textContent = fmtUsd(projCf);
@@ -1879,8 +2025,16 @@ function updateHud(state) {
   }
   renderCashflowChart(s.cashflow_history, budget, cashBal, fmtUsdM);
 
-  $('s-plant-state').textContent = s.plant_state && s.plant_state !== 'none'
-    ? `${s.plant_state} (${fmt(s.plant_rate_tpd ?? 0)} t/d)` : 'none';
+  const pStEl = $('s-plant-state');
+  const rawPst = s.plant_state || 'none';
+  S.plantRunning = rawPst === 'running';
+  const prettyPst = rawPst === 'needs_conveyor'
+    ? 'needs Ore Conveyor'
+    : (rawPst === 'needs_pipeline' ? 'needs Slurry Pipe' : rawPst);
+  pStEl.textContent = rawPst !== 'none'
+    ? `${prettyPst} (${fmt(s.plant_rate_tpd ?? 0)} t/d)` : 'none';
+  pStEl.classList.toggle('warn', rawPst === 'needs_conveyor' || rawPst === 'needs_pipeline' || rawPst === 'starved');
+  pStEl.classList.toggle('pos', rawPst === 'running');
   $('s-milled').textContent = `${fmt(s.ore_processed_t ?? 0)} t`;
   $('s-poured-oz').textContent = `${fmt(s.gold_recovered_oz ?? 0, 1)} oz`;
   $('s-cu-rec').textContent = `${fmt(s.cu_recovered_t ?? 0, 1)} t`;
@@ -1954,10 +2108,13 @@ function updateHud(state) {
     return `<li><span>T${t.id}${t.retiring ? ' (leaving)' : ''}</span>` +
       `<span>${fmt(t.payload_t)} t · ${t.loads} loads${matTag} <span class="state st-${t.state}">${stateLabel(t.state)}</span></span></li>`;
   });
-  if (state.excavator) {
-    const exState = state.excavator.state;
+  const exList = Array.isArray(state.excavators) && state.excavators.length
+    ? state.excavators
+    : (state.excavator ? [{ id: 1, ...state.excavator }] : []);
+  for (const ex of exList) {
+    const exState = ex.state;
     const exClass = exState === 'loading' ? 'load' : (exState === 'waiting_for_blast' ? 'waiting_for_blast' : 'parked');
-    items.push(`<li><span>EX1</span><span class="state st-${exClass}">${stateLabel(exState)}</span></li>`);
+    items.push(`<li><span>EX${ex.id ?? 1}</span><span class="state st-${exClass}">${stateLabel(exState)}</span></li>`);
   }
   $('fleet').innerHTML = items.join('');
 }
@@ -2185,14 +2342,15 @@ $('chk-ard-treat')?.addEventListener('change', async (e) => {
   }
 });
 $('btn-reset').addEventListener('click', () => command('reset'));
-$('btn-truck-plus')?.addEventListener('click', () => {
-  const cur = Number($('s-truck-count')?.textContent || 0);
-  callTool('set_fleet', { count: Math.min(50, cur + 1) });
-});
+$('btn-truck-plus')?.addEventListener('click', () => callTool('buy_equipment', { kind: 'truck', count: 1 }));
 $('btn-truck-minus')?.addEventListener('click', () => {
   const cur = Number($('s-truck-count')?.textContent || 0);
   callTool('set_fleet', { count: Math.max(0, cur - 1) });
 });
+$('btn-buy-excavator')?.addEventListener('click', () => callTool('buy_equipment', { kind: 'excavator', count: 1 }));
+$('btn-buy-truck')?.addEventListener('click', () => callTool('buy_equipment', { kind: 'truck', count: 1 }));
+$('btn-buy-bucket')?.addEventListener('click', () => callTool('buy_upgrade', { kind: 'bucket' }));
+$('btn-buy-plant-exp')?.addEventListener('click', () => callTool('buy_upgrade', { kind: 'plant_expansion', add_tpd: 2000 }));
 $('btn-budget-set')?.addEventListener('click', async () => {
   const m = Number($('inp-budget-m')?.value ?? 25);
   if (!Number.isFinite(m) || m < 0) return;
@@ -2266,7 +2424,8 @@ $('btn-clear-clicks').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- graphical map toolbar
 const RECT_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'drill_grid', 'blast_strip']);
-const SINGLE_BUILD_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'road']);
+const POLYLINE_TOOLS = new Set(['road', 'conveyor', 'pipeline']);
+const SINGLE_BUILD_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'road', 'conveyor', 'pipeline']);
 const TOOL_TITLES = {
   orbit: 'Orbit',
   drill: 'Drill Hole',
@@ -2279,6 +2438,8 @@ const TOOL_TITLES = {
   plant: 'Processing Plant',
   tsf: 'TSF (Tailings)',
   road: 'Haul Road',
+  conveyor: 'Ore Conveyor',
+  pipeline: 'Slurry & Reclaim Pipe',
   blast_strip: 'Blast Strip',
   assign: 'Assign & Cutoff',
 };
@@ -2294,6 +2455,8 @@ const TOOL_HINTS = {
   plant: 'Left-drag a rectangle on the map to propose a processing plant (choose route below).',
   tsf: 'Left-drag a rectangle on the map to propose a Tailings Storage Facility. Esc to cancel.',
   road: 'Click waypoints on the map for a haul road; double-click or press Enter to propose.',
+  conveyor: 'Click waypoints from an Ore Stockpile to a Plant (or click Auto-route link) to feed crushed ore to the mill.',
+  pipeline: 'Click waypoints from a Plant to a TSF (or click Auto-route link) to carry tailings slurry out & reclaim water back.',
   blast_strip: 'Left-drag a rectangle inside a pit to blast a strip on its current bench.',
   assign: 'Choose a pit, waste dump, optional ore stockpile, and optional PAF dump.',
 };
@@ -2585,6 +2748,9 @@ function setTool(name) {
       }
     }
   }
+  if ($('link-autoroute-row')) {
+    $('link-autoroute-row').hidden = !(name === 'conveyor' || name === 'pipeline');
+  }
   if (name === 'assign') {
     refreshAssignOptions();
     const inp = $('opt-cutoff');
@@ -2594,11 +2760,14 @@ function setTool(name) {
 
 async function finishRoadDraft() {
   if (S.roadDraft.length < 2) {
-    log('Haul road needs at least 2 points.');
+    log('Need at least 2 waypoints.');
     return;
   }
   const pts = S.roadDraft.map(([x, y]) => [Number(x.toFixed(1)), Number(y.toFixed(1))]);
-  const r = await callTool('propose_haul_road', { points: pts });
+  const toolName = S.tool === 'conveyor'
+    ? 'propose_conveyor'
+    : (S.tool === 'pipeline' ? 'propose_pipeline' : 'propose_haul_road');
+  const r = await callTool(toolName, { points: pts });
   if (r.ok) clearRoadDraft();
 }
 
@@ -2637,6 +2806,15 @@ $('btn-tool-close')?.addEventListener('click', () => setTool('orbit'));
 $('btn-road-finish')?.addEventListener('click', finishRoadDraft);
 $('btn-road-undo')?.addEventListener('click', () => { S.roadDraft.pop(); drawRoadDraft(); });
 $('btn-road-clear')?.addEventListener('click', clearRoadDraft);
+$('btn-link-autoroute')?.addEventListener('click', async () => {
+  if (S.tool === 'conveyor') {
+    const r = await callTool('propose_conveyor', {});
+    if (r.ok) clearRoadDraft();
+  } else if (S.tool === 'pipeline') {
+    const r = await callTool('propose_pipeline', {});
+    if (r.ok) clearRoadDraft();
+  }
+});
 $('opt-plant-route')?.addEventListener('change', (e) => {
   const d = ROUTE_DEFAULTS[e.target.value];
   if (d) {
@@ -2669,7 +2847,7 @@ window.addEventListener('keydown', (ev) => {
     if (S.roadDraft.length) clearRoadDraft();
     else if (S.dragStart) clearDragPreview();
     else if (S.tool !== 'orbit') setTool('orbit');
-  } else if (ev.key === 'Enter' && S.tool === 'road' && S.roadDraft.length >= 2) {
+  } else if (ev.key === 'Enter' && POLYLINE_TOOLS.has(S.tool) && S.roadDraft.length >= 2) {
     ev.preventDefault();
     finishRoadDraft();
   }
@@ -2759,7 +2937,7 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
   $('cursor').textContent = p ? `x ${p.x.toFixed(0)} m, y ${p.y.toFixed(0)} m, z ${p.z.toFixed(1)} m` : 'x –, y –';
   if (S.dragStart && p && RECT_TOOLS.has(S.tool)) {
     drawDragRect(S.dragStart, p);
-  } else if (S.tool === 'road' && S.roadDraft.length) {
+  } else if (POLYLINE_TOOLS.has(S.tool) && S.roadDraft.length) {
     drawRoadDraft();
   }
 });
@@ -2846,8 +3024,8 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
     return;
   }
 
-  if (S.tool === 'road') {
-    const [rx, ry] = snapOutsidePitRim(p.x, p.y);
+  if (POLYLINE_TOOLS.has(S.tool)) {
+    const [rx, ry] = S.tool === 'road' ? snapOutsidePitRim(p.x, p.y) : [p.x, p.y];
     const prev = S.roadDraft[S.roadDraft.length - 1];
     if (!prev || Math.hypot(rx - prev[0], ry - prev[1]) > 1.5) {
       S.roadDraft.push([rx, ry]);
@@ -2866,7 +3044,7 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
   }
 });
 renderer.domElement.addEventListener('dblclick', () => {
-  if (S.tool === 'road' && S.roadDraft.length >= 2) finishRoadDraft();
+  if (POLYLINE_TOOLS.has(S.tool) && S.roadDraft.length >= 2) finishRoadDraft();
 });
 
 // ---------------------------------------------------------------- loop
@@ -2996,14 +3174,25 @@ function updateExcavatorAnimation(ex, dt, f) {
   const { upper, boomPivot, stickPivot, bucketPivot, bucketLoad, dumpStream, streamChunks } = u;
   const loading = Boolean(ex.target && ex.target.state === 'loading');
 
-  // Find the truck currently being loaded (or spotting) so the bucket aims right into its bed
+  // Find the truck currently assigned to THIS excavator so the bucket aims right into its bed
   let loadTruck = null;
-  for (const tr of S.trucks.values()) {
-    if (tr.target && tr.target.state === 'load') { loadTruck = tr; break; }
+  const exTruckId = ex.target && ex.target.truck_id;
+  const exSlot = ex.target && ex.target.slot != null ? Number(ex.target.slot) : (Number(ex.id ?? 1) - 1);
+  if (exTruckId != null && S.trucks.has(exTruckId)) {
+    loadTruck = S.trucks.get(exTruckId);
   }
   if (!loadTruck) {
     for (const tr of S.trucks.values()) {
-      if (tr.target && tr.target.state === 'spot') { loadTruck = tr; break; }
+      if (tr.target && tr.target.state === 'load' && Number(tr.target.excavator_slot ?? 0) === exSlot) {
+        loadTruck = tr; break;
+      }
+    }
+  }
+  if (!loadTruck) {
+    for (const tr of S.trucks.values()) {
+      if (tr.target && tr.target.state === 'spot' && Number(tr.target.excavator_slot ?? 0) === exSlot) {
+        loadTruck = tr; break;
+      }
     }
   }
 
@@ -3143,9 +3332,20 @@ function animate() {
   lastFrame = now;
   const f = 1 - Math.exp(-dt * 8);
   for (const tr of S.trucks.values()) moveToward(tr, f, true);
-  if (S.excavator) {
-    moveToward(S.excavator, f, false);
-    updateExcavatorAnimation(S.excavator, dt, f);
+  for (const ex of S.excavators.values()) {
+    moveToward(ex, f, false);
+    updateExcavatorAnimation(ex, dt, f);
+  }
+  if (S.conveyorBelts.length) {
+    const beltSpeed = S.running && S.plantRunning ? 0.35 : 0.0;
+    for (const belt of S.conveyorBelts) {
+      for (const l of belt.lumps) {
+        l.phase = (l.phase + dt * beltSpeed) % 1.0;
+        l.mesh.position.lerpVectors(belt.p1, belt.p2, l.phase);
+        l.mesh.position.y += 0.52;
+        l.mesh.visible = Boolean(S.plantRunning);
+      }
+    }
   }
   if (S.blastEffects.length) updateBlastEffects(dt);
   controls.update();

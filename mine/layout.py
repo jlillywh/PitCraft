@@ -1,6 +1,7 @@
 """Mine layout: built pits, dumps, road network and pit/dump access points."""
 from __future__ import annotations
 
+import math
 from typing import Sequence
 
 from .geology import Drillhole
@@ -19,6 +20,8 @@ class MineLayout:
         self.dumps: dict[int, Dump] = {}
         self.plants: dict[int, ProcessingPlant] = {}
         self.tsfs: dict[int, TailingsFacility] = {}
+        self.conveyors: dict[int, dict] = {}
+        self.pipelines: dict[int, dict] = {}
         self.roads: RoadNetwork = roads if roads is not None else RoadNetwork()
         self.loading_points: dict[int, tuple[float, float]] = {}
         self.tip_points: dict[int, tuple[float, float]] = {}
@@ -27,6 +30,8 @@ class MineLayout:
         self._next_dump_id = 1
         self._next_plant_id = 1
         self._next_tsf_id = 1
+        self._next_conveyor_id = 1
+        self._next_pipeline_id = 1
         self._next_drillhole_id = 1
 
     @classmethod
@@ -113,6 +118,72 @@ class MineLayout:
         self._next_tsf_id = max(self._next_tsf_id, tsf_id + 1)
         self.tsfs[tsf_id] = tsf
         return tsf_id
+
+    @staticmethod
+    def _polyline_length(points: Sequence[Sequence[float]]) -> float:
+        pts = [(float(p[0]), float(p[1])) for p in points]
+        total = 0.0
+        for a, b in zip(pts, pts[1:]):
+            total += math.hypot(b[0] - a[0], b[1] - a[1])
+        return total
+
+    def add_conveyor(
+        self,
+        stockpile_id: int,
+        plant_id: int,
+        points: Sequence[Sequence[float]],
+        conveyor_id: int | None = None,
+    ) -> int:
+        if conveyor_id is None:
+            conveyor_id = self._next_conveyor_id
+        self._next_conveyor_id = max(self._next_conveyor_id, conveyor_id + 1)
+        pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in points]
+        length_m = self._polyline_length(pts)
+        self.conveyors[conveyor_id] = {
+            "id": conveyor_id,
+            "stockpile_id": int(stockpile_id),
+            "plant_id": int(plant_id),
+            "points": pts,
+            "length_m": round(length_m, 2),
+        }
+        return conveyor_id
+
+    def add_pipeline(
+        self,
+        plant_id: int,
+        tsf_id: int,
+        points: Sequence[Sequence[float]],
+        pipeline_id: int | None = None,
+    ) -> int:
+        if pipeline_id is None:
+            pipeline_id = self._next_pipeline_id
+        self._next_pipeline_id = max(self._next_pipeline_id, pipeline_id + 1)
+        pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in points]
+        length_m = self._polyline_length(pts)
+        self.pipelines[pipeline_id] = {
+            "id": pipeline_id,
+            "plant_id": int(plant_id),
+            "tsf_id": int(tsf_id),
+            "points": pts,
+            "length_m": round(length_m, 2),
+        }
+        return pipeline_id
+
+    def connected_stockpile_ids_for_plant(self, plant_id: int) -> list[int]:
+        ids = {
+            int(c["stockpile_id"])
+            for c in self.conveyors.values()
+            if int(c["plant_id"]) == int(plant_id)
+            and int(c["stockpile_id"]) in self.dumps
+            and self.dumps[int(c["stockpile_id"])].kind == "ore"
+        }
+        return sorted(ids)
+
+    def connected_tsf_id_for_plant(self, plant_id: int) -> int | None:
+        for _, p in sorted(self.pipelines.items()):
+            if int(p["plant_id"]) == int(plant_id) and int(p["tsf_id"]) in self.tsfs:
+                return int(p["tsf_id"])
+        return None
 
     def add_drillhole(
         self,
@@ -220,6 +291,12 @@ class MineLayout:
             ],
             "tsfs": [
                 tsf.to_dict(tid) for tid, tsf in sorted(self.tsfs.items())
+            ],
+            "conveyors": [
+                dict(c) for _, c in sorted(self.conveyors.items())
+            ],
+            "pipelines": [
+                dict(p) for _, p in sorted(self.pipelines.items())
             ],
             "roads": self.roads.to_list(),
             "drillholes": [

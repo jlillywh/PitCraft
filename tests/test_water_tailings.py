@@ -23,6 +23,8 @@ def test_hand_calculated_slurry_settling_and_reclaim():
     assert tools.confirm_build(w)["ok"]
     assert tools.propose_tsf(w, x=50.0, y=220.0, width=120.0, length=100.0, dam_height_m=15.0)["ok"]
     assert tools.confirm_build(w)["ok"]
+    assert tools.propose_conveyor(w)["ok"] and tools.confirm_build(w)["ok"]
+    assert tools.propose_pipeline(w)["ok"] and tools.confirm_build(w)["ok"]
 
     sp = w.layout.dumps[1]
     sp.place(12000.0 / w.sim.density * w.sim.swell, tonnes=12000.0, gold_g=24000.0)
@@ -106,6 +108,8 @@ def test_full_integrated_mine_7_day_water_solids_mass_gold_balances():
     w.add_click(70.0, 310.0)
     assert "proposed tsf" in run_command(w, "tsf here 100 80 15").lower()
     assert "built tsf 1" in run_command(w, "confirm").lower()
+    assert tools.propose_conveyor(w)["ok"] and tools.confirm_build(w)["ok"]
+    assert tools.propose_pipeline(w)["ok"] and tools.confirm_build(w)["ok"]
 
     assert tools.propose_haul_road(w, [[230.0, 180.0], [300.0, 180.0], [355.0, 300.0]])["ok"]
     assert tools.confirm_build(w)["ok"]

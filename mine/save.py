@@ -223,11 +223,15 @@ def _serialize_world(world: World, name: str) -> dict:
                 "dumps": dumps_data,
                 "plants": plants_data,
                 "tsfs": tsfs_data,
+                "conveyors": [dict(c) for _, c in sorted(layout.conveyors.items())],
+                "pipelines": [dict(p) for _, p in sorted(layout.pipelines.items())],
                 "drillholes": drillholes_data,
                 "next_pit_id": layout._next_pit_id,
                 "next_dump_id": layout._next_dump_id,
                 "next_plant_id": layout._next_plant_id,
                 "next_tsf_id": layout._next_tsf_id,
+                "next_conveyor_id": layout._next_conveyor_id,
+                "next_pipeline_id": layout._next_pipeline_id,
                 "next_drillhole_id": layout._next_drillhole_id,
             },
             "sim": {
@@ -236,6 +240,9 @@ def _serialize_world(world: World, name: str) -> dict:
                 "active_dump_id": sim.active_dump_id,
                 "active_stockpile_id": sim.active_stockpile_id,
                 "active_paf_dump_id": sim.active_paf_dump_id,
+                "excavator_count": int(sim.excavator_count),
+                "bucket_upgrade_level": int(sim.bucket_upgrade_level),
+                "equipment_capex_usd": float(sim.equipment_capex_usd),
                 "next_truck_id": sim._next_id,
                 "trucks": trucks_data,
                 "cutoff_grade_gt": float(sim.cutoff_grade_gt),
@@ -434,6 +441,17 @@ def _restore_world(world: World, data: dict) -> None:
             tsf.pond_volume_m3 = float(td_tsf["pond_volume_m3"])
             layout.add_tsf(tsf, tsf_id=int(td_tsf["id"]))
 
+        for cvd in ld.get("conveyors", []):
+            layout.add_conveyor(
+                int(cvd["stockpile_id"]), int(cvd["plant_id"]), cvd["points"],
+                conveyor_id=int(cvd["id"]),
+            )
+        for ppd in ld.get("pipelines", []):
+            layout.add_pipeline(
+                int(ppd["plant_id"]), int(ppd["tsf_id"]), ppd["points"],
+                pipeline_id=int(ppd["id"]),
+            )
+
         for dhd in ld.get("drillholes", []):
             layout.add_drillhole(
                 dhd["x"], dhd["y"], dhd["collar_z"], dhd["depth_m"],
@@ -446,6 +464,8 @@ def _restore_world(world: World, data: dict) -> None:
         layout._next_dump_id = int(ld["next_dump_id"])
         layout._next_plant_id = int(ld["next_plant_id"])
         layout._next_tsf_id = int(ld["next_tsf_id"])
+        layout._next_conveyor_id = int(ld.get("next_conveyor_id", layout._next_conveyor_id))
+        layout._next_pipeline_id = int(ld.get("next_pipeline_id", layout._next_pipeline_id))
         layout._next_drillhole_id = int(ld["next_drillhole_id"])
 
         # 4. Restore MineSim at exact sim_time_s
@@ -453,7 +473,9 @@ def _restore_world(world: World, data: dict) -> None:
         sim = MineSim.from_layout(world.cfg, terrain, layout)
         t_now = float(sd["sim_time_s"])
         sim.env = simpy.Environment(initial_time=t_now)
-        sim.excavator = simpy.Resource(sim.env, capacity=1)
+        sim._rebuild_excavator_pool(int(sd.get("excavator_count", 1)))
+        sim.apply_bucket_upgrade_level(int(sd.get("bucket_upgrade_level", 0)))
+        sim.equipment_capex_usd = float(sd.get("equipment_capex_usd", 0.0))
         sim._blast_event = sim.env.event()
         sim._plant_process_started = False
         sim._water_process_started = False

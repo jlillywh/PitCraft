@@ -16,7 +16,9 @@ from .geotech import evaluate_pit_stability
 from .plant import (
     PROCESSING_ROUTES,
     ProcessingPlant,
+    estimate_conveyor_capex_usd,
     estimate_paf_dump_capex_usd,
+    estimate_pipeline_capex_usd,
     estimate_plant_capex_usd,
     estimate_road_capex_usd,
     estimate_tsf_capex_usd,
@@ -669,6 +671,210 @@ def propose_haul_road(world: World, points: Sequence[Sequence[float]]) -> dict:
     }
 
 
+def _nearest_edge_point(rect: tuple[float, float, float, float], target_xy: tuple[float, float]) -> list[float]:
+    x0, y0, w, l = rect
+    x1, y1 = x0 + w, y0 + l
+    tx, ty = target_xy
+    cx = min(max(tx, x0), x1)
+    cy = min(max(ty, y0), y1)
+    return [round(cx, 2), round(cy, 2)]
+
+
+def _rect_center(rect: tuple[float, float, float, float]) -> tuple[float, float]:
+    return rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5
+
+
+def propose_conveyor(
+    world: World,
+    points: Sequence[Sequence[float]] | None = None,
+    stockpile_id: int | None = None,
+    plant_id: int | None = None,
+) -> dict:
+    """Propose an overland Ore Conveyor connecting an Ore Stockpile to a Processing Plant."""
+    with world.lock:
+        layout = world.layout
+        ore_piles = {did: d for did, d in layout.dumps.items() if d.kind == "ore"}
+        if not ore_piles:
+            return {"ok": False, "message": "Build an Ore Stockpile before building an Ore Conveyor."}
+        if not layout.plants:
+            return {"ok": False, "message": "Build a Processing Plant before building an Ore Conveyor."}
+
+        max_dist = max(_access_m(world), 25.0)
+        map_w, map_l = _map_bounds(world)
+
+        if points is not None:
+            if not isinstance(points, Sequence) or isinstance(points, (str, bytes)) or len(points) < 2:
+                return {"ok": False, "message": "Conveyor needs at least 2 [x, y] waypoints."}
+            pts: list[list[float]] = []
+            for idx, p in enumerate(points):
+                if not isinstance(p, Sequence) or isinstance(p, (str, bytes)) or len(p) != 2:
+                    return {"ok": False, "message": f"Conveyor point {idx + 1} must be an [x, y] pair."}
+                try:
+                    px, py = _to_float(p[0], f"points[{idx}][0]"), _to_float(p[1], f"points[{idx}][1]")
+                except ValueError as e:
+                    return {"ok": False, "message": str(e)}
+                if not (-EPS <= px <= map_w + EPS and -EPS <= py <= map_l + EPS):
+                    return {"ok": False, "message": f"Conveyor point ({px:g}, {py:g}) is outside the map."}
+                pts.append([round(px, 2), round(py, 2)])
+
+            def _best_match(pt, items):
+                best = None
+                for iid, obj in items.items():
+                    d = _point_to_rect_distance(pt[0], pt[1], obj.rect)
+                    if d <= max_dist + EPS and (best is None or d < best[0]):
+                        best = (d, iid)
+                return best[1] if best is not None else None
+
+            sp_start = _best_match(pts[0], ore_piles)
+            pl_end = _best_match(pts[-1], layout.plants)
+            if sp_start is not None and pl_end is not None:
+                sid, pid = sp_start, pl_end
+            else:
+                pl_start = _best_match(pts[0], layout.plants)
+                sp_end = _best_match(pts[-1], ore_piles)
+                if pl_start is not None and sp_end is not None:
+                    sid, pid = sp_end, pl_start
+                    pts = list(reversed(pts))
+                else:
+                    return {
+                        "ok": False,
+                        "message": (
+                            f"Conveyor endpoints must start/end within {max_dist:g} m of an Ore Stockpile "
+                            "and a Processing Plant."
+                        ),
+                    }
+        else:
+            sid = min(ore_piles) if stockpile_id is None else int(stockpile_id)
+            pid = min(layout.plants) if plant_id is None else int(plant_id)
+            if sid not in ore_piles:
+                return {"ok": False, "message": f"Unknown Ore Stockpile id {sid}."}
+            if pid not in layout.plants:
+                return {"ok": False, "message": f"Unknown Processing Plant id {pid}."}
+            sp_rect = ore_piles[sid].rect
+            pl_rect = layout.plants[pid].rect
+            p_start = _nearest_edge_point(sp_rect, _rect_center(pl_rect))
+            p_end = _nearest_edge_point(pl_rect, _rect_center(sp_rect))
+            pts = [p_start, p_end]
+
+        total_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+        if total_len <= EPS:
+            return {"ok": False, "message": "Conveyor must have positive length."}
+        capex = estimate_conveyor_capex_usd(world.cfg, total_len)
+        proposal = {
+            "type": "conveyor",
+            "stockpile_id": sid,
+            "plant_id": pid,
+            "points": pts,
+            "length_m": round(total_len, 2),
+            "capex_usd": round(capex, 2),
+        }
+        world.pending = proposal
+
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed Ore Conveyor from Ore Stockpile {sid} to Plant {pid} "
+            f"({total_len:.0f} m, CAPEX ${capex:,.0f}). Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
+def propose_pipeline(
+    world: World,
+    points: Sequence[Sequence[float]] | None = None,
+    plant_id: int | None = None,
+    tsf_id: int | None = None,
+) -> dict:
+    """Propose a twin HDPE Tailings Slurry & Reclaim Water Pipeline from a Plant to a TSF."""
+    with world.lock:
+        layout = world.layout
+        if not layout.plants:
+            return {"ok": False, "message": "Build a Processing Plant before building a Slurry Pipeline."}
+        if not layout.tsfs:
+            return {"ok": False, "message": "Build a Tailings Storage Facility (TSF) before building a Slurry Pipeline."}
+
+        max_dist = max(_access_m(world), 25.0)
+        map_w, map_l = _map_bounds(world)
+
+        if points is not None:
+            if not isinstance(points, Sequence) or isinstance(points, (str, bytes)) or len(points) < 2:
+                return {"ok": False, "message": "Slurry pipeline needs at least 2 [x, y] waypoints."}
+            pts: list[list[float]] = []
+            for idx, p in enumerate(points):
+                if not isinstance(p, Sequence) or isinstance(p, (str, bytes)) or len(p) != 2:
+                    return {"ok": False, "message": f"Pipeline point {idx + 1} must be an [x, y] pair."}
+                try:
+                    px, py = _to_float(p[0], f"points[{idx}][0]"), _to_float(p[1], f"points[{idx}][1]")
+                except ValueError as e:
+                    return {"ok": False, "message": str(e)}
+                if not (-EPS <= px <= map_w + EPS and -EPS <= py <= map_l + EPS):
+                    return {"ok": False, "message": f"Pipeline point ({px:g}, {py:g}) is outside the map."}
+                pts.append([round(px, 2), round(py, 2)])
+
+            def _best_match(pt, items):
+                best = None
+                for iid, obj in items.items():
+                    d = _point_to_rect_distance(pt[0], pt[1], obj.rect)
+                    if d <= max_dist + EPS and (best is None or d < best[0]):
+                        best = (d, iid)
+                return best[1] if best is not None else None
+
+            pl_start = _best_match(pts[0], layout.plants)
+            tsf_end = _best_match(pts[-1], layout.tsfs)
+            if pl_start is not None and tsf_end is not None:
+                pid, tid = pl_start, tsf_end
+            else:
+                tsf_start = _best_match(pts[0], layout.tsfs)
+                pl_end = _best_match(pts[-1], layout.plants)
+                if tsf_start is not None and pl_end is not None:
+                    pid, tid = pl_end, tsf_start
+                    pts = list(reversed(pts))
+                else:
+                    return {
+                        "ok": False,
+                        "message": (
+                            f"Slurry pipeline endpoints must start/end within {max_dist:g} m of a "
+                            "Processing Plant and a TSF."
+                        ),
+                    }
+        else:
+            pid = min(layout.plants) if plant_id is None else int(plant_id)
+            tid = min(layout.tsfs) if tsf_id is None else int(tsf_id)
+            if pid not in layout.plants:
+                return {"ok": False, "message": f"Unknown Processing Plant id {pid}."}
+            if tid not in layout.tsfs:
+                return {"ok": False, "message": f"Unknown TSF id {tid}."}
+            pl_rect = layout.plants[pid].rect
+            tsf_rect = layout.tsfs[tid].rect
+            p_start = _nearest_edge_point(pl_rect, _rect_center(tsf_rect))
+            p_end = _nearest_edge_point(tsf_rect, _rect_center(pl_rect))
+            pts = [p_start, p_end]
+
+        total_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+        if total_len <= EPS:
+            return {"ok": False, "message": "Slurry pipeline must have positive length."}
+        capex = estimate_pipeline_capex_usd(world.cfg, total_len)
+        proposal = {
+            "type": "pipeline",
+            "plant_id": pid,
+            "tsf_id": tid,
+            "points": pts,
+            "length_m": round(total_len, 2),
+            "capex_usd": round(capex, 2),
+        }
+        world.pending = proposal
+
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed Slurry & Reclaim Pipeline from Plant {pid} to TSF {tid} "
+            f"({total_len:.0f} m, CAPEX ${capex:,.0f}). Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
 def confirm_build(world: World) -> dict:
     """Build the currently pending proposal and clear world.pending."""
     with world.lock:
@@ -834,6 +1040,48 @@ def confirm_build(world: World) -> dict:
                 "message": f"Built haul road {road_id} ({len(pts)} points, CAPEX ${capex:,.0f}).",
                 "id": road_id,
                 "type": "road",
+                "capex_usd": round(capex, 2),
+            }
+
+        if kind == "conveyor":
+            pts = proposal["points"]
+            sid = int(proposal["stockpile_id"])
+            pid = int(proposal["plant_id"])
+            cid = layout.add_conveyor(sid, pid, pts)
+            length_m = layout.conveyors[cid]["length_m"]
+            capex = estimate_conveyor_capex_usd(world.cfg, length_m)
+            world.sim.record_cashflow_point(force=True)
+            world.pending = None
+            return {
+                "ok": True,
+                "message": (
+                    f"Built Ore Conveyor {cid} (Ore Stockpile {sid} -> Plant {pid}, "
+                    f"{length_m:.0f} m, CAPEX ${capex:,.0f})."
+                ),
+                "id": cid,
+                "type": "conveyor",
+                "length_m": length_m,
+                "capex_usd": round(capex, 2),
+            }
+
+        if kind == "pipeline":
+            pts = proposal["points"]
+            pid = int(proposal["plant_id"])
+            tid = int(proposal["tsf_id"])
+            pipe_id = layout.add_pipeline(pid, tid, pts)
+            length_m = layout.pipelines[pipe_id]["length_m"]
+            capex = estimate_pipeline_capex_usd(world.cfg, length_m)
+            world.sim.record_cashflow_point(force=True)
+            world.pending = None
+            return {
+                "ok": True,
+                "message": (
+                    f"Built Slurry & Reclaim Pipeline {pipe_id} (Plant {pid} -> TSF {tid}, "
+                    f"{length_m:.0f} m, CAPEX ${capex:,.0f})."
+                ),
+                "id": pipe_id,
+                "type": "pipeline",
+                "length_m": length_m,
                 "capex_usd": round(capex, 2),
             }
 
@@ -1180,6 +1428,72 @@ def set_fleet(world: World, count: int) -> dict:
     msg = commands.set_fleet(world, n)
     ok = 0 <= n <= 50 and (n == 0 or world.sim.ready)
     return {"ok": ok, "message": msg, "trucks": world.sim.active_trucks}
+
+
+def buy_equipment(world: World, kind: str, count: int = 1) -> dict:
+    """Purchase additional capital equipment ('excavator' or 'truck') from cash balance."""
+    k = str(kind or "").strip().lower()
+    try:
+        n = _to_int(count, "count")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        try:
+            if k in ("excavator", "excavators", "shovel"):
+                res = world.sim.buy_excavator(n)
+                return {
+                    "ok": True,
+                    "message": (
+                        f"Purchased {n} hydraulic excavator(s) for ${res['capex_usd']:,.0f} CAPEX "
+                        f"(now {res['excavators']} excavators loading in parallel; cash ${res['cash_balance_usd']:,.0f})."
+                    ),
+                    **res,
+                }
+            if k in ("truck", "trucks", "haul_truck"):
+                res = world.sim.buy_truck(n)
+                return {
+                    "ok": True,
+                    "message": (
+                        f"Purchased {n} haul truck(s) for ${res['capex_usd']:,.0f} CAPEX "
+                        f"(now {res['trucks']} trucks; cash ${res['cash_balance_usd']:,.0f})."
+                    ),
+                    **res,
+                }
+            return {"ok": False, "message": f"Unknown equipment kind {kind!r}. Choose 'excavator' or 'truck'."}
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+
+
+def buy_upgrade(world: World, kind: str, add_tpd: float = 2000.0, plant_id: int | None = None) -> dict:
+    """Invest in a capital improvement ('bucket' hydraulics upgrade or 'plant_expansion')."""
+    k = str(kind or "").strip().lower()
+    with world.lock:
+        try:
+            if k in ("bucket", "hydraulics", "excavator_upgrade"):
+                res = world.sim.buy_bucket_upgrade()
+                return {
+                    "ok": True,
+                    "message": (
+                        f"Upgraded excavator bucket & hydraulics to Tier {res['level']} for ${res['capex_usd']:,.0f} CAPEX "
+                        f"(bucket {res['bucket_t']:.1f} t, pass {res['pass_time_s']:.1f} s; cash ${res['cash_balance_usd']:,.0f})."
+                    ),
+                    **res,
+                }
+            if k in ("plant", "plant_expansion", "mill"):
+                delta = _to_float(add_tpd, "add_tpd")
+                pid = None if plant_id is None else _to_int(plant_id, "plant_id")
+                res = world.sim.expand_plant_capacity(delta, plant_id=pid)
+                return {
+                    "ok": True,
+                    "message": (
+                        f"Expanded Plant {res['plant_id']} by +{res['add_tpd']:,.0f} t/day to {res['throughput_tpd']:,.0f} t/day "
+                        f"for ${res['capex_usd']:,.0f} CAPEX (cash ${res['cash_balance_usd']:,.0f})."
+                    ),
+                    **res,
+                }
+            return {"ok": False, "message": f"Unknown upgrade kind {kind!r}. Choose 'bucket' or 'plant_expansion'."}
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
 
 
 def start(world: World) -> dict:
@@ -1706,12 +2020,16 @@ TOOLS: dict[str, Callable] = {
     "propose_plant": propose_plant,
     "propose_tsf": propose_tsf,
     "propose_haul_road": propose_haul_road,
+    "propose_conveyor": propose_conveyor,
+    "propose_pipeline": propose_pipeline,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
     "assign_excavator": assign_excavator,
     "set_cutoff": set_cutoff,
     "set_plant_rate": set_plant_rate,
     "set_budget": set_budget,
+    "buy_equipment": buy_equipment,
+    "buy_upgrade": buy_upgrade,
     "economics_summary": economics_summary,
     "set_dewatering": set_dewatering,
     "set_ard_treatment": set_ard_treatment,
@@ -2245,6 +2563,63 @@ TOOL_SPECS: list[dict] = [
                 "dump_id": {"type": "integer", "description": "Optional Waste Dump ID (defaults to nearest connected)."},
             },
             "required": [],
+        },
+    },
+    {
+        "name": "propose_conveyor",
+        "description": (
+            "Propose an overland Ore Conveyor connecting an Ore Stockpile to a Processing Plant "
+            "(required to feed ore into the plant). Omit points to auto-route between stockpile and plant."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Optional [x, y] polyline waypoints."},
+                "stockpile_id": {"type": "integer", "description": "Optional Ore Stockpile ID."},
+                "plant_id": {"type": "integer", "description": "Optional Processing Plant ID."},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "propose_pipeline",
+        "description": (
+            "Propose a twin HDPE Tailings Slurry & Reclaim Water Pipeline from a Processing Plant to a TSF "
+            "(required for slurry-generating plants like CIL, Flotation, or Beneficiation). Omit points to auto-route."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Optional [x, y] polyline waypoints."},
+                "plant_id": {"type": "integer", "description": "Optional Processing Plant ID."},
+                "tsf_id": {"type": "integer", "description": "Optional TSF ID."},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "buy_equipment",
+        "description": "Purchase additional capital equipment ('excavator' or 'truck') from the mine's cash balance.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["excavator", "truck"], "description": "Equipment type to buy."},
+                "count": {"type": "integer", "description": "Number of units to purchase (default 1)."},
+            },
+            "required": ["kind"],
+        },
+    },
+    {
+        "name": "buy_upgrade",
+        "description": "Invest in a capital improvement ('bucket' hydraulics upgrade or 'plant_expansion').",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["bucket", "plant_expansion"], "description": "Upgrade to purchase."},
+                "add_tpd": {"type": "number", "description": "Throughput expansion in t/day for plant_expansion (default 2000)."},
+                "plant_id": {"type": "integer", "description": "Optional plant ID to expand."},
+            },
+            "required": ["kind"],
         },
     },
 ]
