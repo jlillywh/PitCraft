@@ -1514,26 +1514,96 @@ function makeTruck(id) {
   return { obj: g, target: null };
 }
 
+const EX_SHOULDER_R = 1.8;
+const EX_SHOULDER_Y = 3.4;
+const EX_BOOM_LEN = 7.2;
+const EX_STICK_LEN = 5.4;
+
+function solveExcavatorIK(rTarget, yTarget) {
+  const dx = rTarget - EX_SHOULDER_R;
+  const dy = yTarget - EX_SHOULDER_Y;
+  const minD = Math.abs(EX_BOOM_LEN - EX_STICK_LEN) + 0.3;
+  const maxD = EX_BOOM_LEN + EX_STICK_LEN - 0.15;
+  const dist = Math.min(maxD, Math.max(minD, Math.hypot(dx, dy)));
+  const baseAngle = Math.atan2(dy, dx);
+  const cosAlpha = Math.min(1, Math.max(-1,
+    (EX_BOOM_LEN * EX_BOOM_LEN + dist * dist - EX_STICK_LEN * EX_STICK_LEN) / (2 * EX_BOOM_LEN * dist)));
+  const cosBeta = Math.min(1, Math.max(-1,
+    (EX_BOOM_LEN * EX_BOOM_LEN + EX_STICK_LEN * EX_STICK_LEN - dist * dist) / (2 * EX_BOOM_LEN * EX_STICK_LEN)));
+  const boomAngle = baseAngle + Math.acos(cosAlpha);
+  const stickAngle = -(Math.PI - Math.acos(cosBeta));
+  return { boomAngle, stickAngle };
+}
+
 function makeExcavator() {
   const g = new THREE.Group();
+  // Undercarriage tracks + slew ring
   g.add(box(7.0, 1.4, 1.6, DARK, 0, 0.7, 2.4));
   g.add(box(7.0, 1.4, 1.6, DARK, 0, 0.7, -2.4));
   g.add(box(5.0, 0.8, 3.2, GREY, 0, 1.6, 0));
+
+  // Revolving upper house + cab
   const upper = new THREE.Group();
   upper.position.y = 2.0;
-  upper.add(box(6.5, 2.8, 4.8, YELLOW, -0.8, 1.4, 0));
-  upper.add(box(2.0, 2.0, 1.8, GREY, 1.6, 3.4, 1.4));
-  const boom = box(9.0, 1.2, 1.2, YELLOW, 6.0, 4.2, 0);
-  boom.rotation.z = 0.45;
-  upper.add(boom);
-  const stick = box(6.0, 0.9, 0.9, YELLOW, 11.0, 3.8, 0);
-  stick.rotation.z = -1.0;
-  upper.add(stick);
-  upper.add(box(2.4, 2.0, 2.6, DARK, 12.6, 1.2, 0));
+  upper.add(box(6.4, 2.6, 4.6, YELLOW, -0.9, 1.3, 0));
+  upper.add(box(1.4, 2.2, 4.4, DARK, -3.9, 1.2, 0)); // counterweight
+  upper.add(box(2.2, 2.1, 1.8, GREY, 1.2, 3.2, 1.4)); // operator cab
+
+  // Articulated boom -> stick -> bucket hierarchy
+  const boomPivot = new THREE.Group();
+  boomPivot.position.set(EX_SHOULDER_R, EX_SHOULDER_Y - 2.0, 0);
+  boomPivot.add(box(EX_BOOM_LEN, 1.1, 1.1, YELLOW, EX_BOOM_LEN * 0.5, 0, 0));
+  boomPivot.add(box(3.4, 0.45, 0.45, GREY, 2.0, 0.75, 0)); // hydraulic ram accent
+
+  const stickPivot = new THREE.Group();
+  stickPivot.position.set(EX_BOOM_LEN, 0, 0);
+  stickPivot.add(box(EX_STICK_LEN, 0.85, 0.85, YELLOW, EX_STICK_LEN * 0.5, 0, 0));
+
+  const bucketPivot = new THREE.Group();
+  bucketPivot.position.set(EX_STICK_LEN, 0, 0);
+  // Open scoop bucket geometry
+  bucketPivot.add(box(2.0, 0.32, 2.5, DARK, 1.0, -0.95, 0));  // floor
+  bucketPivot.add(box(0.32, 1.7, 2.5, DARK, 0.15, -0.15, 0)); // back wall
+  bucketPivot.add(box(1.8, 1.4, 0.25, DARK, 0.9, -0.25, 1.15)); // left cheek
+  bucketPivot.add(box(1.8, 1.4, 0.25, DARK, 0.9, -0.25, -1.15)); // right cheek
+  const bucketLoad = box(1.5, 1.1, 2.0, WASTE_LOAD, 1.0, -0.2, 0);
+  bucketLoad.visible = false;
+  bucketPivot.add(bucketLoad);
+
+  // Falling rock/ore stream visible right beneath bucket while dumping into truck bed
+  const dumpStream = new THREE.Group();
+  const streamChunks = [];
+  for (let i = 0; i < 4; i++) {
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.65, 0.75), WASTE_LOAD);
+    ch.position.set((i % 2 ? 0.35 : -0.35), -i * 0.65, (i < 2 ? 0.35 : -0.35));
+    dumpStream.add(ch);
+    streamChunks.push(ch);
+  }
+  dumpStream.visible = false;
+  g.add(dumpStream);
+
+  stickPivot.add(bucketPivot);
+  boomPivot.add(stickPivot);
+  upper.add(boomPivot);
   g.add(upper);
+
   g.userData.upper = upper;
+  g.userData.boomPivot = boomPivot;
+  g.userData.stickPivot = stickPivot;
+  g.userData.bucketPivot = bucketPivot;
+  g.userData.bucketLoad = bucketLoad;
+  g.userData.dumpStream = dumpStream;
+  g.userData.streamChunks = streamChunks;
+  g.userData.animPhase = 0;
+  g.userData.lastSimTime = null;
+
+  const rest = solveExcavatorIK(8.5, 4.5);
+  boomPivot.rotation.z = rest.boomAngle;
+  stickPivot.rotation.z = rest.stickAngle;
+  bucketPivot.rotation.z = -0.3;
+
   const tag = label('EX1');
-  tag.position.set(0, 10, 0);
+  tag.position.set(0, 10.5, 0);
   g.add(tag);
   scene.add(g);
   return { obj: g, target: null };
@@ -1586,11 +1656,34 @@ function angleLerp(a, b, f) {
   return a + d * f;
 }
 
-function moveToward(entity, f) {
+function visualGoalForEntity(entity, isTruck) {
+  const t = entity.target;
+  const goal = toV(t.x, t.y, t.z);
+  if (isTruck && S.excavator && S.excavator.target) {
+    const ex = S.excavator.target;
+    const dEx = Math.hypot(t.x - ex.x, t.y - ex.y);
+    if ((t.state === 'spot' || t.state === 'load') && dEx < 6.0) {
+      // Visually spot the truck 11.2 m ahead along its haul heading so its bed sits
+      // directly under the excavator's swing arc (9.9 m from slew axis) without overlapping EX1.
+      const offset = 11.2;
+      goal.x += offset * Math.cos(t.heading);
+      goal.z -= offset * Math.sin(t.heading);
+    } else if (t.state === 'queue' && dEx > 6.0 && dEx < 60.0) {
+      // Keep waiting queue trucks clearly spaced behind the offset loading truck.
+      const ux = (t.x - ex.x) / dEx;
+      const uy = (t.y - ex.y) / dEx;
+      goal.x += 10.5 * ux;
+      goal.z -= 10.5 * uy;
+    }
+  }
+  return goal;
+}
+
+function moveToward(entity, f, isTruck = false) {
   const t = entity.target;
   if (!t) return;
   const o = entity.obj;
-  const goal = toV(t.x, t.y, t.z);
+  const goal = visualGoalForEntity(entity, isTruck);
   if (o.position.distanceTo(goal) > 40 || !o.userData.placed) {
     o.position.copy(goal);
     o.rotation.y = t.heading;
@@ -1848,6 +1941,12 @@ function updateHud(state) {
     chkAutoBlast.checked = s.auto_blast;
   }
 
+  if ($('s-truck-count')) $('s-truck-count').textContent = String(s.trucks ?? state.trucks.filter((t) => !t.retiring).length);
+  const btnMinus = $('btn-truck-minus');
+  const btnPlus = $('btn-truck-plus');
+  if (btnMinus) btnMinus.disabled = !S.assigned || (s.trucks ?? 0) <= 0;
+  if (btnPlus) btnPlus.disabled = !S.assigned || (s.trucks ?? 0) >= 50;
+
   const items = state.trucks.map((t) => {
     const matTag = t.payload_t > 0 && t.material === 'ore'
       ? ' <span class="state st-ore">ore</span>'
@@ -2069,6 +2168,14 @@ $('chk-ard-treat')?.addEventListener('change', async (e) => {
   }
 });
 $('btn-reset').addEventListener('click', () => command('reset'));
+$('btn-truck-plus')?.addEventListener('click', () => {
+  const cur = Number($('s-truck-count')?.textContent || 0);
+  callTool('set_fleet', { count: Math.min(50, cur + 1) });
+});
+$('btn-truck-minus')?.addEventListener('click', () => {
+  const cur = Number($('s-truck-count')?.textContent || 0);
+  callTool('set_fleet', { count: Math.max(0, cur - 1) });
+});
 $('btn-budget-set')?.addEventListener('click', async () => {
   const m = Number($('inp-budget-m')?.value ?? 25);
   if (!Number.isFinite(m) || m < 0) return;
@@ -2863,21 +2970,165 @@ async function poll() {
   }
 }
 
+const _yAxis = new THREE.Vector3(0, 1, 0);
+const _tmpBed = new THREE.Vector3();
+const _tmpBucketW = new THREE.Vector3();
+
+function updateExcavatorAnimation(ex, dt, f) {
+  const u = ex.obj.userData;
+  const { upper, boomPivot, stickPivot, bucketPivot, bucketLoad, dumpStream, streamChunks } = u;
+  const loading = Boolean(ex.target && ex.target.state === 'loading');
+
+  // Find the truck currently being loaded (or spotting) so the bucket aims right into its bed
+  let loadTruck = null;
+  for (const tr of S.trucks.values()) {
+    if (tr.target && tr.target.state === 'load') { loadTruck = tr; break; }
+  }
+  if (!loadTruck) {
+    for (const tr of S.trucks.values()) {
+      if (tr.target && tr.target.state === 'spot') { loadTruck = tr; break; }
+    }
+  }
+
+  // Compute truck bed position in excavator-local space
+  let yawDump = 0;
+  let dumpR = 9.9;
+  let dumpY = 6.2;
+  let loadMat = WASTE_LOAD;
+  if (loadTruck) {
+    _tmpBed.set(-1.3, 4.4, 0)
+      .applyAxisAngle(_yAxis, loadTruck.obj.rotation.y)
+      .add(loadTruck.obj.position);
+    const bedLocal = _tmpBed.clone().sub(ex.obj.position).applyAxisAngle(_yAxis, -ex.obj.rotation.y);
+    yawDump = Math.atan2(-bedLocal.z, bedLocal.x);
+    dumpR = Math.min(13.8, Math.max(5.5, Math.hypot(bedLocal.x, bedLocal.z)));
+    dumpY = Math.min(9.5, Math.max(4.5, bedLocal.y + 1.9));
+    loadMat = loadTruck.target.material === 'ore'
+      ? ORE_LOAD
+      : (loadTruck.target.material === 'paf' ? PAF_LOAD : WASTE_LOAD);
+  }
+
+  // Pick a dig-face angle (~105° away from truck) pointing toward the interior of the pit
+  let yawDig = yawDump + 1.85;
+  const activePit = (S.lastLayout?.pits || [])[0];
+  if (activePit) {
+    const [px, py, pw, pl] = activePit.rect;
+    const pitCenter = toV(px + pw * 0.5, py + pl * 0.5, ex.target ? ex.target.z : 100);
+    const pitLocal = pitCenter.sub(ex.obj.position).applyAxisAngle(_yAxis, -ex.obj.rotation.y);
+    const yawPit = Math.atan2(-pitLocal.z, pitLocal.x);
+    const candA = yawDump + 1.85;
+    const candB = yawDump - 1.85;
+    const dA = Math.abs(Math.atan2(Math.sin(candA - yawPit), Math.cos(candA - yawPit)));
+    const dB = Math.abs(Math.atan2(Math.sin(candB - yawPit), Math.cos(candB - yawPit)));
+    yawDig = dA <= dB ? candA : candB;
+  }
+
+  // Smooth pass phase: syncs with simTime at normal speeds, caps visual RPM at high speeds (e.g. 3600x)
+  if (loading && S.running) {
+    const dSim = u.lastSimTime == null ? 0 : Math.max(0, S.simTime - u.lastSimTime);
+    const step = dSim > 0 ? Math.min(dSim / Math.max(5, S.passTime), dt * 1.4) : dt * 0.45;
+    u.animPhase = (u.animPhase + step) % 1;
+  }
+  u.lastSimTime = S.simTime;
+
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  let goalYaw = yawDig;
+  let goalR = 8.6;
+  let goalY = 4.2;
+  let goalBucketPitch = 0.25; // world pitch: +0.65 holds load up, -1.15 tips open downward
+  let loadVis = false;
+  let loadScale = 1.0;
+  let dumping = false;
+  let dumpFrac = 0;
+
+  if (loading && loadTruck) {
+    const p = u.animPhase;
+    if (p < 0.28) {
+      // 1. Dig at pit face: drag bucket inward through muckpile and curl upward to scoop
+      const k = smooth(p / 0.28);
+      goalYaw = yawDig;
+      goalR = lerp(11.0, 7.6, k);
+      goalY = lerp(2.0, 2.3, k);
+      goalBucketPitch = lerp(-0.45, 0.65, k);
+      loadVis = k > 0.25;
+      loadScale = Math.min(1, Math.max(0.15, (k - 0.2) / 0.75));
+    } else if (p < 0.52) {
+      // 2. Lift clear of truck sideboards and slew loaded bucket directly over truck bed
+      const k = smooth((p - 0.28) / 0.24);
+      goalYaw = angleLerp(yawDig, yawDump, k);
+      goalR = lerp(7.6, dumpR, k);
+      goalY = lerp(2.3, dumpY, Math.min(1, k * 1.45)) + Math.sin(k * Math.PI) * 1.1;
+      goalBucketPitch = 0.65;
+      loadVis = true;
+      loadScale = 1.0;
+    } else if (p < 0.72) {
+      // 3. Hold directly over truck bed and tip bucket downward to dump payload into bed
+      const k = smooth((p - 0.52) / 0.20);
+      goalYaw = yawDump;
+      goalR = dumpR;
+      goalY = dumpY;
+      goalBucketPitch = lerp(0.65, -1.15, k);
+      loadVis = k < 0.75;
+      loadScale = Math.max(0.05, 1.0 - k / 0.75);
+      dumping = k > 0.12 && k < 0.85;
+      dumpFrac = k;
+    } else {
+      // 4. Swing empty bucket back to the dig face
+      const k = smooth((p - 0.72) / 0.28);
+      goalYaw = angleLerp(yawDump, yawDig, k);
+      goalR = lerp(dumpR, 11.0, k);
+      goalY = lerp(dumpY, 2.0, k) + Math.sin(k * Math.PI) * 0.9;
+      goalBucketPitch = lerp(-1.15, -0.45, k);
+      loadVis = false;
+    }
+  } else if (loadTruck) {
+    // Spotting: hold bucket ready near dig face, facing truck slightly
+    goalYaw = angleLerp(yawDig, yawDump, 0.35);
+    goalR = 8.4;
+    goalY = 4.6;
+    goalBucketPitch = 0.2;
+  }
+
+  const ik = solveExcavatorIK(goalR, goalY);
+  const goalBucketLocal = goalBucketPitch - (ik.boomAngle + ik.stickAngle);
+  const armF = Math.min(1, 1 - Math.exp(-dt * 14));
+  upper.rotation.y = angleLerp(upper.rotation.y, goalYaw, armF);
+  boomPivot.rotation.z += (ik.boomAngle - boomPivot.rotation.z) * armF;
+  stickPivot.rotation.z += (ik.stickAngle - stickPivot.rotation.z) * armF;
+  bucketPivot.rotation.z += (goalBucketLocal - bucketPivot.rotation.z) * armF;
+
+  bucketLoad.visible = loadVis;
+  if (loadVis) {
+    bucketLoad.material = loadMat;
+    bucketLoad.scale.set(1, loadScale, 1);
+  }
+
+  dumpStream.visible = dumping;
+  if (dumping) {
+    bucketPivot.getWorldPosition(_tmpBucketW);
+    const localTip = _tmpBucketW.sub(ex.obj.position).applyAxisAngle(_yAxis, -ex.obj.rotation.y);
+    dumpStream.position.set(localTip.x, localTip.y - 0.9, localTip.z);
+    for (let i = 0; i < streamChunks.length; i++) {
+      const ch = streamChunks[i];
+      ch.material = loadMat;
+      const drop = ((dumpFrac * 2.4 + i * 0.25) % 1.0) * 2.3;
+      ch.position.y = -drop;
+    }
+  }
+}
+
 let lastFrame = performance.now();
 function animate() {
   const now = performance.now();
   const dt = Math.min((now - lastFrame) / 1000, 0.1);
   lastFrame = now;
   const f = 1 - Math.exp(-dt * 8);
-  for (const tr of S.trucks.values()) moveToward(tr, f);
+  for (const tr of S.trucks.values()) moveToward(tr, f, true);
   if (S.excavator) {
-    moveToward(S.excavator, f);
-    const ex = S.excavator;
-    const upper = ex.obj.userData.upper;
-    const loading = ex.target && ex.target.state === 'loading';
-    // The excavator faces the truck at 0; each pass swings to the dig face (pi) and back.
-    const goal = loading ? (Math.PI / 2) * (1 - Math.cos((2 * Math.PI * S.simTime) / S.passTime)) : 0;
-    upper.rotation.y += (goal - upper.rotation.y) * f;
+    moveToward(S.excavator, f, false);
+    updateExcavatorAnimation(S.excavator, dt, f);
   }
   if (S.blastEffects.length) updateBlastEffects(dt);
   controls.update();

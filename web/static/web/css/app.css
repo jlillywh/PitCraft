@@ -197,6 +197,10 @@ body.draw-mode #view { cursor: crosshair; }
 #btn-strip-ob { background: #4a3d24; border-color: #d4a359; }
 #btn-strip-ob:hover { background: #5e4e2e; }
 #fleet { list-style: none; padding: 0; margin: 0; }
+.fleet-controls { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 6px; font-size: 12px; }
+.fleet-btns { display: inline-flex; align-items: center; gap: 6px; }
+.fleet-btns button { padding: 1px 8px; font-weight: 700; line-height: 1.2; }
+#s-truck-count { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 #fleet li { display: flex; justify-content: space-between; padding: 2px 0;
   font-variant-numeric: tabular-nums; }
 .state { padding: 0 6px; border-radius: 3px; font-size: 11px; }
