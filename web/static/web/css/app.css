@@ -268,8 +268,9 @@ body.draw-mode #view { cursor: crosshair; }
 .clim-inputs label { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); }
 .clim-inputs input { width: 46px; padding: 2px 4px; font-size: 11px; text-align: right; }
 .clim-inputs button { padding: 2px 7px; font-size: 11px; margin-left: auto; background: #1e4b5a; border-color: #38bdf8; }
-#map-inspector { position: fixed; z-index: 26; min-width: 215px; max-width: 285px; padding: 8px 10px;
-  pointer-events: none; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); border-color: rgba(56, 189, 248, 0.45); }
+#map-inspector { position: fixed; top: var(--top-offset); left: var(--left-offset); z-index: 28;
+  min-width: 245px; max-width: 320px; padding: 8px 11px;
+  pointer-events: none; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); border-color: rgba(56, 189, 248, 0.55); }
 #map-inspector.pinned { pointer-events: auto; border-color: var(--accent); }
 #map-inspector[hidden] { display: none; }
 .insp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;

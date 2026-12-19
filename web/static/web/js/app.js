@@ -2218,7 +2218,7 @@ function renderInspector(hit, pinned = false) {
   const body = $('insp-rows');
   if (body) {
     body.innerHTML = info.rows
-      .map(([k, v]) => `<div><span class="ik">${k}</span><span class="iv">${v}</span></div>`)
+      .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
       .join('');
   }
   card.classList.toggle('pinned', pinned);
