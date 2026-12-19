@@ -12,7 +12,14 @@ import math
 from typing import Callable, Sequence
 
 from . import commands
-from .plant import PROCESSING_ROUTES, ProcessingPlant
+from .plant import (
+    PROCESSING_ROUTES,
+    ProcessingPlant,
+    estimate_paf_dump_capex_usd,
+    estimate_plant_capex_usd,
+    estimate_road_capex_usd,
+    estimate_tsf_capex_usd,
+)
 from .roads import RoadNetwork
 from .terrain import Dump, Pit
 from .water import TailingsFacility
@@ -686,13 +693,18 @@ def confirm_build(world: World) -> dict:
             )
             dump_id = layout.add_dump(dump, tip_point=tp)
             world.pending = None
+            capex = estimate_paf_dump_capex_usd(world.cfg, w, l) if kind == "paf_dump" else 0.0
+            if capex > 0.0:
+                world.sim.record_cashflow_point(force=True)
+            cap_note = f" (CAPEX ${capex:,.0f})" if capex > 0.0 else ""
             return {
                 "ok": True,
-                "message": f"Built {label} {dump_id} ({w:g} x {l:g} m, {proposal['lift_height']:g} m lifts).",
+                "message": f"Built {label} {dump_id} ({w:g} x {l:g} m, {proposal['lift_height']:g} m lifts){cap_note}.",
                 "id": dump_id,
                 "type": kind,
                 "kind": pad_kind,
                 "waste_class": waste_class,
+                "capex_usd": round(capex, 2),
             }
 
         if kind == "plant":
@@ -711,16 +723,19 @@ def confirm_build(world: World) -> dict:
             )
             plant_id = layout.add_plant(plant)
             world.sim.ensure_plant_process()
+            world.sim.record_cashflow_point(force=True)
             world.pending = None
+            capex = estimate_plant_capex_usd(world.cfg, plant.route, plant.throughput_tpd)
             return {
                 "ok": True,
                 "message": (
                     f"Built processing plant {plant_id} ({plant.route_spec['label']}, {w:g} x {l:g} m, "
-                    f"{plant.throughput_tpd:,.0f} t/day)."
+                    f"{plant.throughput_tpd:,.0f} t/day, CAPEX ${capex:,.0f})."
                 ),
                 "id": plant_id,
                 "type": "plant",
                 "route": plant.route,
+                "capex_usd": round(capex, 2),
             }
 
         if kind == "tsf":
@@ -738,12 +753,15 @@ def confirm_build(world: World) -> dict:
             )
             tsf_id = layout.add_tsf(tsf)
             world.sim.ensure_water_process()
+            world.sim.record_cashflow_point(force=True)
             world.pending = None
+            capex = estimate_tsf_capex_usd(world.cfg, w, l)
             return {
                 "ok": True,
-                "message": f"Built TSF {tsf_id} ({w:g} x {l:g} m, {tsf.dam_height_m:g} m embankment).",
+                "message": f"Built TSF {tsf_id} ({w:g} x {l:g} m, {tsf.dam_height_m:g} m embankment, CAPEX ${capex:,.0f}).",
                 "id": tsf_id,
                 "type": "tsf",
+                "capex_usd": round(capex, 2),
             }
 
         if kind == "road":
@@ -756,14 +774,18 @@ def confirm_build(world: World) -> dict:
                             "ok": False,
                             "message": f"Proposed haul road crosses pit {pid} footprint.",
                         }
+            road_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
             road_id = layout.add_road(pts)
             _refresh_access_points(world)
+            world.sim.record_cashflow_point(force=True)
             world.pending = None
+            capex = estimate_road_capex_usd(world.cfg, road_len)
             return {
                 "ok": True,
-                "message": f"Built haul road {road_id} ({len(pts)} points).",
+                "message": f"Built haul road {road_id} ({len(pts)} points, CAPEX ${capex:,.0f}).",
                 "id": road_id,
                 "type": "road",
+                "capex_usd": round(capex, 2),
             }
 
         world.pending = None
@@ -946,19 +968,46 @@ def set_plant_rate(world: World, throughput_tpd: float) -> dict:
     }
 
 
+def set_budget(world: World, amount_usd: float, add: bool = False) -> dict:
+    """Set or increase investor seed funding budget (USD)."""
+    try:
+        amt = _to_float(amount_usd, "amount_usd")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        try:
+            if add:
+                new_budget = world.sim.add_investment(amt)
+            else:
+                new_budget = world.sim.set_budget(amt)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        econ = world.sim.economics()
+    action = f"Raised ${amt:,.0f} from investors (total budget ${new_budget:,.0f})" if add else f"Set investor budget to ${new_budget:,.0f}"
+    return {
+        "ok": True,
+        "message": f"{action}. Cash balance: ${econ['cash_balance_usd']:,.0f}.",
+        "investor_budget_usd": econ["investor_budget_usd"],
+        "cash_balance_usd": econ["cash_balance_usd"],
+    }
+
+
 def economics_summary(world: World) -> dict:
-    """Return cumulative gold production, revenue, operating costs, and net cashflow."""
+    """Return investor budget, cash balance, revenue, OPEX, CAPEX, and cashflow."""
     with world.lock:
         econ = world.sim.economics()
         s = world.sim.stats()
     cpo = f"${econ['cost_per_oz_usd']:,.0f}/oz" if econ["cost_per_oz_usd"] is not None else "n/a"
     msg = (
-        f"Economics: poured {econ['gold_recovered_oz']:,.1f} oz Au @ ${econ['gold_price_usd_oz']:,.0f}/oz = "
+        f"Economics: budget ${econ['investor_budget_usd']:,.0f} | cash ${econ['cash_balance_usd']:,.0f} | "
+        f"poured {econ['gold_recovered_oz']:,.1f} oz Au @ ${econ['gold_price_usd_oz']:,.0f}/oz = "
         f"${econ['revenue_usd']:,.0f} revenue | ${econ['total_cost_usd']:,.0f} opex "
         f"(mining ${econ['mining_cost_usd']:,.0f}, haul ${econ['haul_cost_usd']:,.0f}, "
         f"blast ${econ['blasting_cost_usd']:,.0f}, mill ${econ['processing_cost_usd']:,.0f}, "
-        f"drill ${econ['drilling_cost_usd']:,.0f}, G&A ${econ['ga_cost_usd']:,.0f}) | "
-        f"net ${econ['net_cashflow_usd']:,.0f} | unit cost {cpo} | milled {s['ore_processed_t']:,.0f} t."
+        f"drill ${econ['drilling_cost_usd']:,.0f}, ARD ${econ['ard_treatment_cost_usd']:,.0f}, "
+        f"G&A ${econ['ga_cost_usd']:,.0f}) | CAPEX ${econ['capex_usd']:,.0f} | "
+        f"op cashflow ${econ['net_cashflow_usd']:,.0f} | project cashflow ${econ['project_cashflow_usd']:,.0f} | "
+        f"unit cost {cpo} | milled {s['ore_processed_t']:,.0f} t."
     )
     return {"ok": True, "message": msg, "economics": econ}
 
@@ -1529,6 +1578,7 @@ TOOLS: dict[str, Callable] = {
     "assign_excavator": assign_excavator,
     "set_cutoff": set_cutoff,
     "set_plant_rate": set_plant_rate,
+    "set_budget": set_budget,
     "economics_summary": economics_summary,
     "set_dewatering": set_dewatering,
     "set_ard_treatment": set_ard_treatment,
@@ -1998,6 +2048,18 @@ TOOL_SPECS: list[dict] = [
                 "on": {"type": "boolean", "description": "True to neutralize ARD acidity with lime, False to leave untreated."},
             },
             "required": ["on"],
+        },
+    },
+    {
+        "name": "set_budget",
+        "description": "Set the initial investor equity funding budget (USD), or raise additional investor capital when add=true.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "amount_usd": {"type": "number", "description": "Funding amount in USD (e.g. 25000000 for $25M)."},
+                "add": {"type": "boolean", "description": "If true, add amount_usd as new investor capital; if false, set total budget."},
+            },
+            "required": ["amount_usd"],
         },
     },
 ]

@@ -269,6 +269,10 @@ def run_command(world: World, text: str) -> str:
             return tools.set_plant_rate(world, _num(args[1]))["message"]
         if cmd in ("economics", "econ") and not args:
             return tools.economics_summary(world)["message"]
+        if cmd == "budget" and len(args) == 1 and _is_num(args[0]):
+            return tools.set_budget(world, _num(args[0]), add=False)["message"]
+        if cmd == "invest" and len(args) == 1 and _is_num(args[0]):
+            return tools.set_budget(world, _num(args[0]), add=True)["message"]
         if cmd == "tsf" and args and args[0] == "here" and len(args) in (1, 3, 4) and all(_is_num(a) for a in args[1:]):
             if not world.clicks:
                 return "No clicked point yet. Click on the map first."

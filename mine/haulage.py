@@ -17,7 +17,12 @@ import simpy
 from .config import bucket_payload_t, kmh_to_ms
 from .geology import TROY_OZ_G, BlockModel, Drillhole, grams_to_oz
 from .layout import MineLayout
-from .plant import PROCESSING_ROUTES, ProcessingPlant, compute_economics
+from .plant import (
+    PROCESSING_ROUTES,
+    ProcessingPlant,
+    compute_economics,
+    compute_layout_capex,
+)
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
 from .water import TailingsFacility, WaterBalance
@@ -199,6 +204,11 @@ class MineSim:
         self.water = WaterBalance()
         self._last_water_t = 0.0
         self._water_process_started = False
+
+        ec = cfg.get("economics", {})
+        self.investor_budget_usd = float(ec.get("investor_budget_usd", 25000000.0))
+        self.cashflow_history: list[dict] = []
+        self.record_cashflow_point(force=True)
 
         if self.mine_layout.plants:
             self.ensure_plant_process()
@@ -491,14 +501,67 @@ class MineSim:
             self._last_plant_t = self.env.now
             self._advance_plant(dt)
 
+    def set_budget(self, amount_usd: float) -> float:
+        """Set total investor equity funding budget (USD)."""
+        amt = float(amount_usd)
+        if amt < 0.0 or not math.isfinite(amt):
+            raise ValueError("Budget must be a non-negative finite number")
+        self.investor_budget_usd = amt
+        self.record_cashflow_point(force=True)
+        return self.investor_budget_usd
+
+    def add_investment(self, amount_usd: float) -> float:
+        """Raise additional investor capital (USD) and add it to the budget."""
+        amt = float(amount_usd)
+        if amt <= 0.0 or not math.isfinite(amt):
+            raise ValueError("Investment amount must be a positive finite number")
+        self.investor_budget_usd += amt
+        self.record_cashflow_point(force=True)
+        return self.investor_budget_usd
+
+    def record_cashflow_point(self, force: bool = False) -> None:
+        """Append a compact cashflow time-series point when time or cash moves."""
+        econ = self.economics()
+        t_h = round(self.env.now / 3600.0, 2)
+        pt = {
+            "t_h": t_h,
+            "cash": round(econ["cash_balance_usd"], 0),
+            "rev": round(econ["revenue_usd"], 0),
+            "opex": round(econ["total_cost_usd"], 0),
+            "capex": round(econ["capex_usd"], 0),
+            "cf": round(econ["project_cashflow_usd"], 0),
+        }
+        if not self.cashflow_history:
+            self.cashflow_history.append(pt)
+            return
+        last = self.cashflow_history[-1]
+        if (
+            not force
+            and abs(t_h - last["t_h"]) < 2.0
+            and abs(pt["cash"] - last["cash"]) < 25000.0
+        ):
+            return
+        # Avoid duplicate consecutive identical points
+        if (
+            abs(t_h - last["t_h"]) < 1e-4
+            and abs(pt["cash"] - last["cash"]) < 1.0
+            and abs(pt["capex"] - last["capex"]) < 1.0
+        ):
+            return
+        self.cashflow_history.append(pt)
+        if len(self.cashflow_history) > 160:
+            # Keep first point + thin middle evenly + recent tail
+            self.cashflow_history = [self.cashflow_history[0]] + self.cashflow_history[2::2]
+
     def economics(self) -> dict:
-        """Compute live revenue, operating costs, net cashflow, and unit cash cost."""
+        """Compute live revenue, OPEX, CAPEX, cash balance, cashflow, and unit cash cost."""
         drilled_m = sum(dh.depth_m for dh in self.mine_layout.drillholes.values())
         proc_override = (
             sum(p.processing_cost_usd for p in self.mine_layout.plants.values())
             if self.mine_layout.plants
             else None
         )
+        capex = compute_layout_capex(self.cfg, self.mine_layout)
         return compute_economics(
             self.cfg,
             sim_time_s=self.env.now,
@@ -512,6 +575,8 @@ class MineSim:
             fe_recovered_t=self.fe_recovered_t,
             processing_cost_override_usd=proc_override,
             lime_consumed_kg=getattr(self.water, "lime_consumed_kg", 0.0),
+            investor_budget_usd=self.investor_budget_usd,
+            capex_breakdown=capex,
         )
 
     # --- blasting ---------------------------------------------------------
@@ -580,11 +645,13 @@ class MineSim:
             raise ValueError(f"Drill depth must be between 0 and {self.max_drill_depth_m:g} m")
         intervals = self.block_model.sample_drillhole(x, y, d, interval_m=self.drill_interval_m)
         collar_z = self.terrain.height_at(float(x), float(y))
-        return self.mine_layout.add_drillhole(
+        dh = self.mine_layout.add_drillhole(
             x, y, collar_z, d, intervals,
             primary_element=self.block_model.primary_element,
             unit=self.block_model.unit,
         )
+        self.record_cashflow_point(force=True)
+        return dh
 
     def _dig_bucket_geology(
         self, pit: Pit, want_m3: float
@@ -923,6 +990,7 @@ class MineSim:
                 if dt_w > EPS:
                     self._last_water_t = self.env.now
                     self._advance_water(dt_w)
+            self.record_cashflow_point(force=False)
 
     @property
     def now(self) -> float:
@@ -1190,13 +1258,31 @@ class MineSim:
             "plant_state": plant_state,
             "plant_rate_tpd": round(plant_rate_tpd, 1),
             "tailings_solids_t": round(self.tailings_solids_t, 1),
+            "investor_budget_usd": econ["investor_budget_usd"],
             "au_revenue_usd": econ["au_revenue_usd"],
             "cu_revenue_usd": econ["cu_revenue_usd"],
             "fe_revenue_usd": econ["fe_revenue_usd"],
             "revenue_usd": econ["revenue_usd"],
+            "drilled_metres": econ["drilled_metres"],
+            "drilling_cost_usd": econ["drilling_cost_usd"],
+            "mining_cost_usd": econ["mining_cost_usd"],
+            "haul_cost_usd": econ["haul_cost_usd"],
+            "blasting_cost_usd": econ["blasting_cost_usd"],
+            "processing_cost_usd": econ["processing_cost_usd"],
+            "ga_cost_usd": econ["ga_cost_usd"],
             "total_cost_usd": econ["total_cost_usd"],
+            "plant_capex_usd": econ["plant_capex_usd"],
+            "tsf_capex_usd": econ["tsf_capex_usd"],
+            "paf_capex_usd": econ["paf_capex_usd"],
+            "road_capex_usd": econ["road_capex_usd"],
+            "capex_usd": econ["capex_usd"],
+            "total_spend_usd": econ["total_spend_usd"],
             "net_cashflow_usd": econ["net_cashflow_usd"],
+            "project_cashflow_usd": econ["project_cashflow_usd"],
+            "cash_balance_usd": econ["cash_balance_usd"],
+            "budget_remaining_pct": econ["budget_remaining_pct"],
             "cost_per_oz_usd": econ["cost_per_oz_usd"],
+            "cashflow_history": list(self.cashflow_history),
             "tsf_solids_t": round(wb["tsf_solids_t"], 1),
             "tsf_pond_m3": round(wb["tsf_pond_m3"], 1),
             "tsf_freeboard_m": round(primary_tsf.freeboard_m, 2) if primary_tsf is not None else None,

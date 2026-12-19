@@ -85,6 +85,11 @@ recovery = 0.92             # metallurgical gold recovery fraction (CIL/CIP)
 step_s = 300.0              # plant feed simulation step interval (seconds)
 
 [economics]
+investor_budget_usd = 25000000.0 # initial investor equity seed funding (USD)
+plant_capex_usd_per_tpd = 1500.0 # baseline CIL plant capital cost (USD per t/day capacity; scaled by route)
+tsf_capex_usd_m2 = 45.0     # TSF embankment & basin prep CAPEX (USD per m2 footprint)
+paf_dump_capex_usd_m2 = 25.0 # engineered PAF dump clay/HDPE liner & encapsulation CAPEX (USD per m2)
+road_capex_usd_m = 250.0    # engineered haul road construction CAPEX (USD per metre)
 gold_price_usd_oz = 2600.0  # realized gold price (USD per troy ounce)
 copper_price_usd_t = 9000.0 # realized copper price (USD per tonne Cu)
 iron_price_usd_t = 110.0    # realized iron ore product price (USD per tonne Fe)

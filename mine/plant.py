@@ -16,6 +16,7 @@ PROCESSING_ROUTES: dict[str, dict] = {
         "label": "CIL/CIP Gold Mill",
         "default_tpd": 4000.0,
         "cost_usd_t": 18.0,
+        "capex_factor": 1.00,
         "tailings_fraction": 1.0,
         "generates_slurry": True,
         "recoveries": {
@@ -29,6 +30,7 @@ PROCESSING_ROUTES: dict[str, dict] = {
         "label": "Oxide Heap Leach Pad",
         "default_tpd": 8000.0,
         "cost_usd_t": 7.0,
+        "capex_factor": 0.45,
         "tailings_fraction": 0.0,
         "generates_slurry": False,
         "recoveries": {
@@ -42,6 +44,7 @@ PROCESSING_ROUTES: dict[str, dict] = {
         "label": "Sulfide Flotation Concentrator",
         "default_tpd": 6000.0,
         "cost_usd_t": 14.0,
+        "capex_factor": 0.90,
         "tailings_fraction": 1.0,
         "generates_slurry": True,
         "recoveries": {
@@ -55,6 +58,7 @@ PROCESSING_ROUTES: dict[str, dict] = {
         "label": "Iron Crush-Screen & Beneficiation",
         "default_tpd": 15000.0,
         "cost_usd_t": 6.0,
+        "capex_factor": 0.40,
         "tailings_fraction": 0.25,
         "generates_slurry": True,
         "recoveries": {
@@ -232,6 +236,69 @@ class ProcessingPlant:
         }
 
 
+def estimate_plant_capex_usd(cfg: dict, route: str, throughput_tpd: float) -> float:
+    """Estimate processing plant construction CAPEX from route and nameplate capacity."""
+    ec = cfg.get("economics", {})
+    base = float(ec.get("plant_capex_usd_per_tpd", 1500.0))
+    spec = PROCESSING_ROUTES.get(str(route or "cil").strip().lower(), PROCESSING_ROUTES["cil"])
+    factor = float(spec.get("capex_factor", 1.0))
+    return max(0.0, float(throughput_tpd)) * base * factor
+
+
+def estimate_tsf_capex_usd(cfg: dict, width_m: float, length_m: float) -> float:
+    """Estimate Tailings Storage Facility construction CAPEX from basin footprint area."""
+    rate = float(cfg.get("economics", {}).get("tsf_capex_usd_m2", 45.0))
+    return max(0.0, float(width_m) * float(length_m)) * rate
+
+
+def estimate_paf_dump_capex_usd(cfg: dict, width_m: float, length_m: float) -> float:
+    """Estimate engineered PAF dump basal liner & encapsulation prep CAPEX."""
+    rate = float(cfg.get("economics", {}).get("paf_dump_capex_usd_m2", 25.0))
+    return max(0.0, float(width_m) * float(length_m)) * rate
+
+
+def estimate_road_capex_usd(cfg: dict, length_m: float) -> float:
+    """Estimate engineered haul road construction CAPEX from total polyline length."""
+    rate = float(cfg.get("economics", {}).get("road_capex_usd_m", 250.0))
+    return max(0.0, float(length_m)) * rate
+
+
+def compute_layout_capex(cfg: dict, layout) -> dict:
+    """Compute itemized infrastructure CAPEX (USD) for built plants, TSFs, PAF dumps, and roads."""
+    import math as _math
+
+    plant_capex = sum(
+        estimate_plant_capex_usd(cfg, p.route, p.throughput_tpd)
+        for p in getattr(layout, "plants", {}).values()
+    )
+    tsf_capex = sum(
+        estimate_tsf_capex_usd(cfg, t.rect[2], t.rect[3])
+        for t in getattr(layout, "tsfs", {}).values()
+    )
+    paf_capex = sum(
+        estimate_paf_dump_capex_usd(cfg, d.rect[2], d.rect[3])
+        for d in getattr(layout, "dumps", {}).values()
+        if getattr(d, "waste_class", "naf") == "paf"
+    )
+    road_len = 0.0
+    rn = getattr(layout, "roads", None)
+    adj = getattr(rn, "adj", None)
+    if isinstance(adj, dict):
+        for u, nbrs in adj.items():
+            for v, w in nbrs.items():
+                if u < v:
+                    road_len += float(w)
+    road_capex = estimate_road_capex_usd(cfg, road_len)
+    total = plant_capex + tsf_capex + paf_capex + road_capex
+    return {
+        "plant_capex_usd": round(plant_capex, 2),
+        "tsf_capex_usd": round(tsf_capex, 2),
+        "paf_capex_usd": round(paf_capex, 2),
+        "road_capex_usd": round(road_capex, 2),
+        "capex_usd": round(total, 2),
+    }
+
+
 def compute_economics(
     cfg: dict,
     *,
@@ -246,8 +313,10 @@ def compute_economics(
     fe_recovered_t: float = 0.0,
     processing_cost_override_usd: float | None = None,
     lime_consumed_kg: float = 0.0,
+    investor_budget_usd: float | None = None,
+    capex_breakdown: dict | None = None,
 ) -> dict:
-    """Compute cumulative operating costs, multi-commodity revenue, and net cashflow in USD."""
+    """Compute cumulative operating costs, CAPEX, revenue, cash balance, and cashflow in USD."""
     ec = cfg.get("economics", {})
     gold_price = float(ec.get("gold_price_usd_oz", 2600.0))
     cu_price = float(ec.get("copper_price_usd_t", 9000.0))
@@ -259,6 +328,18 @@ def compute_economics(
     proc_rate = float(ec.get("processing_cost_usd_t", 18.00))
     ga_rate = float(ec.get("ga_cost_usd_day", 15000.0))
     drill_rate = float(ec.get("drilling_cost_usd_m", 120.0))
+    budget = float(
+        ec.get("investor_budget_usd", 25000000.0)
+        if investor_budget_usd is None
+        else investor_budget_usd
+    )
+
+    cap = capex_breakdown or {}
+    plant_capex = float(cap.get("plant_capex_usd", 0.0))
+    tsf_capex = float(cap.get("tsf_capex_usd", 0.0))
+    paf_capex = float(cap.get("paf_capex_usd", 0.0))
+    road_capex = float(cap.get("road_capex_usd", 0.0))
+    capex_usd = float(cap.get("capex_usd", plant_capex + tsf_capex + paf_capex + road_capex))
 
     gold_oz = grams_to_oz(gold_recovered_g)
     au_rev = gold_oz * gold_price
@@ -280,9 +361,12 @@ def compute_economics(
     ga_cost = (sim_time_s / 86400.0) * ga_rate if active else 0.0
     total_cost = mining_cost + haul_cost + blasting_cost + processing_cost + drilling_cost + ga_cost + ard_cost
     net_cashflow = revenue - total_cost
+    project_cashflow = revenue - total_cost - capex_usd
+    cash_balance = budget + project_cashflow
     cost_per_oz = (total_cost / gold_oz) if gold_oz > EPS else None
 
     return {
+        "investor_budget_usd": round(budget, 2),
         "gold_price_usd_oz": round(gold_price, 2),
         "gold_recovered_oz": round(gold_oz, 2),
         "cu_recovered_t": round(float(cu_recovered_t), 2),
@@ -291,6 +375,7 @@ def compute_economics(
         "cu_revenue_usd": round(cu_rev, 2),
         "fe_revenue_usd": round(fe_rev, 2),
         "revenue_usd": round(revenue, 2),
+        "drilled_metres": round(float(drilled_metres), 1),
         "mining_cost_usd": round(mining_cost, 2),
         "haul_cost_usd": round(haul_cost, 2),
         "blasting_cost_usd": round(blasting_cost, 2),
@@ -299,6 +384,15 @@ def compute_economics(
         "ard_treatment_cost_usd": round(ard_cost, 2),
         "ga_cost_usd": round(ga_cost, 2),
         "total_cost_usd": round(total_cost, 2),
+        "plant_capex_usd": round(plant_capex, 2),
+        "tsf_capex_usd": round(tsf_capex, 2),
+        "paf_capex_usd": round(paf_capex, 2),
+        "road_capex_usd": round(road_capex, 2),
+        "capex_usd": round(capex_usd, 2),
+        "total_spend_usd": round(total_cost + capex_usd, 2),
         "net_cashflow_usd": round(net_cashflow, 2),
+        "project_cashflow_usd": round(project_cashflow, 2),
+        "cash_balance_usd": round(cash_balance, 2),
+        "budget_remaining_pct": round((cash_balance / budget) * 100.0, 1) if budget > EPS else 0.0,
         "cost_per_oz_usd": round(cost_per_oz, 2) if cost_per_oz is not None else None,
     }

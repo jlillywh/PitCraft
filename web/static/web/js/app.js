@@ -1586,6 +1586,54 @@ function stateLabel(st) {
   return String(st || '').replace(/_/g, ' ');
 }
 
+let lastCfChartKey = '';
+function renderCashflowChart(history, budget, cashBal, fmtUsdM) {
+  const svg = $('cashflow-chart');
+  if (!svg) return;
+  const pts = Array.isArray(history) && history.length
+    ? history
+    : [{ t_h: 0, cash: cashBal }];
+  const key = `${budget}:${cashBal}:${pts.length}:${pts[pts.length - 1]?.cash}`;
+  if (key === lastCfChartKey) return;
+  lastCfChartKey = key;
+
+  const W = 230, H = 68, padX = 4, padY = 6;
+  const vals = pts.map((p) => Number(p.cash ?? 0));
+  vals.push(budget, cashBal);
+  let yMin = Math.min(...vals, 0);
+  let yMax = Math.max(...vals, budget * 1.05, 1e6);
+  if (yMax - yMin < 1e5) { yMin -= 5e4; yMax += 5e4; }
+
+  const toY = (v) => H - padY - ((v - yMin) / (yMax - yMin)) * (H - 2 * padY);
+  const n = pts.length;
+  const poly = pts.map((p, idx) => {
+    const x = n === 1 ? W - padX : padX + (idx / (n - 1)) * (W - 2 * padX);
+    return `${x.toFixed(1)},${toY(Number(p.cash ?? 0)).toFixed(1)}`;
+  });
+  if (n === 1) poly.unshift(`${padX.toFixed(1)},${toY(Number(pts[0].cash ?? 0)).toFixed(1)}`);
+
+  const yBudget = toY(budget);
+  const yZero = toY(0);
+  const lineCol = cashBal < 0 ? '#f87171' : (cashBal >= budget ? '#34d399' : '#facc15');
+  const zeroLine = yMin < 0
+    ? `<line x1="${padX}" y1="${yZero.toFixed(1)}" x2="${W - padX}" y2="${yZero.toFixed(1)}" stroke="#ef4444" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="2,2"/>`
+    : '';
+  svg.innerHTML =
+    zeroLine +
+    `<line x1="${padX}" y1="${yBudget.toFixed(1)}" x2="${W - padX}" y2="${yBudget.toFixed(1)}" stroke="#94a3b8" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="3,3"/>` +
+    `<polyline fill="none" stroke="${lineCol}" stroke-width="2" points="${poly.join(' ')}"/>`;
+
+  if ($('cf-lbl-min')) $('cf-lbl-min').textContent = fmtUsdM(yMin);
+  if ($('cf-lbl-max')) $('cf-lbl-max').textContent = fmtUsdM(yMax);
+  const stEl = $('cf-lbl-status');
+  if (stEl) {
+    if (cashBal < 0) { stEl.textContent = 'Over budget'; stEl.className = 'neg'; }
+    else if (cashBal > budget + 1) { stEl.textContent = 'Paid back!'; stEl.className = 'pos'; }
+    else if (cashBal < budget - 1) { stEl.textContent = `${fmtUsdM(budget - cashBal)} spent`; stEl.className = 'muted'; }
+    else { stEl.textContent = 'Seed funded'; stEl.className = 'muted'; }
+  }
+}
+
 function updateHud(state) {
   const s = state.stats;
   $('clock').textContent = clock(state.time);
@@ -1630,6 +1678,55 @@ function updateHud(state) {
   $('s-gold-err').textContent = `${Math.abs(gErr) < 1e-6 ? '0' : gErr.toExponential(1)} g`;
 
   const fmtUsd = (v) => `${v < 0 ? '-' : ''}$${fmt(Math.abs(v))}`;
+  const fmtUsdM = (v) => {
+    const a = Math.abs(v);
+    const sign = v < 0 ? '-' : '';
+    if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(2)}M`;
+    if (a >= 1e3) return `${sign}$${(a / 1e3).toFixed(0)}k`;
+    return `${sign}$${fmt(a)}`;
+  };
+  const budget = Number(s.investor_budget_usd ?? 25000000);
+  const cashBal = Number(s.cash_balance_usd ?? budget);
+  const capex = Number(s.capex_usd ?? 0);
+  const drillCost = Number(s.drilling_cost_usd ?? 0);
+  const drillM = Number(s.drilled_metres ?? 0);
+  const projCf = Number(s.project_cashflow_usd ?? 0);
+
+  const cashEl = $('s-cash-balance');
+  if (cashEl) {
+    cashEl.textContent = fmtUsd(cashBal);
+    cashEl.classList.toggle('pos', cashBal >= budget && budget > 0);
+    cashEl.classList.toggle('neg', cashBal < 0);
+  }
+  const bBar = $('s-budget-bar');
+  if (bBar) {
+    const pct = budget > 0 ? Math.max(0, Math.min(100, (cashBal / budget) * 100)) : 0;
+    bBar.style.width = `${pct}%`;
+    bBar.classList.toggle('neg', cashBal < 0);
+    bBar.classList.toggle('warn', cashBal >= 0 && pct < 35);
+  }
+  if ($('s-budget')) $('s-budget').textContent = fmtUsd(budget);
+  const inpB = $('inp-budget-m');
+  if (inpB && document.activeElement !== inpB) {
+    inpB.value = String(Number((budget / 1e6).toFixed(2)));
+  }
+  if ($('s-drill-cost')) {
+    $('s-drill-cost').textContent = drillM > 0 ? `${fmtUsd(drillCost)} (${fmt(drillM)} m)` : '$0';
+  }
+  const capEl = $('s-capex');
+  if (capEl) {
+    capEl.textContent = fmtUsd(capex);
+    capEl.title = `Plant ${fmtUsd(s.plant_capex_usd ?? 0)} · TSF ${fmtUsd(s.tsf_capex_usd ?? 0)} · ` +
+      `PAF ${fmtUsd(s.paf_capex_usd ?? 0)} · Roads ${fmtUsd(s.road_capex_usd ?? 0)}`;
+  }
+  const pcfEl = $('s-project-cf');
+  if (pcfEl) {
+    pcfEl.textContent = fmtUsd(projCf);
+    pcfEl.classList.toggle('pos', projCf > 0);
+    pcfEl.classList.toggle('neg', projCf < 0);
+  }
+  renderCashflowChart(s.cashflow_history, budget, cashBal, fmtUsdM);
+
   $('s-plant-state').textContent = s.plant_state && s.plant_state !== 'none'
     ? `${s.plant_state} (${fmt(s.plant_rate_tpd ?? 0)} t/d)` : 'none';
   $('s-milled').textContent = `${fmt(s.ore_processed_t ?? 0)} t`;
@@ -1637,6 +1734,12 @@ function updateHud(state) {
   $('s-cu-rec').textContent = `${fmt(s.cu_recovered_t ?? 0, 1)} t`;
   $('s-fe-rec').textContent = `${fmt(s.fe_recovered_t ?? 0)} t`;
   $('s-revenue').textContent = fmtUsd(s.revenue_usd ?? 0);
+  if ($('s-mine-haul-cost')) {
+    $('s-mine-haul-cost').textContent = fmtUsd((s.mining_cost_usd ?? 0) + (s.haul_cost_usd ?? 0));
+  }
+  if ($('s-blast-mill-cost')) {
+    $('s-blast-mill-cost').textContent = fmtUsd((s.blasting_cost_usd ?? 0) + (s.processing_cost_usd ?? 0));
+  }
   $('s-opex').textContent = fmtUsd(s.total_cost_usd ?? 0);
   $('s-ard-cost').textContent = fmtUsd(s.ard_treatment_cost_usd ?? 0);
   const cf = s.net_cashflow_usd ?? 0;
@@ -1882,6 +1985,14 @@ $('chk-ard-treat')?.addEventListener('change', async (e) => {
   }
 });
 $('btn-reset').addEventListener('click', () => command('reset'));
+$('btn-budget-set')?.addEventListener('click', async () => {
+  const m = Number($('inp-budget-m')?.value ?? 25);
+  if (!Number.isFinite(m) || m < 0) return;
+  await callTool('set_budget', { amount_usd: Math.round(m * 1e6), add: false });
+});
+$('btn-invest-5m')?.addEventListener('click', async () => {
+  await callTool('set_budget', { amount_usd: 5000000, add: true });
+});
 
 // Save / Load project panel
 async function refreshSavesList() {

@@ -109,6 +109,11 @@ Keep the two in step.
 ## Economics (USD)
 | Key | Value | Reason |
 |---|---|---|
+| economics.investor_budget_usd | $25,000,000 | Starting junior open-pit mine investor equity seed funding (tunable live via `budget` / `invest`). |
+| economics.plant_capex_usd_per_tpd | $1,500 /tpd | Baseline CIL mill capital cost per t/day capacity (`$6.0M` at 4,000 t/d), scaled by route (`0.45×` Heap Leach, `0.90×` Flotation, `0.40×` Iron Beneficiation). |
+| economics.tsf_capex_usd_m2 | $45 /m² | Tailings Storage Facility embankment & basin prep CAPEX (`$360k` for 100 × 80 m basin). |
+| economics.paf_dump_capex_usd_m2 | $25 /m² | Engineered PAF waste dump compacted clay/HDPE basal liner & encapsulation CAPEX (`$160k` for 80 × 80 m pad). |
+| economics.road_capex_usd_m | $250 /m | Engineered mine haul road construction CAPEX (`$50k` per 200 m). |
 | economics.gold_price_usd_oz | $2,600 /oz | Broad recent realized gold price assumption. |
 | economics.copper_price_usd_t | $9,000 /t | Realized copper price for copper and gold-copper porphyry presets. |
 | economics.iron_price_usd_t | $110 /t | Realized iron ore product price for the iron preset. |

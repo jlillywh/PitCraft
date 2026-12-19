@@ -235,6 +235,33 @@
   </section>
 
   <aside id="stats" class="panel">
+    <h2>Budget &amp; Cashflow</h2>
+    <div id="finance-box">
+      <div class="fin-head">
+        <span class="muted">Cash balance</span>
+        <strong id="s-cash-balance">$25,000,000</strong>
+      </div>
+      <div class="bar fin-bar"><div id="s-budget-bar"></div></div>
+      <div class="fin-controls">
+        <label title="Total investor equity funding in millions (USD)">Investors ($M)
+          <input id="inp-budget-m" type="number" value="25" min="0" max="500" step="1">
+        </label>
+        <button id="btn-budget-set" type="button" title="Set starting investor budget">Set</button>
+        <button id="btn-invest-5m" type="button" title="Raise an additional $5M from investors">+$5M</button>
+      </div>
+      <svg id="cashflow-chart" viewBox="0 0 230 68" preserveAspectRatio="none" aria-label="Cash balance history"></svg>
+      <div class="fin-chart-labels">
+        <span id="cf-lbl-min">$0</span>
+        <span id="cf-lbl-status" class="muted">Seed funded</span>
+        <span id="cf-lbl-max">$25M</span>
+      </div>
+    </div>
+    <dl>
+      <dt>Investor budget</dt><dd id="s-budget">$25,000,000</dd>
+      <dt>Drilling spend</dt><dd id="s-drill-cost">$0</dd>
+      <dt>CAPEX (builds)</dt><dd id="s-capex">$0</dd>
+      <dt>Project cashflow</dt><dd id="s-project-cf">$0</dd>
+    </dl>
     <h2>Production</h2>
     <dl>
       <dt>Tonnes dug</dt><dd id="s-dug">0</dd>
@@ -275,9 +302,11 @@
       <dt>Copper prod.</dt><dd id="s-cu-rec">0.0 t</dd>
       <dt>Iron prod.</dt><dd id="s-fe-rec">0 t</dd>
       <dt>Revenue</dt><dd id="s-revenue">$0</dd>
-      <dt>Opex</dt><dd id="s-opex">$0</dd>
+      <dt>Mining &amp; haul</dt><dd id="s-mine-haul-cost">$0</dd>
+      <dt>Blast &amp; mill</dt><dd id="s-blast-mill-cost">$0</dd>
       <dt>ARD lime cost</dt><dd id="s-ard-cost">$0</dd>
-      <dt>Net cashflow</dt><dd id="s-cashflow">$0</dd>
+      <dt>Total opex</dt><dd id="s-opex">$0</dd>
+      <dt>Operating CF</dt><dd id="s-cashflow">$0</dd>
       <dt>Unit cost</dt><dd id="s-cpo">–</dd>
     </dl>
     <h2>Water &amp; Tailings</h2>

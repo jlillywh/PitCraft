@@ -295,6 +295,7 @@ def test_tool_specs_match_callable_tools():
         "assign_excavator",
         "set_cutoff",
         "set_plant_rate",
+        "set_budget",
         "economics_summary",
         "set_dewatering",
         "set_ard_treatment",

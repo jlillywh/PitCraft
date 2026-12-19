@@ -140,7 +140,7 @@ Antigravity through `.agent/rules/`). Each phase has a step-by-step plan in `doc
   - Fleet: `trucks 5`, `add truck [N]`, `remove truck [N]`
   - Exploration: `drill [DEPTH]`, `drill all [DEPTH]`, `drill grid [SPACING] [DEPTH]`
   - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `paf dump here W L [LIFT]`, `stockpile here W L [LIFT]`, `plant here [W L] [ROUTE]`, `tsf here [W L [H]]`, `road`, `confirm`, `cancel`, `assign PIT DUMP [SP] [PAF]`, `cutoff GRADE`
-  - Plant, economics & water/ARD: `plant rate TPD`, `economics`, `dewater on|off`, `ard treat on|off`, `water`
+  - Plant, economics & water/ARD: `plant rate TPD`, `budget USD`, `invest USD`, `economics`, `dewater on|off`, `ard treat on|off`, `water`
   - Blasting: `blast [VOLUME]`, `blast strip`, `autoblast on|off`
   - Demo pit tweaks (resets scenario): `pit W L [D]`, `depth D`
 

@@ -269,6 +269,8 @@ def _serialize_world(world: World, name: str) -> dict:
                 "loads_dumped": int(sim.loads_dumped),
                 "blasted_bank_m3": float(sim.blasted_bank_m3),
                 "explosives_kg": float(sim.explosives_kg),
+                "investor_budget_usd": float(sim.investor_budget_usd),
+                "cashflow_history": [dict(pt) for pt in sim.cashflow_history],
                 "water": {
                     "makeup_m3": float(wb.makeup_m3),
                     "rainfall_m3": float(wb.rainfall_m3),
@@ -482,6 +484,13 @@ def _restore_world(world: World, data: dict) -> None:
         sim.loads_dumped = int(sd["loads_dumped"])
         sim.blasted_bank_m3 = float(sd["blasted_bank_m3"])
         sim.explosives_kg = float(sd["explosives_kg"])
+        if "investor_budget_usd" in sd:
+            sim.investor_budget_usd = float(sd["investor_budget_usd"])
+        if isinstance(sd.get("cashflow_history"), list) and sd["cashflow_history"]:
+            sim.cashflow_history = [dict(pt) for pt in sd["cashflow_history"]]
+        else:
+            sim.cashflow_history = []
+            sim.record_cashflow_point(force=True)
         sim.water = WaterBalance(**{k: float(v) for k, v in sd["water"].items()})
 
         if sd["active_pit_id"] is not None and sd["active_dump_id"] is not None:
