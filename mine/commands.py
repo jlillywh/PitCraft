@@ -33,6 +33,7 @@ HELP = """Commands:
   pond here W L [KIND]          propose a water pond (contact_pond|sediment_pond|evap_pond)
   ard treat on|off              toggle hydrated-lime ARD neutralization treatment
   water                         show site-wide water and tailings balance
+  dev MESSAGE                   relay a note/feature request directly to your developer coding agent
   dem flat|sample|PATH          load flat terrain, sample valley DEM, or a DEM file; resets
   deposit gold|gold_copper|copper|iron  switch mineral deposit preset; resets
   save [NAME]                   save the current mine project (default name: project)
@@ -310,6 +311,9 @@ def run_command(world: World, text: str) -> str:
             return "Bad arguments for 'dewater'. Use: dewater on|off."
         if cmd == "water" and not args:
             return tools.water_balance_summary(world)["message"]
+        if cmd == "dev" and args:
+            raw_msg = text.strip()[3:].strip()
+            return tools.message_developer(world, raw_msg, category="note")["message"]
         if cmd == "dem" and len(args) == 1:
             return tools.load_dem(world, args[0])["message"]
         if cmd == "deposit" and len(args) == 1:

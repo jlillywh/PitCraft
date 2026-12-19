@@ -236,3 +236,63 @@ def test_api_state_reports_agent_status_and_say_routes_to_antigravity(monkeypatc
     assert world.sim.rainfall_mm_day == pytest.approx(12.0)
     assert world.sim.evaporation_mm_day == pytest.approx(3.5)
     assert len(data["tool_calls"]) == 1
+
+
+def test_message_developer_tool_command_and_inbox_api(tmp_path, monkeypatch):
+    """Embedded agent and `dev ...` command both relay structured messages with
+    clicked points and live mine context to the local developer inbox."""
+    from mine import inbox as inbox_mod
+    from mine.commands import run_command
+
+    inbox_file = tmp_path / "dev_inbox.jsonl"
+    monkeypatch.setattr(inbox_mod, "INBOX_PATH", inbox_file)
+
+    w = World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    w.add_click(110.0, 220.0)
+
+    # Via embedded agent tool call
+    runner = FakeAgyRunner(
+        [
+            _fake_agy_proc(
+                {
+                    "reply": "Passing that along.",
+                    "tool_calls": [
+                        {
+                            "name": "message_developer",
+                            "input": {
+                                "message": "Make the evaporation pond water brighter turquoise",
+                                "category": "feature_request",
+                            },
+                        }
+                    ],
+                }
+            ),
+            _fake_agy_proc({"reply": "Sent your request (#1) to your developer agent.", "tool_calls": []}),
+        ]
+    )
+    res = run_agent(w, "tell the developer to make the evaporation pond brighter", client=runner)
+    assert res["tool_calls"][0]["name"] == "message_developer"
+    assert res["tool_calls"][0]["result"]["ok"] is True
+
+    # Via shorthand `dev ...` command
+    reply = run_command(w, "dev add a rain gauge chart")
+    assert "developer agent (#2" in reply.lower()
+
+    unread = inbox_mod.list_messages(unread_only=True)
+    assert len(unread) == 2
+    assert unread[0]["category"] == "feature_request"
+    assert unread[0]["clicks"] == [[110.0, 220.0]]
+    assert "Map:" in unread[0]["mine_summary"]
+    assert unread[1]["message"] == "add a rain gauge chart"
+
+    # Via HTTP /api/inbox and /api/inbox/ack
+    django.setup()
+    from django.test import Client
+
+    c = Client(enforce_csrf_checks=False)
+    got = c.get("/api/inbox?unread=1").json()
+    assert len(got["messages"]) == 2
+    ack = c.post("/api/inbox/ack", json.dumps({"up_to_id": 2}), content_type="application/json").json()
+    assert ack["marked_read"] == 2
+    assert c.get("/api/inbox?unread=1").json()["messages"] == []
+

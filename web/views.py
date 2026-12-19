@@ -6,7 +6,7 @@ from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
-from mine import agent, save as save_mod, tools
+from mine import agent, inbox, save as save_mod, tools
 from mine.commands import run_command
 from mine.world import get_world
 
@@ -212,3 +212,22 @@ def api_load(request):
             "reset": True,
         }
     )
+
+
+@require_GET
+def api_inbox(request):
+    """List local developer inbox messages relayed by the embedded agent."""
+    unread_only = str(request.GET.get("unread", "0")).lower() in ("1", "true", "yes")
+    return JsonResponse({"messages": inbox.list_messages(unread_only=unread_only)})
+
+
+@require_POST
+def api_inbox_ack(request):
+    """Mark local developer inbox messages as read."""
+    try:
+        body = json.loads(request.body or b"{}")
+        up_to_id = int(body["up_to_id"]) if isinstance(body, dict) and body.get("up_to_id") is not None else None
+    except (ValueError, TypeError):
+        return HttpResponseBadRequest("bad JSON")
+    count = inbox.mark_all_read(up_to_id=up_to_id)
+    return JsonResponse({"ok": True, "marked_read": count})

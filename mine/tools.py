@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import Callable, Sequence
 
-from . import commands
+from . import commands, inbox
 from .geotech import evaluate_pit_stability
 from .plant import (
     PROCESSING_ROUTES,
@@ -2490,6 +2490,32 @@ def describe_mine(world: World) -> dict:
     return {"ok": True, "message": "\n".join(lines)}
 
 
+def message_developer(
+    world: World,
+    message: str,
+    category: str = "feature_request",
+) -> dict:
+    """Relay a message, feature request, bug report, or question from the user to the local developer coding agent."""
+    text = str(message or "").strip()
+    if not text:
+        return {"ok": False, "message": "Provide a non-empty message for the developer agent."}
+    summary = describe_mine(world)["message"]
+    with world.lock:
+        clicks = [list(p) for p in world.clicks]
+    rec = inbox.append_message(
+        text,
+        category=category,
+        sender="embedded_agent",
+        clicks=clicks,
+        mine_summary=summary,
+    )
+    return {
+        "ok": True,
+        "message": f"Sent to your developer agent (#{rec['id']}, {rec['category']}): {rec['message']}",
+        "record": rec,
+    }
+
+
 # --- tool registry & JSON-schema specs for the Anthropic agent (Task 5) -----
 TOOLS: dict[str, Callable] = {
     "propose_pit": propose_pit,
@@ -2535,6 +2561,7 @@ TOOLS: dict[str, Callable] = {
     "exploration_summary": exploration_summary,
     "load_dem": load_dem,
     "set_deposit": set_deposit,
+    "message_developer": message_developer,
 }
 
 TOOL_SPECS: list[dict] = [
@@ -3170,6 +3197,24 @@ TOOL_SPECS: list[dict] = [
                 "zero_discharge": {"type": "boolean"},
             },
             "required": [],
+        },
+    },
+    {
+        "name": "message_developer",
+        "description": (
+            "Pass a message, feature request, bug report, or question from the user to the local "
+            "developer/coding agent (Antigravity). Automatically attaches live mine state and clicked map points."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "message": {"type": "string"},
+                "category": {
+                    "type": "string",
+                    "enum": ["feature_request", "bug_report", "question", "note"],
+                },
+            },
+            "required": ["message"],
         },
     },
 ]
