@@ -1,16 +1,20 @@
-"""Tool-use agent for PitCraft (Gemini default, Anthropic optional).
+"""Tool-use agent for PitCraft (Antigravity CLI, Gemini API, or Anthropic API).
 
 Turns plain-English user requests (plus current mine state and clicked map
-points) into tool calls against ``mine.tools``. Provider-specific SDK details
-live behind thin adapters (``GeminiAdapter`` and ``AnthropicAdapter``) so the
-tool-use loop, ``max_turns``, tool execution, history, and error handling are
-shared.
+points) into tool calls against ``mine.tools``. Provider-specific details live
+behind thin adapters (``AntigravityCLIAdapter``, ``GeminiAdapter``, and
+``AnthropicAdapter``) so the tool-use loop, ``max_turns``, tool execution,
+history, and error handling are shared.
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
+import re
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 import anthropic
@@ -24,9 +28,12 @@ from .world import World
 logger = logging.getLogger(__name__)
 
 PROMPT_PATH = Path(__file__).resolve().parent / "agent_prompt.md"
-DEFAULT_PROVIDER = "gemini"
+DEFAULT_PROVIDER = "antigravity"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_AGY_BIN = "agy"
+DEFAULT_AGY_EFFORT = "low"
+DEFAULT_AGY_TIMEOUT_S = 60
 DEFAULT_MAX_TURNS = 8
 DEFAULT_MAX_TOKENS = 1024
 MAX_HISTORY_MESSAGES = 10
@@ -337,6 +344,257 @@ class GeminiAdapter:
         messages.append(genai_types.Content(role="user", parts=response_parts))
 
 
+def _find_antigravity_bin(binary: str = DEFAULT_AGY_BIN) -> str | None:
+    """Resolve the ``agy`` CLI executable, including ``~/.local/bin`` fallback."""
+    cand = (binary or DEFAULT_AGY_BIN).strip()
+    if not cand:
+        return None
+    found = shutil.which(cand)
+    if found:
+        return found
+    p = Path(cand).expanduser()
+    if p.is_file() and os.access(p, os.X_OK):
+        return str(p)
+    local_bin = Path.home() / ".local" / "bin" / cand
+    if local_bin.is_file() and os.access(local_bin, os.X_OK):
+        return str(local_bin)
+    return None
+
+
+def _format_compact_tool_catalog(tool_specs: list[dict]) -> str:
+    """Render PitCraft's tool specs as a compact parameter signature list."""
+    lines: list[str] = []
+    for spec in tool_specs:
+        name = spec["name"]
+        desc = str(spec.get("description", "")).strip()
+        schema = spec.get("input_schema") or {}
+        props = schema.get("properties") or {}
+        req = set(schema.get("required") or [])
+        params: list[str] = []
+        for pname, pspec in props.items():
+            ptype = pspec.get("type", "any")
+            if ptype == "array":
+                items_t = (pspec.get("items") or {}).get("type", "any")
+                ptype = f"list[{items_t}]"
+            enum_vals = pspec.get("enum")
+            if enum_vals:
+                ptype = "|".join(str(v) for v in enum_vals)
+            star = "*" if pname in req else ""
+            params.append(f"{pname}{star}: {ptype}")
+        sig = f"{name}({', '.join(params)})"
+        lines.append(f"- {sig} — {desc}")
+    return "\n".join(lines)
+
+
+def _extract_json_object(text: str) -> dict | None:
+    """Extract a JSON object from raw text or a ```json ... ``` fenced block."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, flags=re.DOTALL | re.IGNORECASE)
+    if fence:
+        try:
+            parsed = json.loads(fence.group(1))
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+
+    # Balanced-brace scan from the first '{' (or last top-level object)
+    decoder = json.JSONDecoder()
+    idx = 0
+    last_obj: dict | None = None
+    while idx < len(raw):
+        brace = raw.find("{", idx)
+        if brace < 0:
+            break
+        try:
+            obj, end = decoder.raw_decode(raw, brace)
+            if isinstance(obj, dict):
+                last_obj = obj
+            idx = end
+        except json.JSONDecodeError:
+            idx = brace + 1
+    return last_obj
+
+
+class AntigravityCLIAdapter:
+    """Adapter that runs PitCraft's agent turns through the local ``agy`` CLI
+    (reusing the user's signed-in Antigravity subscription with zero API keys)."""
+
+    label = "Antigravity"
+
+    def __init__(
+        self,
+        binary: str,
+        model: str = "",
+        effort: str = DEFAULT_AGY_EFFORT,
+        timeout_s: int = DEFAULT_AGY_TIMEOUT_S,
+        runner=None,
+    ):
+        self.binary = binary
+        self.model = model or "antigravity-cli"
+        self.effort = effort or DEFAULT_AGY_EFFORT
+        self.timeout_s = max(10, int(timeout_s))
+        self.runner = runner or subprocess.run
+        self._call_seq = 0
+
+    def init_messages(self, history: list[dict], user_message: str) -> list[dict]:
+        msgs: list[dict] = []
+        for item in history:
+            role = item.get("role")
+            if role in ("user", "assistant"):
+                msgs.append({"role": role, "content": str(item.get("content", ""))})
+        msgs.append({"role": "user", "content": user_message})
+        return msgs
+
+    def _build_prompt(
+        self, system_prompt: str, messages: list[dict], tool_specs: list[dict]
+    ) -> str:
+        catalog = _format_compact_tool_catalog(tool_specs)
+        transcript_lines: list[str] = []
+        for m in messages:
+            role = m.get("role", "user").upper()
+            content = m.get("content", "")
+            transcript_lines.append(f"[{role}]\n{content}")
+        transcript = "\n\n".join(transcript_lines)
+        return (
+            f"{system_prompt}\n\n"
+            "## Operating mode (embedded PitCraft console)\n"
+            "You are acting ONLY as PitCraft's in-app mining engineering assistant.\n"
+            "Do NOT call any filesystem, shell, web, or IDE tools. All actions on the mine "
+            "MUST be returned as JSON entries in `tool_calls` using ONLY the PitCraft tools listed below.\n"
+            "Respond with ONLY a single raw JSON object (no markdown fences, no text outside JSON):\n"
+            '{"reply": "<concise 1-3 sentence response for the user>", '
+            '"tool_calls": [{"name": "<tool_name>", "input": {<arguments>}}]}\n'
+            "- Required parameters are marked with `*`. Omit optional parameters you do not need.\n"
+            "- If you need to inspect or act on the mine, include the call(s) in `tool_calls`; "
+            "PitCraft will execute them and return the exact tool results on the next turn.\n"
+            "- Once all needed tool calls have succeeded (or if no tool call is needed), return "
+            "`\"tool_calls\": []` with your final concise response in `\"reply\"`.\n\n"
+            f"## Available PitCraft tools\n{catalog}\n\n"
+            f"## Conversation\n{transcript}\n"
+        )
+
+    def send(
+        self,
+        system_prompt: str,
+        messages: list[dict],
+        tool_specs: list[dict],
+    ) -> tuple[str, list[dict], tuple[int, int]]:
+        prompt = self._build_prompt(system_prompt, messages, tool_specs)
+        cmd = [
+            self.binary,
+            "-p",
+            prompt,
+            "--output-format",
+            "json",
+            "--disable-slash-commands",
+            "--effort",
+            self.effort,
+            "--sandbox",
+            "--print-timeout",
+            f"{self.timeout_s}s",
+        ]
+        if self.model and self.model != "antigravity-cli":
+            cmd.extend(["--model", self.model])
+
+        try:
+            proc = self.runner(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_s + 15,
+                cwd=tempfile.gettempdir(),
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise _ProviderAPIError(f"Antigravity CLI not found at {self.binary!r}: {exc}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise _ProviderAPIError(f"Antigravity CLI timed out after {self.timeout_s} s.") from exc
+        except Exception as exc:
+            raise _ProviderAPIError(str(exc)) from exc
+
+        stdout = (proc.stdout or "").strip()
+        stderr = (proc.stderr or "").strip()
+        if proc.returncode != 0:
+            detail = stderr or stdout or f"exit code {proc.returncode}"
+            raise _ProviderAPIError(detail.splitlines()[-1][:300])
+
+        envelope = _extract_json_object(stdout)
+        if not envelope:
+            raise _ProviderAPIError("Antigravity CLI returned non-JSON output.")
+        if str(envelope.get("status", "SUCCESS")).upper() not in ("SUCCESS", "OK", ""):
+            raise _ProviderAPIError(str(envelope.get("error") or envelope.get("status")))
+
+        usage_raw = envelope.get("usage") or {}
+        usage = (
+            int(usage_raw.get("input_tokens", 0) or 0),
+            int(usage_raw.get("output_tokens", 0) or 0),
+        )
+
+        payload = envelope.get("structured_output")
+        resp_text = str(envelope.get("response", "") or "")
+        if not isinstance(payload, dict):
+            payload = _extract_json_object(resp_text)
+
+        if not isinstance(payload, dict):
+            # Model replied in plain text with no tool calls
+            return resp_text.strip(), [], usage
+
+        reply = str(payload.get("reply", "") or "").strip()
+        raw_calls = payload.get("tool_calls")
+        tool_uses: list[dict] = []
+        if isinstance(raw_calls, list):
+            for item in raw_calls:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name", "") or "").strip()
+                if not name:
+                    continue
+                self._call_seq += 1
+                raw_in = item.get("input")
+                tool_uses.append(
+                    {
+                        "id": f"agy_{self._call_seq}",
+                        "name": name,
+                        "input": dict(raw_in) if isinstance(raw_in, dict) else (raw_in if raw_in is not None else {}),
+                    }
+                )
+
+        if tool_uses:
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": json.dumps({"reply": reply, "tool_calls": [{"name": c["name"], "input": c["input"]} for c in tool_uses]}),
+                }
+            )
+        return reply, tool_uses, usage
+
+    def append_tool_results(self, messages: list[dict], results: list[dict]) -> None:
+        formatted = [
+            {
+                "tool": item["name"],
+                "ok": not item["is_error"],
+                "result": item["result"],
+            }
+            for item in results
+        ]
+        messages.append(
+            {
+                "role": "tool_results",
+                "content": json.dumps(formatted, ensure_ascii=False),
+            }
+        )
+
+
 def _execute_tool(world: World, name: str, raw_input) -> tuple[dict, bool]:
     """Execute one named tool from mine.tools, returning (result_dict, is_error)."""
     fn = tools.TOOLS.get(name)
@@ -378,16 +636,75 @@ def _resolve_provider(agent_cfg: dict, client=None, provider: str | None = None)
             return "anthropic"
         if has_models and not has_messages:
             return "gemini"
+        if callable(client):
+            return "antigravity"
+    env_prov = os.environ.get("PITCRAFT_AGENT_PROVIDER", "").strip().lower()
+    if env_prov:
+        return env_prov
     return str(agent_cfg.get("provider", DEFAULT_PROVIDER)).strip().lower()
+
+
+def agent_status(world: World) -> dict:
+    """Return non-secret status metadata for the configured AI agent provider."""
+    agent_cfg = world.cfg.get("agent", {})
+    provider = _resolve_provider(agent_cfg)
+    if provider == "antigravity":
+        binary = _find_antigravity_bin(str(agent_cfg.get("antigravity_bin", DEFAULT_AGY_BIN)))
+        return {
+            "provider": "antigravity",
+            "label": "Antigravity",
+            "ready": binary is not None,
+            "detail": "Using local agy CLI subscription" if binary else "agy CLI not found on PATH",
+        }
+    if provider == "gemini":
+        has_key = bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip())
+        return {
+            "provider": "gemini",
+            "label": "Gemini",
+            "ready": has_key,
+            "detail": str(agent_cfg.get("gemini_model", DEFAULT_GEMINI_MODEL)) if has_key else "Set GEMINI_API_KEY",
+        }
+    if provider == "anthropic":
+        has_key = bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
+        return {
+            "provider": "anthropic",
+            "label": "Claude",
+            "ready": has_key,
+            "detail": str(agent_cfg.get("model", DEFAULT_MODEL)) if has_key else "Set ANTHROPIC_API_KEY",
+        }
+    return {"provider": provider, "label": provider, "ready": False, "detail": "Unsupported provider"}
 
 
 def _build_adapter(
     provider: str,
     agent_cfg: dict,
     client=None,
-) -> tuple[GeminiAdapter | AnthropicAdapter | None, str | None]:
+) -> tuple[AntigravityCLIAdapter | GeminiAdapter | AnthropicAdapter | None, str | None]:
     """Construct the provider adapter, or return ``(None, error_reply)``."""
     max_tokens = int(agent_cfg.get("max_tokens", DEFAULT_MAX_TOKENS))
+
+    if provider == "antigravity":
+        cfg_bin = str(agent_cfg.get("antigravity_bin", DEFAULT_AGY_BIN))
+        runner = client if callable(client) else None
+        binary = cfg_bin if runner is not None else _find_antigravity_bin(cfg_bin)
+        if not binary:
+            return None, (
+                f"Antigravity CLI ({cfg_bin!r}) was not found on PATH or in ~/.local/bin. "
+                "Install/sign in to `agy` or set `agent.provider = \"gemini\"` in pitcraft.toml."
+            )
+        model = str(agent_cfg.get("antigravity_model", "") or "")
+        effort = str(agent_cfg.get("antigravity_effort", DEFAULT_AGY_EFFORT) or DEFAULT_AGY_EFFORT)
+        timeout_s = int(agent_cfg.get("antigravity_timeout_s", DEFAULT_AGY_TIMEOUT_S))
+        return (
+            AntigravityCLIAdapter(
+                binary=binary,
+                model=model,
+                effort=effort,
+                timeout_s=timeout_s,
+                runner=runner,
+            ),
+            None,
+        )
 
     if provider == "gemini":
         if client is None:
@@ -417,7 +734,7 @@ def _build_adapter(
         model = str(agent_cfg.get("model", DEFAULT_MODEL))
         return AnthropicAdapter(client=client, model=model, max_tokens=max_tokens), None
 
-    return None, f"Unsupported agent provider: {provider!r}. Use 'gemini' or 'anthropic'."
+    return None, f"Unsupported agent provider: {provider!r}. Use 'antigravity', 'gemini', or 'anthropic'."
 
 
 def run_agent(

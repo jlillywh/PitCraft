@@ -241,8 +241,14 @@ body.draw-mode #view { cursor: crosshair; }
 #log .you { color: var(--accent); }
 #log .sys { color: var(--muted); }
 #log .agent { color: #7dd3fc; }
+#log .tool-trace { color: #93c5fd; opacity: 0.85; font-size: 11px; }
 #log .thinking { color: #7dd3fc; opacity: 0.7; font-style: italic; }
 #log .usage { color: var(--muted); font-size: 11px; opacity: 0.8; }
+.agent-badge { margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 10px;
+  letter-spacing: 0.2px; text-transform: none; font-weight: 600;
+  background: rgba(148, 163, 184, 0.16); color: var(--muted); border: 1px solid rgba(148, 163, 184, 0.3); }
+.agent-badge.ready { background: rgba(52, 211, 153, 0.14); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45); }
+.agent-badge.warn { background: rgba(251, 191, 36, 0.14); color: #fbbf24; border-color: rgba(251, 191, 36, 0.45); }
 #pending-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin-bottom: 6px;
   background: rgba(242, 182, 50, 0.14); border: 1px solid rgba(242, 182, 50, 0.45); border-radius: 5px; }
 #pending-bar[hidden] { display: none; }

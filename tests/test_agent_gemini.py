@@ -102,7 +102,8 @@ def bare_world():
 
 def test_gemini_config_defaults_in_pitcraft_toml():
     cfg = load_config()
-    assert cfg["agent"]["provider"] == "gemini"
+    assert cfg["agent"]["provider"] == "antigravity"
+    assert cfg["agent"]["antigravity_bin"] == "agy"
     assert cfg["agent"]["gemini_model"] == DEFAULT_GEMINI_MODEL
     assert cfg["agent"]["model"] == "claude-sonnet-5-5"
     assert cfg["agent"]["max_turns"] == 8
@@ -246,7 +247,7 @@ def test_gemini_missing_api_key_returns_ai_studio_message(bare_world, monkeypatc
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
 
-    res = run_agent(bare_world, "build a pit here")
+    res = run_agent(bare_world, "build a pit here", provider="gemini")
 
     assert "GEMINI_API_KEY" in res["reply"]
     assert "https://aistudio.google.com" in res["reply"]
@@ -370,7 +371,7 @@ def test_say_end_to_end_uses_gemini_by_default(monkeypatch):
     django.setup()
     from django.test import Client
 
-    world = World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    world = World(merged(load_config(), {"scenario": {"start": "bare"}, "agent": {"provider": "gemini"}}))
     monkeypatch.setattr(mw, "_world", world)
     monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
 

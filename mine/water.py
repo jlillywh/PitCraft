@@ -82,6 +82,10 @@ class WaterPond:
         return WATER_POND_KINDS[self.kind]
 
     @property
+    def label(self) -> str:
+        return str(self.spec["label"])
+
+    @property
     def area_m2(self) -> float:
         return float(self.cells.size * self.terrain.cell_area)
 

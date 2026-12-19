@@ -2332,7 +2332,8 @@ def describe_mine(world: World) -> dict:
                 x, y, w, l = dump.rect
                 tag = (
                     "PAF waste dump" if dump.waste_class == "paf"
-                    else ("ore stockpile" if dump.kind == "ore" else "dump")
+                    else ("topsoil pile" if dump.kind == "topsoil"
+                          else ("ore stockpile" if dump.kind == "ore" else "dump"))
                 )
                 extra = f"{dump.placed_loose_m3:,.0f} loose m3"
                 if dump.kind == "ore" and dump.placed_tonnes > EPS:
@@ -2368,13 +2369,63 @@ def describe_mine(world: World) -> dict:
                 length = sum(
                     math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(coords, coords[1:])
                 )
-                p0, p1 = coords[0], coords[-1]
-                road_parts.append(
-                    f"road {rid}: ({p0[0]:g}, {p0[1]:g})->({p1[0]:g}, {p1[1]:g}) ({length:.0f} m)"
-                )
+                pts_str = "->".join(f"({p[0]:g}, {p[1]:g})" for p in coords)
+                road_parts.append(f"road {rid}: {pts_str} ({length:.0f} m)")
             lines.append("Roads: " + "; ".join(road_parts))
         else:
             lines.append("Roads: none")
+
+        if layout.conveyors:
+            cv_parts = [
+                f"conveyor {cid} (stockpile {c['stockpile_id']}->plant {c['plant_id']}, {c['length_m']:.0f} m)"
+                for cid, c in sorted(layout.conveyors.items())
+            ]
+            lines.append("Conveyors: " + "; ".join(cv_parts))
+        if layout.pipelines:
+            pp_parts = [
+                f"slurry/reclaim pipe {pid} (plant {p['plant_id']}->TSF {p['tsf_id']}, {p['length_m']:.0f} m)"
+                for pid, p in sorted(layout.pipelines.items())
+            ]
+            lines.append("Slurry Pipelines: " + "; ".join(pp_parts))
+        if layout.water_ponds:
+            wp_parts = [
+                f"{wp.label} {wpid} ({wp.kind}): {wp.rect[2]:g}x{wp.rect[3]:g}x{wp.depth_m:g} m "
+                f"at ({wp.rect[0]:g}, {wp.rect[1]:g}) ({wp.volume_m3:,.0f}/{wp.usable_capacity_m3:,.0f} m3)"
+                for wpid, wp in sorted(layout.water_ponds.items())
+            ]
+            lines.append("Water Ponds: " + "; ".join(wp_parts))
+        if layout.channels:
+            ch_parts = [
+                f"{ch['kind']} channel {cid}: {ch.get('source') or 'site'}->{ch.get('dest') or 'catchment'} "
+                f"({ch['length_m']:.0f} m)"
+                for cid, ch in sorted(layout.channels.items())
+            ]
+            lines.append("Channels: " + "; ".join(ch_parts))
+        if layout.water_pipes:
+            wpi_parts = [
+                f"water pipe {pid}: {p.get('source')}->{p.get('dest')} ({p['length_m']:.0f} m, {p['capacity_m3_day']:,.0f} m3/d)"
+                for pid, p in sorted(layout.water_pipes.items())
+            ]
+            lines.append("Water Pipes: " + "; ".join(wpi_parts))
+        if layout.pumps:
+            pm_parts = [
+                f"pump {pid} at ({p['x']:g}, {p['y']:g}) ({p['capacity_m3_day']:,.0f} m3/d)"
+                for pid, p in sorted(layout.pumps.items())
+            ]
+            lines.append("Pumps: " + "; ".join(pm_parts))
+
+        lines.append(
+            f"Water & Climate: rain {s['rainfall_mm_day']:g} mm/d, evap {s['evaporation_mm_day']:g} mm/d, "
+            f"zero_discharge={'ON' if s['zero_discharge'] else 'OFF'}, "
+            f"dewatering={'ON' if s['dewatering_on'] else 'OFF'}, "
+            f"pit_water {s['pit_water_m3']:,.0f} m3 ({s['pit_water_depth_m']:.1f} m), "
+            f"water_ponds {s['water_ponds_m3']:,.0f} m3"
+        )
+        lines.append(
+            f"Finance: cash ${s['cash_balance_usd']:,.0f} (budget ${s['investor_budget_usd']:,.0f}, "
+            f"CAPEX ${s['capex_usd']:,.0f}, revenue ${s['revenue_usd']:,.0f}, OPEX ${s['total_cost_usd']:,.0f}) | "
+            f"Fleet: {s['excavators']} excavator(s), {s['trucks']} truck(s), bucket T{s['bucket_upgrade_level']}"
+        )
 
         if layout.drillholes:
             cutoff = sim.cutoff_grade_gt
@@ -2417,14 +2468,24 @@ def describe_mine(world: World) -> dict:
             elif p["type"] == "paf_dump":
                 x, y, w, l = p["rect"]
                 lines.append(f"Pending: PAF waste dump {w:g}x{l:g} m at ({x:g}, {y:g})")
+            elif p["type"] == "topsoil":
+                x, y, w, l = p["rect"]
+                lines.append(f"Pending: topsoil pile {w:g}x{l:g} m at ({x:g}, {y:g})")
             elif p["type"] == "plant":
                 x, y, w, l = p["rect"]
                 lines.append(f"Pending: processing plant {w:g}x{l:g} m at ({x:g}, {y:g})")
             elif p["type"] == "tsf":
                 x, y, w, l = p["rect"]
                 lines.append(f"Pending: TSF {w:g}x{l:g} m ({p['dam_height_m']:g} m dam) at ({x:g}, {y:g})")
+            elif p["type"] == "water_pond":
+                x, y, w, l = p["rect"]
+                lines.append(f"Pending: {p['label']} {w:g}x{l:g}x{p['depth_m']:g} m at ({x:g}, {y:g})")
             elif p["type"] == "road":
                 lines.append(f"Pending: road with {len(p['points'])} points")
+            elif p["type"] in ("conveyor", "pipeline", "channel", "water_pipe"):
+                lines.append(f"Pending: {p['type']} ({p.get('length_m', 0):.0f} m)")
+            elif p["type"] == "pump":
+                lines.append(f"Pending: pump station at ({p['x']:g}, {p['y']:g})")
 
     return {"ok": True, "message": "\n".join(lines)}
 

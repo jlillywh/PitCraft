@@ -490,7 +490,7 @@
 
   <section id="console" class="panel">
     <div class="panel-head">
-      <h2>Console</h2>
+      <h2>Console <span id="agent-badge" class="agent-badge" title="Embedded AI agent status">AI</span></h2>
       <button class="btn-collapse" type="button" data-collapse="console" aria-expanded="true" title="Collapse or expand Console">▾</button>
     </div>
     <div id="pending-bar" hidden>
@@ -501,7 +501,7 @@
     <div class="panel-body">
       <div id="log"></div>
       <form id="cmd-form" autocomplete="off">
-        <input id="cmd" type="text" placeholder="Type a command or plain English (e.g. pit here 100 80 20, dump here 120 100, or ask the AI)">
+        <input id="cmd" type="text" placeholder="Chat with the AI agent in plain English (e.g. 'propose a 60x40 evap pond here') or type a command">
         <button id="btn-voice" type="button" title="Speak a command or plain-English request (Web Speech API)">Voice</button>
         <button type="submit">Send</button>
         <button id="btn-clear-clicks" type="button" title="Clear clicked P1–P10 map waypoint markers (use the Drillholes checkbox in the top bar to hide drillholes)">Clear points</button>

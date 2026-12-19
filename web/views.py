@@ -19,7 +19,10 @@ def index(request):
 @require_GET
 def api_state(request):
     """Full scene: terrain grid, layout, trucks, stats."""
-    return JsonResponse(get_world().full_state())
+    world = get_world()
+    data = world.full_state()
+    data["agent"] = agent.agent_status(world)
+    return JsonResponse(data)
 
 
 @require_GET

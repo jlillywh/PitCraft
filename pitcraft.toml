@@ -170,8 +170,11 @@ max_speed = 3600.0
 max_step_s = 3600.0      # largest single simulation step the server will take
 
 [agent]
-provider = "gemini"               # "gemini" or "anthropic"
+provider = "antigravity"          # "antigravity" (local agy CLI), "gemini", or "anthropic"
+antigravity_bin = "agy"           # local Antigravity CLI executable
+antigravity_effort = "low"        # reasoning effort for fast local console turns (low|medium|high)
+antigravity_timeout_s = 60        # max seconds per Antigravity CLI turn
 model = "claude-sonnet-5-5"       # used when provider = "anthropic"
-gemini_model = "gemini-3.8-flash" # current Gemini Flash model on AI Studio free tier
+gemini_model = "gemini-3.8-flash" # used when provider = "gemini"
 max_turns = 8                     # max tool-use round trips per user message
 max_tokens = 1024                 # max response tokens per API call

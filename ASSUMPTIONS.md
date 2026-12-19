@@ -207,8 +207,11 @@ Keep the two in step.
 ## Agent
 | Key | Value | Reason |
 |---|---|---|
-| agent.provider | `"gemini"` | Default to Gemini so the in-app agent works out of the box with a free Google AI Studio key (`"anthropic"` remains optional). |
-| agent.gemini_model | `"gemini-3.8-flash"` | Current stable Gemini Flash model on the Google AI Studio free tier, built for tool use and agent workflows with low latency. |
+| agent.provider | `"antigravity"` | Default to local `agy` CLI so the embedded console reuses the owner's signed-in Antigravity subscription with zero API keys (`"gemini"` and `"anthropic"` remain built in for API/cloud use). |
+| agent.antigravity_bin | `"agy"` | Local Antigravity CLI binary invoked headlessly (`agy -p --output-format json --sandbox --disable-slash-commands`). |
+| agent.antigravity_effort | `"low"` | Low reasoning effort keeps embedded console turns fast (~3 s) while preserving structured tool calling. |
+| agent.antigravity_timeout_s | 60 s | Per-turn timeout guardrail for headless `agy` subprocess calls. |
+| agent.gemini_model | `"gemini-3.8-flash"` | Used when `agent.provider = "gemini"` (Google AI Studio free tier). |
 | agent.model | `"claude-sonnet-5-5"` | Used when `agent.provider = "anthropic"`; strong tool-use accuracy at lower cost than Opus. |
 | agent.max_turns | 8 | Caps tool-use loops per user message so a runaway turn stops cleanly. |
 | agent.max_tokens | 1024 | Enough for concise replies and tool calls while keeping latency low. |

@@ -2608,6 +2608,15 @@ async function say(text) {
     const r = await post('/api/say', { text });
     thinking.remove();
     const isAgent = r.source === 'agent';
+    if (isAgent && Array.isArray(r.tool_calls) && r.tool_calls.length) {
+      for (const tc of r.tool_calls) {
+        const argPairs = Object.entries(tc.input || {})
+          .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)
+          .join(', ');
+        const okMark = tc.result && tc.result.ok === false ? '✗' : '✓';
+        log(`↳ ${tc.name}(${argPairs}) ${okMark}`, 'tool-trace');
+      }
+    }
     if (r.reply) log(r.reply, isAgent ? 'agent' : 'sys');
     if (isAgent) {
       const usageLine = formatUsage(r.usage);
@@ -3600,6 +3609,15 @@ async function loadFull() {
   renderInspector(null, false);
   if (full.stats && typeof full.stats.cutoff_grade_gt === 'number') {
     S.cutoffGrade = full.stats.cutoff_grade_gt;
+  }
+  if (full.agent) {
+    const badge = $('agent-badge');
+    if (badge) {
+      badge.textContent = `AI: ${full.agent.label || full.agent.provider}`;
+      badge.title = full.agent.detail || '';
+      badge.classList.toggle('ready', Boolean(full.agent.ready));
+      badge.classList.toggle('warn', !full.agent.ready);
+    }
   }
   updateLayout(full.layout);
   updateClicks(full.clicks);
