@@ -932,46 +932,55 @@ function buildLayout(layout) {
 
 function updateDrillholes(drillholes) {
   const list = Array.isArray(drillholes) ? drillholes : [];
-  const key = S.showDrillholes ? `${S.cutoffGrade}:${JSON.stringify(list)}` : 'hidden';
+  if (!S.heights) return;
+  const curZs = S.showDrillholes && list.length
+    ? list.map((dh) => Math.round(heightAt(dh.x, dh.y) * 2)).join(',')
+    : '';
+  const key = S.showDrillholes ? `${S.cutoffGrade}:${curZs}:${JSON.stringify(list)}` : 'hidden';
   if (key === S.drillholesKey) return;
   S.drillholesKey = key;
   removeGroup(S.drillholesGroup);
   S.drillholesGroup = null;
-  if (!S.showDrillholes || !list.length || !S.heights) return;
+  if (!S.showDrillholes || !list.length) return;
 
   const g = new THREE.Group();
   const cutoff = S.cutoffGrade;
   for (const dh of list) {
-    const z0 = heightAt(dh.x, dh.y);
+    const curZ = heightAt(dh.x, dh.y);
+    const collarZ = dh.collar_z != null ? Number(dh.collar_z) : curZ;
     const intervals = Array.isArray(dh.intervals) && dh.intervals.length
       ? dh.intervals
       : [{ from_m: 0, to_m: dh.depth_m || 50, grade_gt: dh.max_grade_gt || 0 }];
-    const stickH = Math.min(22, Math.max(10, (dh.depth_m || 50) * 0.3));
-    const totalDepth = dh.depth_m || intervals[intervals.length - 1].to_m || 50;
+
+    // True-depth downward borehole starting at collar elevation (trimmed at current pit/terrain grade)
     for (const iv of intervals) {
-      const len = Math.max(0.1, iv.to_m - iv.from_m);
-      const segH = (len / totalDepth) * stickH;
-      const yMid = z0 + stickH * (1 - (iv.from_m + len / 2) / totalDepth);
+      const topZ = Math.min(collarZ - Number(iv.from_m || 0), curZ);
+      const botZ = collarZ - Number(iv.to_m || 0);
+      const segH = topZ - botZ;
+      if (segH <= 0.05) continue; // interval already excavated above current pit bench
+      const zMid = (topZ + botZ) * 0.5;
       const gr = Number(iv.grade_gt || 0);
       let hex = 0x6b7c74;
       if (gr >= 3.0) hex = 0xff8f00;
       else if (gr >= 2.0) hex = 0xffd700;
       else if (gr >= cutoff) hex = 0xf59e0b;
       const seg = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.85, 0.85, Math.max(0.25, segH), 8),
+        new THREE.CylinderGeometry(0.85, 0.85, segH, 8),
         new THREE.MeshLambertMaterial({ color: hex })
       );
-      seg.position.copy(toV(dh.x, dh.y, yMid));
+      seg.position.copy(toV(dh.x, dh.y, zMid));
       g.add(seg);
     }
+
+    // Flush survey collar marker right at grade (never sticking up above terrain/pit)
     const isHit = Number(dh.ore_metres || 0) > 0;
     const capHex = dh.max_grade_gt >= 2.0 ? 0xffd700 : (isHit ? 0xf59e0b : 0x8ea097);
-    const cap = new THREE.Mesh(
-      new THREE.SphereGeometry(1.3, 10, 10),
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.35, 1.55, 0.45, 12),
       new THREE.MeshLambertMaterial({ color: capHex })
     );
-    cap.position.copy(toV(dh.x, dh.y, z0 + stickH + 0.8));
-    g.add(cap);
+    collar.position.copy(toV(dh.x, dh.y, curZ + 0.22));
+    g.add(collar);
 
     const unit = dh.unit || S.gradeUnit || 'g/t';
     const pafNote = dh.has_paf ? ' [PAF]' : '';
@@ -979,7 +988,7 @@ function updateDrillholes(drillholes) {
       ? `DH${dh.id}: ${Number(dh.max_grade_gt).toFixed(1)} ${unit} (${Number(dh.ore_metres).toFixed(0)} m ore)${pafNote}`
       : `DH${dh.id}: barren (${Number(dh.max_grade_gt).toFixed(2)} ${unit})${pafNote}`;
     const tag = label(txt, isHit ? 'label label-ore' : 'label label-dh');
-    tag.position.copy(toV(dh.x, dh.y, z0 + stickH + 3.8));
+    tag.position.copy(toV(dh.x, dh.y, curZ + 2.2));
     g.add(tag);
   }
   scene.add(g);
