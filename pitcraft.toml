@@ -13,6 +13,9 @@ dem_path = ""            # "" for flat ground, "sample" for bundled valley DEM, 
 [material]
 bank_density_t_m3 = 2.7  # in-situ (in-place) rock density
 swell_factor = 1.30      # loose volume / bank volume
+topsoil_depth_m = 0.5    # organic topsoil thickness stripped before overburden & blasting
+topsoil_density_t_m3 = 1.6 # in-situ organic topsoil bulk density
+topsoil_swell_factor = 1.25 # loose / bank swell factor for stockpiled topsoil
 
 [excavator]
 bucket_m3 = 12.0         # heaped bucket capacity (loose)

@@ -158,6 +158,17 @@ body.draw-mode #view { cursor: crosshair; }
   border: 1px solid var(--line); border-radius: 4px; }
 .fin-chart-labels { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted);
   margin-top: 2px; font-variant-numeric: tabular-nums; }
+#readiness-box { background: rgba(255,255,255,0.04); border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 8px; margin-bottom: 6px; }
+#readiness-list { list-style: none; margin: 0 0 6px; padding: 0; font-size: 11px; display: flex; flex-direction: column; gap: 2px; }
+#readiness-list li { color: var(--muted); }
+#readiness-list li::before { content: "○ "; color: #64748b; }
+#readiness-list li.done { color: #86efac; }
+#readiness-list li.done::before { content: "✓ "; color: #34d399; font-weight: 700; }
+#btn-strip-topsoil { background: #1f4d36; border-color: #4ade80; }
+#btn-strip-topsoil:hover { background: #276345; }
+#btn-strip-ob { background: #4a3d24; border-color: #d4a359; }
+#btn-strip-ob:hover { background: #5e4e2e; }
 #fleet { list-style: none; padding: 0; margin: 0; }
 #fleet li { display: flex; justify-content: space-between; padding: 2px 0;
   font-variant-numeric: tabular-nums; }

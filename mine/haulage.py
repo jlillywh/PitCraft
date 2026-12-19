@@ -103,6 +103,9 @@ class MineSim:
 
         self.density = cfg["material"]["bank_density_t_m3"]
         self.swell = cfg["material"]["swell_factor"]
+        self.topsoil_depth_m = float(cfg["material"].get("topsoil_depth_m", 0.5))
+        self.topsoil_density = float(cfg["material"].get("topsoil_density_t_m3", 1.6))
+        self.topsoil_swell = float(cfg["material"].get("topsoil_swell_factor", 1.25))
         self.bucket_t = bucket_payload_t(cfg)
         tk = cfg["trucks"]
         self.payload_t = tk["payload_t"]
@@ -179,6 +182,9 @@ class MineSim:
         self.loads_dumped = 0
         self.blasted_bank_m3 = 0.0
         self.explosives_kg = 0.0
+        self.topsoil_stripped_m3 = 0.0
+        self.topsoil_stripped_t = 0.0
+        self.free_dig_bank_m3 = 0.0
 
         pl = cfg.get("plant", {})
         self.plant_step_s = float(pl.get("step_s", 300.0))
@@ -577,6 +583,7 @@ class MineSim:
             lime_consumed_kg=getattr(self.water, "lime_consumed_kg", 0.0),
             investor_budget_usd=self.investor_budget_usd,
             capex_breakdown=capex,
+            topsoil_stripped_t=self.topsoil_stripped_t,
         )
 
     # --- blasting ---------------------------------------------------------
@@ -636,6 +643,143 @@ class MineSim:
         if self.auto_blast:
             self._notify_blast()
         return self.auto_blast
+
+    # --- pre-strip earthworks (topsoil & free-dig overburden) -------------
+    def strip_topsoil(self, pit_id: int, topsoil_id: int | None = None) -> dict:
+        """Strip organic topsoil from pit_id and haul it to a road-connected Topsoil Stockpile."""
+        if pit_id not in self.mine_layout.pits:
+            raise ValueError(f"Unknown pit id {pit_id}")
+        pit = self.mine_layout.pits[pit_id]
+        if pit.topsoil_stripped:
+            raise ValueError(f"Topsoil has already been stripped from pit {pit_id}")
+        if pit.removed_bank_m3 > EPS or pit.blasted_bank_m3 > EPS:
+            raise ValueError(
+                f"Cannot strip topsoil from pit {pit_id} after rock blasting or excavation has begun"
+            )
+
+        topsoil_piles = [
+            (did, d) for did, d in self.mine_layout.dumps.items() if d.kind == "topsoil"
+        ]
+        if not topsoil_piles:
+            raise ValueError(
+                f"No Topsoil Stockpile exists yet. Build a Topsoil Pile and connect it to pit {pit_id} "
+                f"with a Haul Road before stripping topsoil."
+            )
+
+        chosen_id: int | None = None
+        chosen_route: Route | None = None
+        if topsoil_id is not None:
+            if topsoil_id not in self.mine_layout.dumps:
+                raise ValueError(f"Unknown topsoil stockpile id {topsoil_id}")
+            cand = self.mine_layout.dumps[topsoil_id]
+            if cand.kind != "topsoil":
+                raise ValueError(f"Dump {topsoil_id} is not a Topsoil Stockpile")
+            route = self.mine_layout.route_between(pit_id, topsoil_id)
+            if route is None:
+                raise ValueError(
+                    f"No Haul Road connects pit {pit_id} to Topsoil Stockpile {topsoil_id}. "
+                    f"Build a connecting haul road first so topsoil can be hauled to the pile."
+                )
+            chosen_id, chosen_route = topsoil_id, route
+        else:
+            best_len = math.inf
+            for did, _ in topsoil_piles:
+                r = self.mine_layout.route_between(pit_id, did)
+                if r is not None and r.length < best_len:
+                    best_len = r.length
+                    chosen_id, chosen_route = did, r
+            if chosen_id is None or chosen_route is None:
+                raise ValueError(
+                    f"No Haul Road connects pit {pit_id} to any Topsoil Stockpile. "
+                    f"Draw a haul road from pit {pit_id} to your Topsoil Pile first."
+                )
+
+        bank_m3 = pit.strip_topsoil(self.topsoil_depth_m)
+        tonnes = bank_m3 * self.topsoil_density
+        loose_m3 = bank_m3 * self.topsoil_swell
+        pile = self.mine_layout.dumps[chosen_id]
+        pile.place(loose_m3, tonnes=tonnes)
+        self.topsoil_stripped_m3 += bank_m3
+        self.topsoil_stripped_t += tonnes
+        self.haul_tkm += tonnes * (chosen_route.length / 1000.0)
+        self.record_cashflow_point(force=True)
+        return {
+            "pit_id": pit_id,
+            "topsoil_id": chosen_id,
+            "bank_m3": round(bank_m3, 1),
+            "loose_m3": round(loose_m3, 1),
+            "tonnes": round(tonnes, 1),
+            "road_m": round(chosen_route.length, 1),
+            "explosives_kg": 0.0,
+        }
+
+    def strip_overburden(self, pit_id: int, dump_id: int | None = None) -> dict:
+        """Release Bench 1 unconsolidated overburden for free-digging (zero explosives).
+
+        Requires topsoil to be stripped first and a Haul Road connecting pit_id to a Waste Dump.
+        """
+        if pit_id not in self.mine_layout.pits:
+            raise ValueError(f"Unknown pit id {pit_id}")
+        pit = self.mine_layout.pits[pit_id]
+        if not pit.topsoil_stripped:
+            raise ValueError(
+                f"Pit {pit_id} still has {self.topsoil_depth_m:g} m of organic topsoil. "
+                f"Strip topsoil to a road-connected Topsoil Stockpile first before removing overburden."
+            )
+        if pit.bench > 0:
+            raise ValueError(f"Pit {pit_id} has already passed the overburden bench (Bench 1)")
+
+        waste_dumps = [
+            (did, d)
+            for did, d in self.mine_layout.dumps.items()
+            if d.kind == "waste" and d.waste_class == "naf"
+        ]
+        if not waste_dumps:
+            raise ValueError(
+                f"No NAF Waste Dump exists yet. Build a Waste Dump and connect it to pit {pit_id} "
+                f"with a Haul Road before stripping overburden."
+            )
+
+        chosen_id: int | None = None
+        chosen_route: Route | None = None
+        if dump_id is not None:
+            if dump_id not in self.mine_layout.dumps:
+                raise ValueError(f"Unknown dump id {dump_id}")
+            cand = self.mine_layout.dumps[dump_id]
+            if cand.kind != "waste":
+                raise ValueError(f"Dump {dump_id} is not a waste dump")
+            r = self.mine_layout.route_between(pit_id, dump_id)
+            if r is None:
+                raise ValueError(
+                    f"No Haul Road connects pit {pit_id} to Waste Dump {dump_id}. "
+                    f"Connect pit {pit_id} to Waste Dump {dump_id} first."
+                )
+            chosen_id, chosen_route = dump_id, r
+        else:
+            best_len = math.inf
+            for did, _ in waste_dumps:
+                r = self.mine_layout.route_between(pit_id, did)
+                if r is not None and r.length < best_len:
+                    best_len = r.length
+                    chosen_id, chosen_route = did, r
+            if chosen_id is None or chosen_route is None:
+                raise ValueError(
+                    f"No Haul Road connects pit {pit_id} to any Waste Dump. "
+                    f"Draw a haul road from pit {pit_id} to your Waste Dump first."
+                )
+
+        bank_m3 = pit.mark_overburden_free_dig()
+        self.free_dig_bank_m3 += bank_m3
+        if pit_id == self.active_pit_id:
+            self._notify_blast()
+        return {
+            "pit_id": pit_id,
+            "dump_id": chosen_id,
+            "bank_m3": round(bank_m3, 1),
+            "tonnes": round(bank_m3 * self.density, 1),
+            "road_m": round(chosen_route.length, 1),
+            "explosives_kg": 0.0,
+        }
 
     # --- exploration drilling ---------------------------------------------
     def drill_hole(self, x: float, y: float, depth_m: float | None = None) -> Drillhole:
@@ -1013,15 +1157,21 @@ class MineSim:
             in_situ = p.in_situ_m3
             blasted_in_place = p.blasted_in_place_m3
             dug = p.removed_bank_m3
-            err_m3 = design - in_situ - blasted_in_place - dug
+            topsoil = p.topsoil_stripped_m3
+            err_m3 = design - in_situ - blasted_in_place - dug - topsoil
             pit_volume_error_m3 += abs(err_m3)
             pits_ledger[pid] = {
                 "design_bank_m3": design,
                 "in_situ_m3": in_situ,
                 "blasted_in_place_m3": blasted_in_place,
                 "dug_bank_m3": dug,
+                "topsoil_stripped_m3": topsoil,
                 "error_m3": err_m3,
             }
+        topsoil_stockpiled_t = sum(
+            d.placed_tonnes for d in self.mine_layout.dumps.values() if d.kind == "topsoil"
+        )
+        topsoil_balance_error_t = self.topsoil_stripped_t - topsoil_stockpiled_t
         ore_mass_error_t = self.ore_dumped_t - ore_stockpiled_t - self.ore_processed_t
         gold_balance_error_g = (
             self.gold_dug_g
@@ -1084,6 +1234,11 @@ class MineSim:
             "fe_waste_t": self.fe_waste_t,
             "fe_balance_error_t": fe_balance_error_t,
             "blasted_bank_m3": self.blasted_bank_m3,
+            "free_dig_bank_m3": self.free_dig_bank_m3,
+            "topsoil_stripped_m3": self.topsoil_stripped_m3,
+            "topsoil_stripped_t": self.topsoil_stripped_t,
+            "topsoil_stockpiled_t": topsoil_stockpiled_t,
+            "topsoil_balance_error_t": topsoil_balance_error_t,
             "explosives_kg": self.explosives_kg,
             "in_situ_m3": sum(p["in_situ_m3"] for p in pits_ledger.values()),
             "blasted_in_place_m3": sum(p["blasted_in_place_m3"] for p in pits_ledger.values()),
@@ -1184,7 +1339,43 @@ class MineSim:
         pit_design = sum(p.design_volume_m3 for p in self.mine_layout.pits.values())
         blasted_in_place = sum(p.blasted_in_place_m3 for p in self.mine_layout.pits.values())
         in_situ = sum(p.in_situ_m3 for p in self.mine_layout.pits.values())
-        dump_loose = sum(d.placed_loose_m3 for d in self.mine_layout.dumps.values())
+        dump_loose = sum(
+            d.placed_loose_m3 for d in self.mine_layout.dumps.values() if d.kind != "topsoil"
+        )
+        topsoil_loose = sum(
+            d.placed_loose_m3 for d in self.mine_layout.dumps.values() if d.kind == "topsoil"
+        )
+        pits = self.mine_layout.pits
+        dumps = self.mine_layout.dumps
+        has_pit = bool(pits)
+        has_topsoil_pile = any(d.kind == "topsoil" for d in dumps.values())
+        has_waste_dump = any(d.kind == "waste" and d.waste_class == "naf" for d in dumps.values())
+        topsoil_connected = any(
+            self.mine_layout.route_between(pid, did) is not None
+            for pid in pits
+            for did, d in dumps.items()
+            if d.kind == "topsoil"
+        )
+        waste_connected = any(
+            self.mine_layout.route_between(pid, did) is not None
+            for pid in pits
+            for did, d in dumps.items()
+            if d.kind == "waste" and d.waste_class == "naf"
+        )
+        any_topsoil_stripped = any(p.topsoil_stripped for p in pits.values())
+        any_overburden_ready = any(p.overburden_free_dig_done for p in pits.values())
+        min_holes_3d = int(self.cfg.get("drilling", {}).get("min_holes_for_3d", 4))
+        readiness = {
+            "drilled_ready": len(self.mine_layout.drillholes) >= min_holes_3d,
+            "has_pit": has_pit,
+            "has_topsoil_pile": has_topsoil_pile,
+            "topsoil_connected": topsoil_connected,
+            "topsoil_stripped": any_topsoil_stripped,
+            "has_waste_dump": has_waste_dump,
+            "waste_connected": waste_connected,
+            "overburden_ready": any_overburden_ready,
+            "assigned": self.ready,
+        }
         if self.pit is not None:
             pit_bench = min(self.pit.bench + 1, self.pit.n_benches)
             pit_benches = self.pit.n_benches
@@ -1222,6 +1413,12 @@ class MineSim:
             "blasted_bank_m3": round(self.blasted_bank_m3, 1),
             "blasted_in_place_m3": round(blasted_in_place, 1),
             "blasted_in_place_loose_m3": round(blasted_in_place * self.swell, 1),
+            "free_dig_bank_m3": round(self.free_dig_bank_m3, 1),
+            "topsoil_stripped_m3": round(self.topsoil_stripped_m3, 1),
+            "topsoil_stripped_t": round(self.topsoil_stripped_t, 1),
+            "topsoil_loose_m3": round(topsoil_loose, 1),
+            "topsoil_balance_error_t": mb["topsoil_balance_error_t"],
+            "readiness": readiness,
             "explosives_kg": round(self.explosives_kg, 1),
             "auto_blast": self.auto_blast,
             "dump_loose_m3": round(dump_loose, 1),

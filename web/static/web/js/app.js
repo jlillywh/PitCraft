@@ -67,7 +67,7 @@ const S = {
   heights: null, original: null, blasted: null, noise: null,
   terrain: null, layout: null, layoutKey: '', lastLayout: null,
   drillholesGroup: null, drillholesKey: '', showDrillholes: true,
-  orePadRects: [], pafPadRects: [], tsfRects: [],
+  orePadRects: [], pafPadRects: [], topsoilPadRects: [], tsfRects: [],
   deposit: 'gold', gradeUnit: 'g/t', defaultRoute: 'cil', cutoffGrade: 0.8,
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
@@ -120,6 +120,7 @@ const BLASTED = [0.84, 0.62, 0.36];
 const WASTE = [0.58, 0.52, 0.46];
 const ORE_PILE = [0.78, 0.65, 0.28];
 const PAF_PILE = [0.46, 0.36, 0.52];
+const TOPSOIL_PILE = [0.30, 0.23, 0.15];
 const TAILINGS = [0.73, 0.71, 0.65];
 
 function decodeFloat32(b64) {
@@ -164,7 +165,9 @@ function colourVertex(k, colours) {
         ? ORE_PILE
         : (isInRects(k, S.pafPadRects)
           ? PAF_PILE
-          : (isInRects(k, S.tsfRects) ? TAILINGS : WASTE));
+          : (isInRects(k, S.topsoilPadRects)
+            ? TOPSOIL_PILE
+            : (isInRects(k, S.tsfRects) ? TAILINGS : WASTE)));
       c = base.map((v) => v + f);
     } else {
       const span = S.zMaxOrig - S.zRef;
@@ -505,13 +508,17 @@ function buildLayout(layout) {
   const dumps = layout.dumps || [];
   S.orePadRects = dumps.filter((d) => d.kind === 'ore').map((d) => d.rect);
   S.pafPadRects = dumps.filter((d) => d.waste_class === 'paf').map((d) => d.rect);
-  const wasteCount = dumps.filter((d) => d.kind !== 'ore' && d.waste_class !== 'paf').length;
+  S.topsoilPadRects = dumps.filter((d) => d.kind === 'topsoil').map((d) => d.rect);
+  const wasteCount = dumps.filter((d) => d.kind === 'waste' && d.waste_class !== 'paf').length;
   const pafCount = dumps.filter((d) => d.waste_class === 'paf').length;
+  const topsoilCount = dumps.filter((d) => d.kind === 'topsoil').length;
   const oreCount = dumps.filter((d) => d.kind === 'ore').length;
   for (const dump of dumps) {
     const isOre = dump.kind === 'ore';
     const isPaf = dump.waste_class === 'paf';
-    g.add(outline(dump.rect, isOre ? 0xffd54f : (isPaf ? 0xc084fc : 0xffffff)));
+    const isTopsoil = dump.kind === 'topsoil';
+    const outlineCol = isOre ? 0xffd54f : (isPaf ? 0xc084fc : (isTopsoil ? 0x4ade80 : 0xffffff));
+    g.add(outline(dump.rect, outlineCol));
     const [dx, dy, dw, dl] = dump.rect;
     let text;
     if (isOre) {
@@ -529,6 +536,9 @@ function buildLayout(layout) {
     } else if (isPaf) {
       const baseName = pafCount > 1 ? `PAF dump ${dump.id}` : 'PAF dump';
       text = dump.tonnes > 0 ? `${baseName} (${fmt(dump.tonnes)} t PAF)` : baseName;
+    } else if (isTopsoil) {
+      const baseName = topsoilCount > 1 ? `Topsoil pile ${dump.id}` : 'Topsoil pile';
+      text = dump.tonnes > 0 ? `${baseName} (${fmt(dump.tonnes)} t saved)` : baseName;
     } else {
       text = wasteCount > 1 ? `Waste dump ${dump.id}` : 'Waste dump';
     }
@@ -657,10 +667,10 @@ function buildLayout(layout) {
 
   scene.add(g);
   S.layout = g;
-  if (S.terrain && S.orePadRects.length) {
+  if (S.terrain && (S.orePadRects.length || S.pafPadRects.length || S.topsoilPadRects.length)) {
     const col = S.terrain.geometry.attributes.color.array;
     let touched = false;
-    for (const [x, y, w, l] of S.orePadRects) {
+    for (const [x, y, w, l] of [...S.orePadRects, ...S.pafPadRects, ...S.topsoilPadRects]) {
       const i0 = Math.max(0, Math.floor(x / S.cell));
       const i1 = Math.min(S.nx - 1, Math.ceil((x + w) / S.cell));
       const j0 = Math.max(0, Math.floor(y / S.cell));
@@ -1390,6 +1400,10 @@ function pendingSummary(pending) {
     const [, , w, l] = pending.rect;
     return `Pending PAF waste dump (${w}×${l} m, ${pending.lift_height} m lifts)`;
   }
+  if (pending.type === 'topsoil') {
+    const [, , w, l] = pending.rect;
+    return `Pending topsoil stockpile (${w}×${l} m, ${pending.lift_height} m lifts)`;
+  }
   if (pending.type === 'plant') {
     const [, , w, l] = pending.rect;
     return `Pending plant (${w}×${l} m, ${fmt(pending.throughput_tpd)} t/day)`;
@@ -1419,13 +1433,14 @@ function updatePending(pending) {
 
   const g = new THREE.Group();
   const lift = 0.8;
-  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile' || pending.type === 'paf_dump' || pending.type === 'plant' || pending.type === 'tsf') && Array.isArray(pending.rect)) {
+  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile' || pending.type === 'paf_dump' || pending.type === 'topsoil' || pending.type === 'plant' || pending.type === 'tsf') && Array.isArray(pending.rect)) {
     const [x, y, w, l] = pending.rect;
     const colour = pending.type === 'pit'
       ? 0xf2b632
       : (pending.type === 'stockpile' ? 0xffd54f
         : (pending.type === 'paf_dump' ? 0xc084fc
-          : (pending.type === 'plant' ? 0x26c6da : (pending.type === 'tsf' ? 0x38bdf8 : 0xffffff))));
+          : (pending.type === 'topsoil' ? 0x4ade80
+            : (pending.type === 'plant' ? 0x26c6da : (pending.type === 'tsf' ? 0x38bdf8 : 0xffffff)))));
     const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
       .map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
     g.add(dashedLine(pts, colour));
@@ -1648,6 +1663,14 @@ function updateHud(state) {
   $('s-pitbar').style.width = `${Math.min(100, s.pit_progress * 100)}%`;
   $('s-bench').textContent = s.pit_benches ? `${s.pit_bench} / ${s.pit_benches}` : '–';
   $('s-bank').textContent = `${fmt(s.pit_removed_bank_m3)} m³`;
+  if ($('s-topsoil-t')) $('s-topsoil-t').textContent = `${fmt(s.topsoil_stripped_t ?? 0)} t`;
+  if ($('s-freedig-m3')) $('s-freedig-m3').textContent = `${fmt(s.free_dig_bank_m3 ?? 0)} m³`;
+  const rd = s.readiness || {};
+  $('chk-seq-drill')?.classList.toggle('done', Boolean(rd.drilled_ready));
+  $('chk-seq-topsoil-fac')?.classList.toggle('done', Boolean(rd.has_pit && rd.has_topsoil_pile && rd.topsoil_connected));
+  $('chk-seq-topsoil-strip')?.classList.toggle('done', Boolean(rd.topsoil_stripped));
+  $('chk-seq-ob')?.classList.toggle('done', Boolean(rd.has_waste_dump && rd.waste_connected && rd.overburden_ready));
+  $('chk-seq-assign')?.classList.toggle('done', Boolean(rd.assigned));
   $('s-blasted-bank').textContent = `${fmt(s.blasted_in_place_m3 ?? 0)} m³`;
   $('s-blasted-loose').textContent = `${fmt(s.blasted_in_place_loose_m3 ?? 0)} m³`;
   $('s-explosives').textContent = `${fmt(s.explosives_kg ?? 0)} kg`;
@@ -1959,7 +1982,16 @@ $('btn-sub-reset')?.addEventListener('click', () => {
   if ($('val-sub-sz')) $('val-sub-sz').textContent = '0 m';
   updateSubsurfaceClipPlanes();
 });
-$('btn-blast').addEventListener('click', () => command('blast'));
+$('btn-blast').addEventListener('click', () => {
+  const pits = S.lastLayout?.pits || [];
+  if (pits.length === 1 && !pits[0].topsoil_stripped) {
+    callTool('blast', { pit_id: pits[0].id, require_prestrip: true });
+  } else {
+    command('blast');
+  }
+});
+$('btn-strip-topsoil')?.addEventListener('click', () => callTool('strip_topsoil', {}));
+$('btn-strip-ob')?.addEventListener('click', () => callTool('strip_overburden', {}));
 $('chk-autoblast').addEventListener('change', async (e) => {
   autoBlastPending = true;
   try {
@@ -2057,12 +2089,13 @@ $('btn-clear-clicks').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------- graphical map toolbar
-const RECT_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'stockpile', 'plant', 'tsf', 'drill_grid', 'blast_strip']);
+const RECT_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'drill_grid', 'blast_strip']);
 const TOOL_HINTS = {
   orbit: '',
   drill: 'Click anywhere on the map to drill an exploration hole. Right-drag to pan.',
   drill_grid: 'Left-drag a rectangle on the map to drill an exploration grid. Esc to cancel.',
   pit: 'Left-drag a rectangle on the map to propose a stepped pit. Esc to cancel.',
+  topsoil: 'Left-drag a rectangle to propose an organic Topsoil Stockpile (connect with a haul road before stripping topsoil).',
   dump: 'Left-drag a rectangle on the map to propose a NAF waste dump. Esc to cancel.',
   paf_dump: 'Left-drag a rectangle to propose an engineered PAF (sulfide) waste dump (90% less ARD).',
   stockpile: 'Left-drag a rectangle on the map to propose an ore stockpile. Esc to cancel.',
@@ -2074,6 +2107,7 @@ const TOOL_HINTS = {
 };
 const TOOL_COLORS = {
   pit: 0xf2b632,
+  topsoil: 0x4ade80,
   dump: 0xffffff,
   paf_dump: 0xc084fc,
   stockpile: 0xffd54f,
@@ -2243,7 +2277,7 @@ function refreshAssignOptions() {
   const prevPit = selPit.value, prevDump = selDump.value, prevSp = selSp.value;
   const prevPaf = selPaf ? selPaf.value : '';
   const pits = layout.pits || [];
-  const wasteDumps = (layout.dumps || []).filter((d) => d.kind !== 'ore' && d.waste_class !== 'paf');
+  const wasteDumps = (layout.dumps || []).filter((d) => d.kind === 'waste' && d.waste_class !== 'paf');
   const pafDumps = (layout.dumps || []).filter((d) => d.waste_class === 'paf');
   const orePads = (layout.dumps || []).filter((d) => d.kind === 'ore');
 
@@ -2286,6 +2320,11 @@ function setTool(name) {
       const list = (grp.dataset.for || '').split(/\s+/);
       grp.hidden = !list.includes(name);
     });
+  }
+  if (name === 'topsoil' && $('opt-pad-lift')) {
+    $('opt-pad-lift').value = '5';
+  } else if ((name === 'dump' || name === 'stockpile' || name === 'paf_dump') && $('opt-pad-lift')) {
+    $('opt-pad-lift').value = '10';
   }
   if (name === 'plant') {
     const selRt = $('opt-plant-route');
@@ -2500,6 +2539,8 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
       await callTool('propose_dump', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
     } else if (S.tool === 'paf_dump') {
       await callTool('propose_paf_dump', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
+    } else if (S.tool === 'topsoil') {
+      await callTool('propose_topsoil_stockpile', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 5) });
     } else if (S.tool === 'stockpile') {
       await callTool('propose_stockpile', { x, y, width, length, lift_height: Number($('opt-pad-lift').value || 10) });
     } else if (S.tool === 'plant') {

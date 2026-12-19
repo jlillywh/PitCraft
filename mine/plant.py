@@ -315,6 +315,7 @@ def compute_economics(
     lime_consumed_kg: float = 0.0,
     investor_budget_usd: float | None = None,
     capex_breakdown: dict | None = None,
+    topsoil_stripped_t: float = 0.0,
 ) -> dict:
     """Compute cumulative operating costs, CAPEX, revenue, cash balance, and cashflow in USD."""
     ec = cfg.get("economics", {})
@@ -347,7 +348,7 @@ def compute_economics(
     fe_rev = float(fe_recovered_t) * fe_price
     revenue = au_rev + cu_rev + fe_rev
 
-    mining_cost = dug_t * mining_rate
+    mining_cost = (dug_t + float(topsoil_stripped_t)) * mining_rate
     haul_cost = haul_tkm * haul_rate
     blasting_cost = explosives_kg * expl_rate
     processing_cost = (

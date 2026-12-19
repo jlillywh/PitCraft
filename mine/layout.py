@@ -182,6 +182,9 @@ class MineLayout:
                     "batter_angle_deg": pit.batter_angle_deg,
                     "berm_width_m": pit.berm_width_m,
                     "ramp": pit.ramp,
+                    "topsoil_stripped": bool(pit.topsoil_stripped),
+                    "topsoil_stripped_m3": round(float(pit.topsoil_stripped_m3), 1),
+                    "overburden_free_dig_done": bool(pit.overburden_free_dig_done),
                     "loading_point": (
                         [round(self.loading_points[pid][0], 3), round(self.loading_points[pid][1], 3)]
                         if pid in self.loading_points else None

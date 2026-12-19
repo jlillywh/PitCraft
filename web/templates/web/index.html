@@ -168,6 +168,7 @@
     <button class="tool-btn" data-tool="drill" type="button" title="Click on the map to drill an exploration hole">Drill</button>
     <button class="tool-btn" data-tool="drill_grid" type="button" title="Drag a box on the map to drill a grid">Drill Grid</button>
     <button class="tool-btn" data-tool="pit" type="button" title="Drag a rectangle on the map to propose a pit">Pit</button>
+    <button class="tool-btn" data-tool="topsoil" type="button" title="Drag a rectangle to propose an organic Topsoil Stockpile for reclamation">Topsoil Pile</button>
     <button class="tool-btn" data-tool="dump" type="button" title="Drag a rectangle on the map to propose a waste dump">Waste Dump</button>
     <button class="tool-btn" data-tool="paf_dump" type="button" title="Drag a rectangle to propose an engineered PAF (sulfide) waste dump">PAF Dump</button>
     <button class="tool-btn" data-tool="stockpile" type="button" title="Drag a rectangle on the map to propose an ore stockpile">Ore Stockpile</button>
@@ -192,7 +193,7 @@
       <label>Batter (°) <input id="opt-pit-batter" type="number" value="70" min="20" max="90" step="5"></label>
       <label>Berm (m) <input id="opt-pit-berm" type="number" value="4" min="0" max="30" step="1"></label>
     </div>
-    <div class="opt-group" data-for="dump stockpile paf_dump" hidden>
+    <div class="opt-group" data-for="dump stockpile paf_dump topsoil" hidden>
       <label>Lift height (m) <input id="opt-pad-lift" type="number" value="10" min="1" max="50" step="1"></label>
     </div>
     <div class="opt-group" data-for="plant" hidden>
@@ -262,6 +263,20 @@
       <dt>CAPEX (builds)</dt><dd id="s-capex">$0</dd>
       <dt>Project cashflow</dt><dd id="s-project-cf">$0</dd>
     </dl>
+    <h2>Mine Sequence</h2>
+    <div id="readiness-box">
+      <ul id="readiness-list">
+        <li id="chk-seq-drill">1. Drill ≥ 4 holes (3D ore model)</li>
+        <li id="chk-seq-topsoil-fac">2. Pit + Topsoil Pile + Haul Road</li>
+        <li id="chk-seq-topsoil-strip">3. Strip topsoil (0.5 m, free-dig)</li>
+        <li id="chk-seq-ob">4. Waste Dump + Road → Free-Dig OB</li>
+        <li id="chk-seq-assign">5. Assign fleet &amp; mine bedrock</li>
+      </ul>
+      <div class="opt-actions">
+        <button id="btn-strip-topsoil" type="button" title="Strip 0.5 m organic topsoil from pit to connected Topsoil Pile ($0 explosives)">Strip Topsoil</button>
+        <button id="btn-strip-ob" type="button" title="Release Bench 1 overburden for free-digging to connected Waste Dump ($0 explosives)">Free-Dig OB</button>
+      </div>
+    </div>
     <h2>Production</h2>
     <dl>
       <dt>Tonnes dug</dt><dd id="s-dug">0</dd>
@@ -278,6 +293,8 @@
       <dt>Progress</dt><dd id="s-pit">0%</dd>
       <dt>Bench</dt><dd id="s-bench">1 / 1</dd>
       <dt>Removed (bank)</dt><dd id="s-bank">0 m³</dd>
+      <dt>Topsoil saved</dt><dd id="s-topsoil-t">0 t</dd>
+      <dt>Free-dig OB</dt><dd id="s-freedig-m3">0 m³</dd>
       <dt>Blasted (bank)</dt><dd id="s-blasted-bank">0 m³</dd>
       <dt>Blasted (loose)</dt><dd id="s-blasted-loose">0 m³</dd>
       <dt>Explosives</dt><dd id="s-explosives">0 kg</dd>

@@ -139,7 +139,7 @@ Antigravity through `.agent/rules/`). Each phase has a step-by-step plan in `doc
   - Simulation, terrain & projects: `start`, `pause`, `speed 300`, `advance 1 h`, `deposit gold|gold_copper|copper|iron`, `dem flat|sample|PATH`, `save [NAME]`, `load NAME`, `saves`, `reset`, `status`, `help`
   - Fleet: `trucks 5`, `add truck [N]`, `remove truck [N]`
   - Exploration: `drill [DEPTH]`, `drill all [DEPTH]`, `drill grid [SPACING] [DEPTH]`
-  - Build & assign: `pit here W L [D]`, `dump here W L [LIFT]`, `paf dump here W L [LIFT]`, `stockpile here W L [LIFT]`, `plant here [W L] [ROUTE]`, `tsf here [W L [H]]`, `road`, `confirm`, `cancel`, `assign PIT DUMP [SP] [PAF]`, `cutoff GRADE`
+  - Build & assign: `pit here W L [D]`, `topsoil here W L [LIFT]`, `dump here W L [LIFT]`, `paf dump here W L [LIFT]`, `stockpile here W L [LIFT]`, `plant here [W L] [ROUTE]`, `tsf here [W L [H]]`, `road`, `confirm`, `cancel`, `strip topsoil [PIT] [PILE]`, `strip overburden [PIT] [DUMP]`, `assign PIT DUMP [SP] [PAF]`, `cutoff GRADE`
   - Plant, economics & water/ARD: `plant rate TPD`, `budget USD`, `invest USD`, `economics`, `dewater on|off`, `ard treat on|off`, `water`
   - Blasting: `blast [VOLUME]`, `blast strip`, `autoblast on|off`
   - Demo pit tweaks (resets scenario): `pit W L [D]`, `depth D`

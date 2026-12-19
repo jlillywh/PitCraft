@@ -16,6 +16,9 @@ Keep the two in step.
 |---|---|---|
 | material.bank_density_t_m3 | 2.7 t/m³ | Typical for fresh hard rock (granite/greenstone hosts). |
 | material.swell_factor | 1.30 | Common loose/bank ratio for blasted hard rock (1.3–1.5). Applied at the bucket and the dump. |
+| material.topsoil_depth_m | 0.5 m | Organic topsoil horizon stripped free-dig before overburden removal and rock blasting, salvaged for reclamation. |
+| material.topsoil_density_t_m3 | 1.6 t/m³ | Typical in-situ organic loam/topsoil bulk density (lighter than hard rock). |
+| material.topsoil_swell_factor | 1.25 | Loose / bank swell factor for stockpiled topsoil on a reclamation pad. |
 
 ## Excavator (one ~200 t class hydraulic excavator)
 | Key | Value | Reason |

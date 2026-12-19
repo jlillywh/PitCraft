@@ -462,6 +462,21 @@ def propose_paf_dump(
     return _propose_pad(world, width, length, lift_height, x, y, cx, cy, "paf_dump", "waste", "PAF waste dump")
 
 
+def propose_topsoil_stockpile(
+    world: World,
+    width: float,
+    length: float,
+    lift_height: float | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+) -> dict:
+    """Propose a dedicated organic Topsoil Stockpile for reclamation (required before topsoil stripping)."""
+    lh = 5.0 if lift_height is None else lift_height
+    return _propose_pad(world, width, length, lh, x, y, cx, cy, "topsoil", "topsoil", "topsoil stockpile")
+
+
 def propose_plant(
     world: World,
     width: float | None = None,
@@ -671,10 +686,19 @@ def confirm_build(world: World) -> dict:
                 "type": "pit",
             }
 
-        if kind in ("dump", "stockpile", "paf_dump"):
-            pad_kind = "ore" if kind == "stockpile" else proposal.get("kind", "waste")
-            waste_class = "paf" if kind == "paf_dump" else ("ore" if pad_kind == "ore" else "naf")
-            label = "PAF waste dump" if kind == "paf_dump" else ("ore stockpile" if pad_kind == "ore" else "dump")
+        if kind in ("dump", "stockpile", "paf_dump", "topsoil"):
+            pad_kind = (
+                "topsoil" if kind == "topsoil"
+                else ("ore" if kind == "stockpile" else proposal.get("kind", "waste"))
+            )
+            waste_class = (
+                "topsoil" if kind == "topsoil"
+                else ("paf" if kind == "paf_dump" else ("ore" if pad_kind == "ore" else "naf"))
+            )
+            label = (
+                "topsoil stockpile" if kind == "topsoil"
+                else ("PAF waste dump" if kind == "paf_dump" else ("ore stockpile" if pad_kind == "ore" else "dump"))
+            )
             rect = tuple(proposal["rect"])
             err = _check_footprint_free(world, rect, label)
             if err:
@@ -1158,8 +1182,72 @@ def status(world: World) -> dict:
     return {"ok": True, "message": commands.status(world), "stats": world.sim.stats()}
 
 
-# --- blasting tools (immediate, no proposal step) ---------------------------
-def blast(world: World, pit_id: int, volume_m3: float | None = None) -> dict:
+# --- blasting & pre-strip tools (immediate, no proposal step) ---------------
+def _resolve_pit_id(world: World, pit_id: int | None) -> int:
+    if pit_id is not None:
+        return _to_int(pit_id, "pit_id")
+    if world.sim.active_pit_id is not None:
+        return int(world.sim.active_pit_id)
+    if len(world.layout.pits) == 1:
+        return next(iter(world.layout.pits))
+    if not world.layout.pits:
+        raise ValueError("No pit exists yet. Build a pit first.")
+    raise ValueError("Multiple pits exist; specify pit_id.")
+
+
+def strip_topsoil(
+    world: World,
+    pit_id: int | None = None,
+    topsoil_id: int | None = None,
+) -> dict:
+    """Strip organic topsoil from a pit (free-dig, $0 explosives) to a road-connected Topsoil Stockpile."""
+    with world.lock:
+        try:
+            pid = _resolve_pit_id(world, pit_id)
+            tid = None if topsoil_id is None else _to_int(topsoil_id, "topsoil_id")
+            res = world.sim.strip_topsoil(pid, topsoil_id=tid)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+    return {
+        "ok": True,
+        "message": (
+            f"Stripped {res['bank_m3']:,.0f} bank m3 ({res['tonnes']:,.0f} t) of organic topsoil from pit {res['pit_id']} "
+            f"(free-dig, 0 kg explosives) and hauled {res['road_m']:,.0f} m to Topsoil Stockpile {res['topsoil_id']} "
+            f"({res['loose_m3']:,.0f} loose m3 salvaged for reclamation)."
+        ),
+        **res,
+    }
+
+
+def strip_overburden(
+    world: World,
+    pit_id: int | None = None,
+    dump_id: int | None = None,
+) -> dict:
+    """Release Bench 1 overburden for free-digging (zero explosives); requires topsoil stripped + Waste Dump road."""
+    with world.lock:
+        try:
+            pid = _resolve_pit_id(world, pit_id)
+            did = None if dump_id is None else _to_int(dump_id, "dump_id")
+            res = world.sim.strip_overburden(pid, dump_id=did)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+    return {
+        "ok": True,
+        "message": (
+            f"Released {res['bank_m3']:,.0f} bank m3 ({res['tonnes']:,.0f} t) of Bench 1 overburden in pit {res['pit_id']} "
+            f"for free-digging (0 kg explosives) via {res['road_m']:,.0f} m haul road to Waste Dump {res['dump_id']}."
+        ),
+        **res,
+    }
+
+
+def blast(
+    world: World,
+    pit_id: int,
+    volume_m3: float | None = None,
+    require_prestrip: bool = False,
+) -> dict:
     """Immediately blast the next in-situ bank volume in dig order in pit_id."""
     try:
         pid = _to_int(pit_id, "pit_id")
@@ -1172,8 +1260,17 @@ def blast(world: World, pit_id: int, volume_m3: float | None = None) -> dict:
     with world.lock:
         if pid not in world.layout.pits:
             return {"ok": False, "message": f"Pit {pid} does not exist."}
-        blasted_m3, explosives_kg = world.sim.blast_pit(pid, vol)
         pit = world.layout.pits[pid]
+        if require_prestrip and not pit.topsoil_stripped and pit.removed_bank_m3 <= EPS:
+            return {
+                "ok": False,
+                "message": (
+                    f"Pit {pid} still has {world.sim.topsoil_depth_m:g} m of organic topsoil! "
+                    f"Build a Topsoil Pile + connecting Haul Road and run 'Strip Topsoil' first "
+                    f"(then Free-Dig Overburden before blasting bedrock)."
+                ),
+            }
+        blasted_m3, explosives_kg = world.sim.blast_pit(pid, vol)
         blasted_t = blasted_m3 * world.sim.density
         blasted_in_place = pit.blasted_in_place_m3
         in_situ = pit.in_situ_m3
@@ -1570,6 +1667,7 @@ TOOLS: dict[str, Callable] = {
     "propose_dump": propose_dump,
     "propose_stockpile": propose_stockpile,
     "propose_paf_dump": propose_paf_dump,
+    "propose_topsoil_stockpile": propose_topsoil_stockpile,
     "propose_plant": propose_plant,
     "propose_tsf": propose_tsf,
     "propose_haul_road": propose_haul_road,
@@ -1591,6 +1689,8 @@ TOOLS: dict[str, Callable] = {
     "describe_mine": describe_mine,
     "blast": blast,
     "blast_strip": blast_strip,
+    "strip_topsoil": strip_topsoil,
+    "strip_overburden": strip_overburden,
     "set_auto_blast": set_auto_blast,
     "drill": drill,
     "drill_grid": drill_grid,
@@ -2060,6 +2160,56 @@ TOOL_SPECS: list[dict] = [
                 "add": {"type": "boolean", "description": "If true, add amount_usd as new investor capital; if false, set total budget."},
             },
             "required": ["amount_usd"],
+        },
+    },
+    {
+        "name": "propose_topsoil_stockpile",
+        "description": (
+            "Propose a dedicated organic Topsoil Stockpile pad for reclamation (required before stripping topsoil "
+            "from a pit). Must be connected to the pit by a haul road."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number", "description": "South-west corner easting (m). Use with y."},
+                "y": {"type": "number", "description": "South-west corner northing (m). Use with x."},
+                "cx": {"type": "number", "description": "Centre easting (m). Use with cy."},
+                "cy": {"type": "number", "description": "Centre northing (m). Use with cx."},
+                "width": {"type": "number", "description": "East-west width in metres (10-400)."},
+                "length": {"type": "number", "description": "North-south length in metres (10-400)."},
+                "lift_height": {"type": "number", "description": "Optional lift height in metres (default 5 m)."},
+            },
+            "required": ["width", "length"],
+        },
+    },
+    {
+        "name": "strip_topsoil",
+        "description": (
+            "Strip the organic topsoil layer from a pit (free-dig, zero explosives) and haul it to a "
+            "road-connected Topsoil Stockpile for reclamation."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pit_id": {"type": "integer", "description": "Optional pit ID (defaults to active or sole pit)."},
+                "topsoil_id": {"type": "integer", "description": "Optional Topsoil Stockpile ID (defaults to nearest connected)."},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "strip_overburden",
+        "description": (
+            "Release Bench 1 unconsolidated overburden for free-digging with zero explosives. "
+            "Requires topsoil stripped first and a haul road connecting the pit to a NAF Waste Dump."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pit_id": {"type": "integer", "description": "Optional pit ID (defaults to active or sole pit)."},
+                "dump_id": {"type": "integer", "description": "Optional Waste Dump ID (defaults to nearest connected)."},
+            },
+            "required": [],
         },
     },
 ]

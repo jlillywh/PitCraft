@@ -339,6 +339,29 @@ def run_command(world: World, text: str) -> str:
             return tools.propose_paf_dump(world, cx=cx, cy=cy, width=w, length=l, lift_height=lh)["message"]
         if cmd == "ard" and len(args) == 2 and args[0] == "treat" and args[1] in ("on", "off"):
             return tools.set_ard_treatment(world, args[1] == "on")["message"]
+        if (
+            cmd == "topsoil"
+            and args
+            and args[0] == "here"
+            and len(args) in (3, 4)
+            and all(_is_num(a) for a in args[1:])
+        ):
+            if not world.clicks:
+                return "No clicked point yet. Click on the map first."
+            cx, cy = _click_xy(world.clicks[-1])
+            w, l = _num(args[1]), _num(args[2])
+            lh = _num(args[3]) if len(args) > 3 else None
+            return tools.propose_topsoil_stockpile(world, cx=cx, cy=cy, width=w, length=l, lift_height=lh)["message"]
+        if cmd == "strip" and args and args[0] in ("topsoil", "overburden"):
+            sub = args[0]
+            rest = args[1:]
+            if len(rest) > 2 or not all(_is_num(a) for a in rest):
+                return f"Bad arguments for 'strip {sub}'. Use: strip {sub} [PIT_ID] [DEST_ID]."
+            pid = int(_num(rest[0])) if len(rest) >= 1 else None
+            did = int(_num(rest[1])) if len(rest) >= 2 else None
+            if sub == "topsoil":
+                return tools.strip_topsoil(world, pit_id=pid, topsoil_id=did)["message"]
+            return tools.strip_overburden(world, pit_id=pid, dump_id=did)["message"]
         if cmd == "assign" and len(args) in (2, 3, 4):
             if not (_is_num(args[0]) and _is_num(args[1])):
                 return "Bad arguments for 'assign'. Use: assign PIT DUMP [STOCKPILE|none] [PAF_DUMP]."

@@ -88,6 +88,10 @@ def _serialize_world(world: World, name: str) -> dict:
                     "ptr": pit.ptr,
                     "removed_bank_m3": float(pit.removed_bank_m3),
                     "blasted_bank_m3": float(pit.blasted_bank_m3),
+                    "topsoil_stripped": bool(pit.topsoil_stripped),
+                    "topsoil_stripped_m3": float(pit.topsoil_stripped_m3),
+                    "free_dig_bank_m3": float(pit.free_dig_bank_m3),
+                    "overburden_free_dig_done": bool(pit.overburden_free_dig_done),
                     "bench_blasted": b_blasted,
                     "bench_dug_done": b_done,
                     "bench_remaining_cells": [int(c) for c in pit.bench_remaining_cells],
@@ -268,6 +272,9 @@ def _serialize_world(world: World, name: str) -> dict:
                 "haul_tkm": float(sim.haul_tkm),
                 "loads_dumped": int(sim.loads_dumped),
                 "blasted_bank_m3": float(sim.blasted_bank_m3),
+                "free_dig_bank_m3": float(sim.free_dig_bank_m3),
+                "topsoil_stripped_m3": float(sim.topsoil_stripped_m3),
+                "topsoil_stripped_t": float(sim.topsoil_stripped_t),
                 "explosives_kg": float(sim.explosives_kg),
                 "investor_budget_usd": float(sim.investor_budget_usd),
                 "cashflow_history": [dict(pt) for pt in sim.cashflow_history],
@@ -352,6 +359,10 @@ def _restore_world(world: World, data: dict) -> None:
             pit.ptr = int(pd["ptr"])
             pit.removed_bank_m3 = float(pd["removed_bank_m3"])
             pit.blasted_bank_m3 = float(pd["blasted_bank_m3"])
+            pit.topsoil_stripped = bool(pd.get("topsoil_stripped", False))
+            pit.topsoil_stripped_m3 = float(pd.get("topsoil_stripped_m3", 0.0))
+            pit.free_dig_bank_m3 = float(pd.get("free_dig_bank_m3", 0.0))
+            pit.overburden_free_dig_done = bool(pd.get("overburden_free_dig_done", False))
             for k, sparse in enumerate(pd["bench_blasted"]):
                 pit.bench_blasted[k][:] = 0.0
                 for slot, vol in sparse:
@@ -483,6 +494,9 @@ def _restore_world(world: World, data: dict) -> None:
         sim.haul_tkm = float(sd["haul_tkm"])
         sim.loads_dumped = int(sd["loads_dumped"])
         sim.blasted_bank_m3 = float(sd["blasted_bank_m3"])
+        sim.free_dig_bank_m3 = float(sd.get("free_dig_bank_m3", 0.0))
+        sim.topsoil_stripped_m3 = float(sd.get("topsoil_stripped_m3", 0.0))
+        sim.topsoil_stripped_t = float(sd.get("topsoil_stripped_t", 0.0))
         sim.explosives_kg = float(sd["explosives_kg"])
         if "investor_budget_usd" in sd:
             sim.investor_budget_usd = float(sd["investor_budget_usd"])

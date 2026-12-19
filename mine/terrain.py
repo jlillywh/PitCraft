@@ -184,6 +184,10 @@ class Pit:
         self.ptr = 0
         self.removed_bank_m3 = 0.0
         self.blasted_bank_m3 = 0.0
+        self.topsoil_stripped = False
+        self.topsoil_stripped_m3 = 0.0
+        self.free_dig_bank_m3 = 0.0
+        self.overburden_free_dig_done = False
 
     def _build_benches(self, start_xy: tuple[float, float]) -> None:
         prev_blasted: list[dict[int, float]] = []
@@ -237,7 +241,7 @@ class Pit:
 
     def set_start(self, start_xy: tuple[float, float]) -> None:
         """Re-order dig cells from a new loading point (only before digging starts)."""
-        if self.removed_bank_m3 > 0:
+        if self.removed_bank_m3 > 0 or self.topsoil_stripped:
             return
         self._build_benches(start_xy)
 
@@ -259,8 +263,48 @@ class Pit:
     @property
     def in_situ_m3(self) -> float:
         """Remaining unblasted in-situ bank volume (m3)."""
-        rem = self.design_volume_m3 - self.removed_bank_m3 - self.blasted_in_place_m3
+        rem = (
+            self.design_volume_m3
+            - self.removed_bank_m3
+            - self.blasted_in_place_m3
+            - self.topsoil_stripped_m3
+        )
         return 0.0 if abs(rem) <= EPS else max(0.0, rem)
+
+    def strip_topsoil(self, thickness_m: float = 0.5) -> float:
+        """Strip organic topsoil layer from the pit footprint (free-dig, zero explosives)."""
+        if self.topsoil_stripped:
+            raise ValueError("Topsoil has already been stripped from this pit")
+        if self.removed_bank_m3 > EPS or self.blasted_bank_m3 > EPS:
+            raise ValueError("Cannot strip topsoil after rock blasting or excavation has begun")
+        h = min(float(thickness_m), self.bench_thickness(0) * 0.5)
+        if h <= EPS:
+            return 0.0
+        area = self.terrain.cell_area
+        flat = self.terrain.flat
+        for idx in self.cells:
+            i_idx = int(idx)
+            self.terrain.set_flat(i_idx, float(flat[i_idx]) - h)
+        vol = float(self.cells.size * area * h)
+        self.topsoil_stripped = True
+        self.topsoil_stripped_m3 = vol
+        return vol
+
+    def mark_overburden_free_dig(self) -> float:
+        """Release Bench 1 (overburden) for free-digging without explosives."""
+        if self.complete or self.bench > 0:
+            return 0.0
+        in_situ = self._bench_in_situ_volumes(0)
+        chosen_ks = np.flatnonzero(in_situ > EPS)
+        if chosen_ks.size == 0:
+            self.overburden_free_dig_done = True
+            return 0.0
+        chosen_vols = in_situ[chosen_ks]
+        self.bench_blasted[0][chosen_ks] += chosen_vols
+        vol = float(chosen_vols.sum())
+        self.free_dig_bank_m3 += vol
+        self.overburden_free_dig_done = True
+        return vol
 
     @property
     def complete(self) -> bool:
@@ -542,16 +586,19 @@ class Pit:
 
 
 class Dump:
-    """A waste dump (NAF or engineered PAF) or ore stockpile built in lifts."""
+    """A waste dump (NAF or engineered PAF), ore stockpile, or topsoil stockpile built in lifts."""
 
     def __init__(self, terrain: Terrain, x: float, y: float, width: float, length: float,
                  lift_height: float, tip_xy: tuple[float, float], kind: str = "waste",
                  waste_class: str | None = None):
-        if kind not in ("waste", "ore"):
-            raise ValueError(f"Unknown dump kind {kind!r}; expected 'waste' or 'ore'")
-        wc = ("ore" if kind == "ore" else "naf") if waste_class is None else str(waste_class).lower()
-        if wc not in ("naf", "paf", "ore"):
-            raise ValueError(f"Unknown waste_class {wc!r}; expected 'naf', 'paf', or 'ore'")
+        if kind not in ("waste", "ore", "topsoil"):
+            raise ValueError(f"Unknown dump kind {kind!r}; expected 'waste', 'ore', or 'topsoil'")
+        if waste_class is None:
+            wc = "ore" if kind == "ore" else ("topsoil" if kind == "topsoil" else "naf")
+        else:
+            wc = str(waste_class).lower()
+        if wc not in ("naf", "paf", "ore", "topsoil"):
+            raise ValueError(f"Unknown waste_class {wc!r}; expected 'naf', 'paf', 'ore', or 'topsoil'")
         self.terrain = terrain
         self.rect = (float(x), float(y), float(width), float(length))
         self.lift_height = float(lift_height)
