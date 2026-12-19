@@ -123,11 +123,11 @@ def test_buy_second_excavator_doubles_throughput_and_tracks_capex():
 
 def test_buy_truck_bucket_upgrade_plant_expansion_and_save_roundtrip(tmp_path):
     w = World(merged(load_config(), {"scenario": {"start": "demo"}}))
-    assert tools.propose_plant(w, x=220.0, y=280.0, width=60.0, length=40.0, route="cil", throughput_tpd=4000.0)["ok"]
+    assert tools.propose_plant(w, x=150.0, y=340.0, width=60.0, length=40.0, route="cil", throughput_tpd=4000.0)["ok"]
     assert tools.confirm_build(w)["ok"]
-    assert tools.propose_stockpile(w, x=320.0, y=280.0, width=60.0, length=60.0)["ok"]
+    assert tools.propose_stockpile(w, x=230.0, y=340.0, width=60.0, length=50.0)["ok"]
     assert tools.confirm_build(w)["ok"]
-    assert tools.propose_tsf(w, x=80.0, y=280.0, width=80.0, length=60.0)["ok"]
+    assert tools.propose_tsf(w, x=40.0, y=310.0, width=80.0, length=60.0)["ok"]
     assert tools.confirm_build(w)["ok"]
     assert tools.propose_conveyor(w)["ok"] and tools.confirm_build(w)["ok"]
     assert tools.propose_pipeline(w)["ok"] and tools.confirm_build(w)["ok"]

@@ -140,6 +140,11 @@ def _check_footprint_free(world: World, rect: tuple[float, float, float, float],
     for wpid, wp in layout.water_ponds.items():
         if _rects_overlap(rect, wp.rect):
             return f"Proposed {kind} overlaps existing water pond {wpid}."
+    rn = layout.roads
+    for rid, nids in rn.roads.items():
+        for u, v in zip(nids, nids[1:]):
+            if _segment_crosses_rect(rn.nodes[u], rn.nodes[v], rect):
+                return f"Proposed {kind} overlaps existing haul road {rid}."
     return None
 
 

@@ -201,6 +201,19 @@ def test_water_conveyance_commands_capex_and_save_load(tmp_path):
     assert w2.sim.water_balance()["water_balance_error_m3"] == pytest.approx(0.0, abs=1e-6)
 
 
+def test_water_pond_cannot_overlap_existing_haul_road():
+    """Placing a water pond (or other facility) on top of an existing haul road is rejected."""
+    w = _bare_world()
+    assert tools.propose_haul_road(w, [[295.0, 70.0], [295.0, 305.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    res = tools.propose_water_pond(w, x=275.0, y=235.0, width=40.0, length=35.0, kind="sediment_pond")
+    assert res["ok"] is False
+    assert "haul road" in res["message"].lower()
+    # Moving completely off the road succeeds
+    ok = tools.propose_water_pond(w, x=270.0, y=345.0, width=45.0, length=35.0, kind="sediment_pond")
+    assert ok["ok"] is True
+
+
 def test_browser_ui_has_water_conveyance_toolbar_climate_and_inspector():
     """Index HTML exposes the Water Conveyance toolbar category, climate controls,
     zero-discharge toggle, and floating hover/click map inspector."""
