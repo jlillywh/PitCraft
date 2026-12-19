@@ -3474,7 +3474,7 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
-// Voice input via browser Web Speech API (Phase 7).
+// Voice input via browser Web Speech API (Phase 7 + continuous pause-tolerant dictation).
 (function initVoice() {
   const btn = $('btn-voice');
   if (!btn) return;
@@ -3484,42 +3484,107 @@ window.addEventListener('keydown', (ev) => {
     btn.title = 'Voice input requires a browser supporting Web Speech API (Chrome / Edge).';
     return;
   }
+  const SILENCE_MS = 2800; // Wait 2.8 s of silence before auto-sending so natural pauses don't cut off
   const rec = new SpeechRec();
   rec.lang = 'en-US';
   rec.interimResults = true;
-  rec.continuous = false;
+  rec.continuous = true;
   let active = false;
+  let finalText = '';
+  let interimText = '';
+  let silenceTimer = null;
+
+  const clearTimer = () => {
+    if (silenceTimer !== null) {
+      clearTimeout(silenceTimer);
+      silenceTimer = null;
+    }
+  };
 
   const setListening = (on) => {
     active = on;
     btn.classList.toggle('listening', on);
-    btn.textContent = on ? 'Listening…' : 'Voice';
+    btn.textContent = on ? 'Stop & Send' : 'Voice';
+    btn.title = on
+      ? 'Click to stop dictating and send immediately (or pause 2.8 s to auto-send)'
+      : 'Click to dictate with continuous speech (tolerates pauses; auto-sends after 2.8 s silence or click Stop & Send)';
   };
 
-  rec.addEventListener('result', (ev) => {
-    let transcript = '';
-    let isFinal = false;
-    for (let i = ev.resultIndex; i < ev.results.length; i++) {
-      transcript += ev.results[i][0].transcript;
-      if (ev.results[i].isFinal) isFinal = true;
+  const flushAndSend = () => {
+    clearTimer();
+    const spoken = ($('cmd').value || `${finalText} ${interimText}`).trim();
+    finalText = '';
+    interimText = '';
+    if (active) {
+      active = false;
+      try { rec.stop(); } catch {}
     }
-    $('cmd').value = transcript.trim();
-    if (isFinal && transcript.trim()) {
-      const spoken = transcript.trim();
+    setListening(false);
+    if (spoken) {
       $('cmd').value = '';
       say(spoken);
     }
+  };
+
+  // If the user hits Enter / Send manually while listening, cancel timer & stop mic cleanly
+  $('cmd-form')?.addEventListener('submit', () => {
+    clearTimer();
+    finalText = '';
+    interimText = '';
+    if (active) {
+      active = false;
+      try { rec.stop(); } catch {}
+      setListening(false);
+    }
+  }, true);
+
+  rec.addEventListener('result', (ev) => {
+    if (!active) return;
+    let builtFinal = '';
+    let builtInterim = '';
+    for (let i = 0; i < ev.results.length; i++) {
+      const chunk = ev.results[i][0].transcript;
+      if (ev.results[i].isFinal) builtFinal += chunk + ' ';
+      else builtInterim += chunk;
+    }
+    finalText = builtFinal.trim();
+    interimText = builtInterim.trim();
+    const combined = [finalText, interimText].filter(Boolean).join(' ').trim();
+    $('cmd').value = combined;
+
+    // Reset silence timer on every spoken update so natural pauses never cut off early
+    clearTimer();
+    if (combined) {
+      silenceTimer = setTimeout(() => {
+        if (active) flushAndSend();
+      }, SILENCE_MS);
+    }
   });
+
   rec.addEventListener('error', (ev) => {
-    log(`Voice error: ${ev.error}`);
+    if (ev.error === 'no-speech' && active) return; // ignore brief silence notifications
+    clearTimer();
+    if (ev.error !== 'aborted') log(`Voice error: ${ev.error}`);
     setListening(false);
   });
-  rec.addEventListener('end', () => setListening(false));
+
+  rec.addEventListener('end', () => {
+    if (active) {
+      // Browser ended recognition after a long pause — send any captured dictation cleanly
+      flushAndSend();
+    } else {
+      clearTimer();
+      setListening(false);
+    }
+  });
 
   btn.addEventListener('click', () => {
     if (active) {
-      rec.stop();
+      flushAndSend();
     } else {
+      finalText = '';
+      interimText = '';
+      clearTimer();
       try {
         rec.start();
         setListening(true);
