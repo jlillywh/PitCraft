@@ -492,6 +492,17 @@ function buildLayout(layout) {
   for (const pit of pits) {
     g.add(outline(pit.rect, 0xf2b632));
     const [px, py, pw, pl] = pit.rect;
+    // Draw stepped catch-berm terrace outlines inside the pit so benched walls are clear in 3D
+    const sb = Number(pit.setback_m || 0);
+    const nb = Number(pit.n_benches || 1);
+    if (sb > 0.1 && nb > 1) {
+      for (let k = 1; k < nb; k++) {
+        const inset = k * sb;
+        if (pw - 2 * inset > 2 && pl - 2 * inset > 2) {
+          g.add(outline([px + inset, py + inset, pw - 2 * inset, pl - 2 * inset], 0xb88628, 0.35));
+        }
+      }
+    }
     const name = `Pit ${pit.id}`;
     const batter = pit.batter_angle_deg != null ? `, ${Number(pit.batter_angle_deg)}° batter` : '';
     const berm = pit.berm_width_m != null ? `, ${Number(pit.berm_width_m)} m berm` : '';
@@ -1386,7 +1397,10 @@ function pendingSummary(pending) {
     const [, , w, l] = pending.rect;
     const batter = pending.batter_angle_deg != null ? `, ${Number(pending.batter_angle_deg)}° batter` : '';
     const berm = pending.berm_width_m != null ? `, ${Number(pending.berm_width_m)} m berm` : '';
-    return `Pending pit (${w}×${l} m, ${pending.depth} m deep${batter}${berm})`;
+    const gt = pending.geotech
+      ? `, FoS ${Number(pending.geotech.wall_fos).toFixed(2)} ${String(pending.geotech.stability_status || '').toUpperCase()}`
+      : '';
+    return `Pending pit (${w}×${l} m, ${pending.depth} m deep${batter}${berm}${gt})`;
   }
   if (pending.type === 'dump') {
     const [, , w, l] = pending.rect;
@@ -1662,6 +1676,21 @@ function updateHud(state) {
   $('s-pit').textContent = `${fmt(s.pit_progress * 100, 1)}%${s.pit_complete ? ' (done)' : ''}`;
   $('s-pitbar').style.width = `${Math.min(100, s.pit_progress * 100)}%`;
   $('s-bench').textContent = s.pit_benches ? `${s.pit_bench} / ${s.pit_benches}` : '–';
+  if ($('s-pit-slope')) {
+    $('s-pit-slope').textContent = s.overall_slope_deg != null ? `${Number(s.overall_slope_deg).toFixed(1)}°` : '–';
+  }
+  const fosEl = $('s-pit-fos');
+  if (fosEl) {
+    if (s.wall_fos != null) {
+      const st = String(s.stability_status || 'safe');
+      fosEl.textContent = `FoS ${Number(s.wall_fos).toFixed(2)} (${st.toUpperCase()})`;
+      fosEl.title = `Pore pressure ratio ru = ${Number(s.pore_pressure_ru ?? 0.05).toFixed(2)} (keep Pit dewatering ON to maintain wall FoS)`;
+      fosEl.className = st === 'safe' ? 'pos' : (st === 'caution' ? 'warn' : 'neg');
+    } else {
+      fosEl.textContent = '–';
+      fosEl.className = '';
+    }
+  }
   $('s-bank').textContent = `${fmt(s.pit_removed_bank_m3)} m³`;
   if ($('s-topsoil-t')) $('s-topsoil-t').textContent = `${fmt(s.topsoil_stripped_t ?? 0)} t`;
   if ($('s-freedig-m3')) $('s-freedig-m3').textContent = `${fmt(s.free_dig_bank_m3 ?? 0)} m³`;
@@ -2321,7 +2350,24 @@ function setTool(name) {
   document.body.classList.toggle('draw-mode', isDraw);
   controls.enableRotate = !isDraw;
 
-  document.querySelectorAll('.tool-btn').forEach((btn) => {
+  function updatePitSlopePreview() {
+  const el = $('pit-slope-preview');
+  if (!el) return;
+  const bh = 5.0;
+  const batter = Math.min(90, Math.max(20, Number($('opt-pit-batter')?.value || 70)));
+  const berm = Math.max(0, Number($('opt-pit-berm')?.value || 4));
+  const sb = (Math.abs(batter - 90) < 1e-6 ? 0 : bh / Math.tan((batter * Math.PI) / 180)) + berm;
+  const osa = sb <= 1e-6 ? 90 : (Math.atan2(bh, sb) * 180) / Math.PI;
+  const risk = osa > 55 ? 'steep — collapse risk!' : (osa > 47 ? 'moderate — monitor' : 'stepped — stable');
+  el.textContent = `Overall slope: ${osa.toFixed(1)}° · ${sb.toFixed(1)} m/bench (${risk})`;
+  el.className = osa > 55 ? 'neg' : (osa > 47 ? 'warn' : 'pos');
+}
+$('opt-pit-batter')?.addEventListener('input', updatePitSlopePreview);
+$('opt-pit-berm')?.addEventListener('input', updatePitSlopePreview);
+$('opt-pit-depth')?.addEventListener('input', updatePitSlopePreview);
+updatePitSlopePreview();
+
+document.querySelectorAll('.tool-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === name);
   });
   const opts = $('tool-options');
@@ -2377,6 +2423,23 @@ function findPitForRect(x, y, w, l) {
   });
   return hit ? hit.id : pits[0].id;
 }
+
+function updatePitSlopePreview() {
+  const el = $('pit-slope-preview');
+  if (!el) return;
+  const bh = 5.0;
+  const batter = Math.min(90, Math.max(20, Number($('opt-pit-batter')?.value || 70)));
+  const berm = Math.max(0, Number($('opt-pit-berm')?.value || 4));
+  const sb = (Math.abs(batter - 90) < 1e-6 ? 0 : bh / Math.tan((batter * Math.PI) / 180)) + berm;
+  const osa = sb <= 1e-6 ? 90 : (Math.atan2(bh, sb) * 180) / Math.PI;
+  const risk = osa > 55 ? 'steep — collapse risk!' : (osa > 47 ? 'moderate — monitor' : 'stepped — stable');
+  el.textContent = `Overall slope: ${osa.toFixed(1)}° · ${sb.toFixed(1)} m/bench (${risk})`;
+  el.className = osa > 55 ? 'neg' : (osa > 47 ? 'warn' : 'pos');
+}
+$('opt-pit-batter')?.addEventListener('input', updatePitSlopePreview);
+$('opt-pit-berm')?.addEventListener('input', updatePitSlopePreview);
+$('opt-pit-depth')?.addEventListener('input', updatePitSlopePreview);
+updatePitSlopePreview();
 
 document.querySelectorAll('.tool-btn').forEach((btn) => {
   btn.addEventListener('click', () => setTool(btn.dataset.tool));
@@ -2577,7 +2640,7 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
     } else if (S.tool === 'blast_strip') {
       const pid = findPitForRect(x, y, width, length);
       if (pid == null) { log('Build a pit before blasting a strip.'); return; }
-      await callTool('blast_strip', { pit_id: pid, x, y, width, length });
+      await callTool('blast_strip', { pit_id: pid, x, y, width, length, require_prestrip: true });
     }
     return;
   }

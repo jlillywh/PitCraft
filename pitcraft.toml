@@ -49,6 +49,8 @@ bench_height_m = 5.0     # vertical bench step
 batter_angle_deg = 70.0  # bench face angle from horizontal
 berm_width_m = 4.0       # catch berm width between batters
 ramp = true              # in-pit ramp haulage
+min_safe_fos = 1.30      # geotechnical design Factor of Safety target for overall pit walls
+critical_fos = 1.10      # Factor of Safety below which pit wall collapse risk is critical
 
 [ramp]
 grade = 0.10             # maximum in-pit ramp gradient (rise / run)

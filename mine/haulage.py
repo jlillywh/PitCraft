@@ -16,6 +16,7 @@ import simpy
 
 from .config import bucket_payload_t, kmh_to_ms
 from .geology import TROY_OZ_G, BlockModel, Drillhole, grams_to_oz
+from .geotech import evaluate_pit_stability
 from .layout import MineLayout
 from .plant import (
     PROCESSING_ROUTES,
@@ -1387,6 +1388,27 @@ class MineSim:
         econ = self.economics()
         wb = self.water_balance()
         primary_tsf = self._primary_tsf()
+        pit_for_geo = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
+        if pit_for_geo is not None:
+            pd = self.cfg.get("pit_design", {})
+            px, py, pw, pl = pit_for_geo.rect
+            gt = evaluate_pit_stability(
+                depth_m=pit_for_geo.depth,
+                bench_height_m=pit_for_geo.bench_height,
+                batter_angle_deg=pit_for_geo.batter_angle_deg,
+                berm_width_m=pit_for_geo.berm_width_m,
+                density_t_m3=self.density,
+                overburden_depth_m=self.block_model.overburden_depth_m,
+                oxide_depth_m=self.block_model.oxide_depth_m,
+                transition_depth_m=self.block_model.transition_depth_m,
+                dewatering_on=self.dewatering_on,
+                pit_water_m3=getattr(self.water, "pit_water_m3", 0.0),
+                pit_area_m2=pw * pl,
+                min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
+                critical_fos=float(pd.get("critical_fos", 1.10)),
+            )
+        else:
+            gt = None
         plant_list = list(self.mine_layout.plants.values())
         plant_state = (
             "running" if any(p.state == "running" for p in plant_list)
@@ -1409,6 +1431,10 @@ class MineSim:
             "pit_bench": pit_bench,
             "pit_benches": pit_benches,
             "pit_complete": pit_complete,
+            "overall_slope_deg": gt["overall_slope_deg"] if gt else None,
+            "wall_fos": gt["wall_fos"] if gt else None,
+            "stability_status": gt["stability_status"] if gt else None,
+            "pore_pressure_ru": gt["pore_pressure_ru"] if gt else None,
             "in_situ_m3": round(in_situ, 1),
             "blasted_bank_m3": round(self.blasted_bank_m3, 1),
             "blasted_in_place_m3": round(blasted_in_place, 1),

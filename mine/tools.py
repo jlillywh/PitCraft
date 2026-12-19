@@ -12,6 +12,7 @@ import math
 from typing import Callable, Sequence
 
 from . import commands
+from .geotech import evaluate_pit_stability
 from .plant import (
     PROCESSING_ROUTES,
     ProcessingPlant,
@@ -336,6 +337,22 @@ def propose_pit(
         )
         vol = preview.design_volume_m3
         tonnes = vol * world.sim.density
+        bm = world.sim.block_model
+        gt = evaluate_pit_stability(
+            depth_m=d,
+            bench_height_m=bh,
+            batter_angle_deg=batter,
+            berm_width_m=berm,
+            density_t_m3=world.sim.density,
+            overburden_depth_m=bm.overburden_depth_m,
+            oxide_depth_m=bm.oxide_depth_m,
+            transition_depth_m=bm.transition_depth_m,
+            dewatering_on=world.sim.dewatering_on,
+            pit_water_m3=0.0,
+            pit_area_m2=w * l,
+            min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
+            critical_fos=float(pd.get("critical_fos", 1.10)),
+        )
         proposal = {
             "type": "pit",
             "rect": [x0, y0, w, l],
@@ -346,15 +363,23 @@ def propose_pit(
             "ramp": ramp,
             "design_volume_m3": vol,
             "design_tonnes": tonnes,
+            "geotech": gt,
         }
         world.pending = proposal
 
+    warn = ""
+    if gt["stability_status"] == "unstable":
+        warn = " WARNING: high wall collapse risk (FoS < 1.10) — flatten batter angle or widen catch berm!"
+    elif gt["stability_status"] == "caution":
+        warn = " Note: marginal wall stability (FoS < 1.30) — consider widening the catch berm."
     return {
         "ok": True,
         "message": (
             f"Proposed pit {w:g} x {l:g} m, {d:g} m deep "
             f"(batter {batter:g} deg, berm {berm:g} m) at SW ({x0:g}, {y0:g}) "
-            f"({vol:,.0f} bank m3, {tonnes:,.0f} t). Confirm to build or cancel."
+            f"({vol:,.0f} bank m3, {tonnes:,.0f} t). "
+            f"Overall slope {gt['overall_slope_deg']:.1f} deg, wall FoS {gt['wall_fos']:.2f} ({gt['stability_status'].upper()}).{warn} "
+            f"Confirm to build or cancel."
         ),
         "proposal": proposal,
     }
@@ -1309,6 +1334,7 @@ def blast_strip(
     y: float,
     width: float,
     length: float,
+    require_prestrip: bool = False,
 ) -> dict:
     """Immediately blast current-bench in-situ cells inside (x, y, width, length) in pit_id."""
     try:
@@ -1325,8 +1351,17 @@ def blast_strip(
     with world.lock:
         if pid not in world.layout.pits:
             return {"ok": False, "message": f"Pit {pid} does not exist."}
-        blasted_m3, explosives_kg = world.sim.blast_strip(pid, x0, y0, w, l)
         pit = world.layout.pits[pid]
+        if require_prestrip and not pit.topsoil_stripped and pit.removed_bank_m3 <= EPS:
+            return {
+                "ok": False,
+                "message": (
+                    f"Pit {pid} still has {world.sim.topsoil_depth_m:g} m of organic topsoil! "
+                    f"Build a Topsoil Pile + connecting Haul Road and click 'Strip Topsoil' first "
+                    f"(then Free-Dig OB before blasting bedrock)."
+                ),
+            }
+        blasted_m3, explosives_kg = world.sim.blast_strip(pid, x0, y0, w, l)
         blasted_t = blasted_m3 * world.sim.density
         blasted_in_place = pit.blasted_in_place_m3
         in_situ = pit.in_situ_m3

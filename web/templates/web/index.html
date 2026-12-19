@@ -192,6 +192,7 @@
       <label>Depth (m) <input id="opt-pit-depth" type="number" value="20" min="5" max="100" step="5"></label>
       <label>Batter (°) <input id="opt-pit-batter" type="number" value="70" min="20" max="90" step="5"></label>
       <label>Berm (m) <input id="opt-pit-berm" type="number" value="4" min="0" max="30" step="1"></label>
+      <div id="pit-slope-preview" class="muted">Overall slope: 40.7° · 5.8 m step/bench</div>
     </div>
     <div class="opt-group" data-for="dump stockpile paf_dump topsoil" hidden>
       <label>Lift height (m) <input id="opt-pad-lift" type="number" value="10" min="1" max="50" step="1"></label>
@@ -292,6 +293,8 @@
     <dl>
       <dt>Progress</dt><dd id="s-pit">0%</dd>
       <dt>Bench</dt><dd id="s-bench">1 / 1</dd>
+      <dt>Overall slope</dt><dd id="s-pit-slope">–</dd>
+      <dt>Wall stability</dt><dd id="s-pit-fos">–</dd>
       <dt>Removed (bank)</dt><dd id="s-bank">0 m³</dd>
       <dt>Topsoil saved</dt><dd id="s-topsoil-t">0 t</dd>
       <dt>Free-dig OB</dt><dd id="s-freedig-m3">0 m³</dd>

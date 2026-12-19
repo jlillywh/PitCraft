@@ -59,6 +59,8 @@ Keep the two in step.
 | pit_design.batter_angle_deg | 70° | Typical hard-rock bench face angle from horizontal. |
 | pit_design.berm_width_m | 4 m | Catch berm width between benches for rockfall containment. |
 | pit_design.ramp | `true` | Proposed pits use an in-pit haul ramp between the rim and the excavator. |
+| pit_design.min_safe_fos | 1.30 | Industry-standard open-pit inter-ramp wall design Factor of Safety target (`Culmann / Mohr-Coulomb`). |
+| pit_design.critical_fos | 1.10 | Factor of Safety below which pit walls are flagged `UNSTABLE` (collapse risk). |
 | *derived* bench setback | 5.82 m | `bench_height / tan(batter) + berm` = 5 / tan(70°) + 4; horizontal inset per bench. |
 
 ## Ramp (in-pit haul)
