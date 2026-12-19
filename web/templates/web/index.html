@@ -31,10 +31,14 @@
       </select>
     </label>
     <span class="skip-group" title="Leap forward instantly in simulation time while keeping live viewing smooth">
-      <span class="muted">Skip</span>
-      <button class="btn-skip" data-skip="1 h" type="button">+1h</button>
-      <button class="btn-skip" data-skip="1 d" type="button">+1d</button>
-      <button class="btn-skip" data-skip="7 d" type="button">+7d</button>
+      <select id="sel-skip" aria-label="Skip ahead">
+        <option value="" selected>Skip…</option>
+        <option value="1 h">+1 hour</option>
+        <option value="6 h">+6 hours</option>
+        <option value="1 d">+1 day</option>
+        <option value="7 d">+7 days</option>
+        <option value="30 d">+30 days</option>
+      </select>
     </span>
     <button id="btn-drill" type="button" title="Drill an exploration hole at the last clicked point">Drill</button>
     <label class="toggle" title="Show or hide 3D drillhole sticks and assay labels"><input id="chk-drillholes" type="checkbox" checked> Drillholes</label>

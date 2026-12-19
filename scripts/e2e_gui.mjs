@@ -556,8 +556,19 @@ async function main() {
     await waitFor(`document.getElementById('chk-seq-assign').classList.contains('done')`, 'Mine Sequence step 5 done');
     await clickEl('#btn-tool-close');
 
+    const skipAhead = async (spec) => {
+      await waitFor(`!document.getElementById('sel-skip')?.disabled`, 'Skip dropdown ready');
+      await cdp.evalJS(`(() => {
+        const sel = document.getElementById('sel-skip');
+        sel.value = ${JSON.stringify(spec)};
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await waitFor(`!document.getElementById('sel-skip')?.disabled && document.getElementById('sel-skip').value === ''`,
+        `Skip ${spec} completed`, 25000);
+    };
+
     // Skip +1h BEFORE conveyor -> plant must be gated on Ore Conveyor
-    await clickEl('.btn-skip[data-skip="1 h"]');
+    await skipAhead('1 h');
     await waitFor(`document.getElementById('s-plant-state').textContent.includes('needs Ore Conveyor')`,
       'Plant reports needs Ore Conveyor');
     let stGate = await getState();
@@ -569,7 +580,7 @@ async function main() {
     await confirmPending('Ore Conveyor');
 
     // Skip +1h BEFORE slurry pipeline -> CIL plant must be gated on Slurry Pipe
-    await clickEl('.btn-skip[data-skip="1 h"]');
+    await skipAhead('1 h');
     await waitFor(`document.getElementById('s-plant-state').textContent.includes('needs Slurry Pipe')`,
       'Plant reports needs Slurry Pipe');
     stGate = await getState();
@@ -588,9 +599,9 @@ async function main() {
     await clickEl('#btn-play'); // Pause before time skip
 
     // Leap +1d (twice so pit reaches mineralized ore bench & plant runs full shifts)
-    await clickEl('.btn-skip[data-skip="1 d"]');
+    await skipAhead('1 d');
     await waitFor(`document.getElementById('clock').textContent.includes('Day 2')`, 'Clock advanced to Day 2');
-    await clickEl('.btn-skip[data-skip="1 d"]');
+    await skipAhead('1 d');
     await waitFor(`document.getElementById('clock').textContent.includes('Day 3')`, 'Clock advanced to Day 3');
 
     const stDay3 = await getState();
@@ -626,7 +637,7 @@ async function main() {
     await snap('02-running-two-excavators.png');
     await clickEl('#btn-play');
 
-    await clickEl('.btn-skip[data-skip="1 d"]');
+    await skipAhead('1 d');
     await waitFor(`document.getElementById('clock').textContent.includes('Day 4')`, 'Clock advanced to Day 4');
     await checkNoTopbarOverlap('final-state');
     await snap('03-final-mine.png');
