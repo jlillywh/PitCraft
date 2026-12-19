@@ -1978,10 +1978,14 @@ function updateHud(state) {
   const projCf = Number(s.project_cashflow_usd ?? 0);
 
   const cashEl = $('s-cash-balance');
-  if (cashEl) {
-    cashEl.textContent = fmtUsd(cashBal);
-    cashEl.classList.toggle('pos', cashBal >= budget && budget > 0);
-    cashEl.classList.toggle('neg', cashBal < 0);
+  const cashText = fmtUsd(cashBal);
+  const cashPos = cashBal >= budget && budget > 0;
+  const cashNeg = cashBal < 0;
+  for (const el of [cashEl, $('s-cash-summary'), $('s-cash-pill')]) {
+    if (!el) continue;
+    el.textContent = cashText;
+    el.classList.toggle('pos', cashPos);
+    el.classList.toggle('neg', cashNeg);
   }
   const bBar = $('s-budget-bar');
   if (bBar) {
