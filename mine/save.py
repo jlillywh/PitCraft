@@ -23,7 +23,7 @@ from .layout import MineLayout
 from .plant import ProcessingPlant
 from .roads import RoadNetwork
 from .terrain import EPS, Dump, Pit, Terrain
-from .water import TailingsFacility, WaterBalance
+from .water import TailingsFacility, WaterBalance, WaterPond
 from .world import World
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -223,15 +223,34 @@ def _serialize_world(world: World, name: str) -> dict:
                 "dumps": dumps_data,
                 "plants": plants_data,
                 "tsfs": tsfs_data,
+                "water_ponds": [
+                    {
+                        "id": wpid,
+                        "kind": wp.kind,
+                        "rect": list(wp.rect),
+                        "depth_m": float(wp.depth_m),
+                        "min_freeboard_m": float(wp.min_freeboard_m),
+                        "base_elevation_m": float(wp.base_elevation_m),
+                        "volume_m3": float(wp.volume_m3),
+                    }
+                    for wpid, wp in sorted(layout.water_ponds.items())
+                ],
                 "conveyors": [dict(c) for _, c in sorted(layout.conveyors.items())],
                 "pipelines": [dict(p) for _, p in sorted(layout.pipelines.items())],
+                "channels": [dict(ch) for _, ch in sorted(layout.channels.items())],
+                "water_pipes": [dict(wp) for _, wp in sorted(layout.water_pipes.items())],
+                "pumps": [dict(pm) for _, pm in sorted(layout.pumps.items())],
                 "drillholes": drillholes_data,
                 "next_pit_id": layout._next_pit_id,
                 "next_dump_id": layout._next_dump_id,
                 "next_plant_id": layout._next_plant_id,
                 "next_tsf_id": layout._next_tsf_id,
+                "next_water_pond_id": layout._next_water_pond_id,
                 "next_conveyor_id": layout._next_conveyor_id,
                 "next_pipeline_id": layout._next_pipeline_id,
+                "next_channel_id": layout._next_channel_id,
+                "next_water_pipe_id": layout._next_water_pipe_id,
+                "next_pump_id": layout._next_pump_id,
                 "next_drillhole_id": layout._next_drillhole_id,
             },
             "sim": {
@@ -248,6 +267,9 @@ def _serialize_world(world: World, name: str) -> dict:
                 "cutoff_grade_gt": float(sim.cutoff_grade_gt),
                 "auto_blast": bool(sim.auto_blast),
                 "dewatering_on": bool(sim.dewatering_on),
+                "zero_discharge": bool(sim.zero_discharge),
+                "rainfall_mm_day": float(sim.rainfall_mm_day),
+                "evaporation_mm_day": float(sim.evaporation_mm_day),
                 "ard_treatment_on": bool(sim.ard_treatment_on),
                 "excavator_busy_s": float(sim.excavator_busy_s),
                 "dug_t": float(sim.dug_t),
@@ -289,12 +311,17 @@ def _serialize_world(world: World, name: str) -> dict:
                     "makeup_m3": float(wb.makeup_m3),
                     "rainfall_m3": float(wb.rainfall_m3),
                     "groundwater_m3": float(wb.groundwater_m3),
+                    "runoff_in_m3": float(wb.runoff_in_m3),
+                    "diverted_runoff_m3": float(wb.diverted_runoff_m3),
                     "evaporation_m3": float(wb.evaporation_m3),
                     "seepage_m3": float(wb.seepage_m3),
                     "entrained_m3": float(wb.entrained_m3),
                     "river_discharge_m3": float(wb.river_discharge_m3),
                     "reclaim_m3": float(wb.reclaim_m3),
                     "dewater_to_tsf_m3": float(wb.dewater_to_tsf_m3),
+                    "channel_flow_m3": float(wb.channel_flow_m3),
+                    "pump_transfer_m3": float(wb.pump_transfer_m3),
+                    "overflow_to_pit_m3": float(wb.overflow_to_pit_m3),
                     "pit_water_m3": float(wb.pit_water_m3),
                     "uncontained_tailings_t": float(wb.uncontained_tailings_t),
                     "naf_waste_t": float(wb.naf_waste_t),
@@ -441,6 +468,17 @@ def _restore_world(world: World, data: dict) -> None:
             tsf.pond_volume_m3 = float(td_tsf["pond_volume_m3"])
             layout.add_tsf(tsf, tsf_id=int(td_tsf["id"]))
 
+        for wpd in ld.get("water_ponds", []):
+            x, y, w, l = wpd["rect"]
+            wp = WaterPond(
+                terrain, x, y, w, l,
+                kind=wpd.get("kind", "contact_pond"),
+                depth_m=wpd["depth_m"],
+                min_freeboard_m=wpd["min_freeboard_m"],
+            )
+            wp.base_elevation_m = float(wpd["base_elevation_m"])
+            wp.volume_m3 = float(wpd["volume_m3"])
+            layout.add_water_pond(wp, pond_id=int(wpd["id"]))
         for cvd in ld.get("conveyors", []):
             layout.add_conveyor(
                 int(cvd["stockpile_id"]), int(cvd["plant_id"]), cvd["points"],
@@ -450,6 +488,27 @@ def _restore_world(world: World, data: dict) -> None:
             layout.add_pipeline(
                 int(ppd["plant_id"]), int(ppd["tsf_id"]), ppd["points"],
                 pipeline_id=int(ppd["id"]),
+            )
+        for chd in ld.get("channels", []):
+            layout.add_channel(
+                chd["kind"], chd["points"],
+                source=chd.get("source"), dest=chd.get("dest"),
+                capacity_m3_day=chd.get("capacity_m3_day", 15000.0),
+                channel_id=int(chd["id"]),
+            )
+        for wpp in ld.get("water_pipes", []):
+            layout.add_water_pipe(
+                wpp["points"],
+                source=wpp.get("source"), dest=wpp.get("dest"),
+                capacity_m3_day=wpp.get("capacity_m3_day", 3000.0),
+                pipe_id=int(wpp["id"]),
+            )
+        for pmd in ld.get("pumps", []):
+            layout.add_pump(
+                pmd["x"], pmd["y"], pmd["z"],
+                node=pmd.get("node"), pipe_id=pmd.get("pipe_id"),
+                capacity_m3_day=pmd.get("capacity_m3_day", 3000.0),
+                pump_id=int(pmd["id"]),
             )
 
         for dhd in ld.get("drillholes", []):
@@ -464,8 +523,12 @@ def _restore_world(world: World, data: dict) -> None:
         layout._next_dump_id = int(ld["next_dump_id"])
         layout._next_plant_id = int(ld["next_plant_id"])
         layout._next_tsf_id = int(ld["next_tsf_id"])
+        layout._next_water_pond_id = int(ld.get("next_water_pond_id", layout._next_water_pond_id))
         layout._next_conveyor_id = int(ld.get("next_conveyor_id", layout._next_conveyor_id))
         layout._next_pipeline_id = int(ld.get("next_pipeline_id", layout._next_pipeline_id))
+        layout._next_channel_id = int(ld.get("next_channel_id", layout._next_channel_id))
+        layout._next_water_pipe_id = int(ld.get("next_water_pipe_id", layout._next_water_pipe_id))
+        layout._next_pump_id = int(ld.get("next_pump_id", layout._next_pump_id))
         layout._next_drillhole_id = int(ld["next_drillhole_id"])
 
         # 4. Restore MineSim at exact sim_time_s
@@ -485,6 +548,11 @@ def _restore_world(world: World, data: dict) -> None:
         sim.cutoff_grade_gt = float(sd["cutoff_grade_gt"])
         sim.auto_blast = bool(sd["auto_blast"])
         sim.dewatering_on = bool(sd["dewatering_on"])
+        sim.zero_discharge = bool(sd.get("zero_discharge", True))
+        if "rainfall_mm_day" in sd:
+            sim.rainfall_mm_day = float(sd["rainfall_mm_day"])
+        if "evaporation_mm_day" in sd:
+            sim.evaporation_mm_day = float(sd["evaporation_mm_day"])
         sim.ard_treatment_on = bool(sd.get("ard_treatment_on", True))
         sim.excavator_busy_s = float(sd["excavator_busy_s"])
         sim.dug_t = float(sd["dug_t"])
@@ -561,7 +629,7 @@ def _restore_world(world: World, data: dict) -> None:
 
         if layout.plants:
             sim.ensure_plant_process()
-        if layout.tsfs or layout.pits:
+        if layout.tsfs or layout.pits or layout.water_ponds or layout.dumps:
             sim.ensure_water_process()
 
         terrain.pop_dirty()

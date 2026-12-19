@@ -75,7 +75,7 @@ const S = {
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null, excavators: new Map(),
-  conveyorBelts: [],
+  conveyorBelts: [], pitLakeGroup: null, lastStats: null, pinnedInspect: null,
   simTime: 0, passTime: 30, running: false, assigned: false,
   sub: {
     open: false,
@@ -784,6 +784,125 @@ function buildLayout(layout) {
     const ppTag = label(`Slurry/Reclaim Pipe ${pp.id} (${Math.round(pp.length_m || 0)} m)`);
     ppTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 4.0));
     g.add(ppTag);
+  }
+
+  // Render Water Management Ponds (Contact Water, Sediment, Evaporation Ponds)
+  const linerWallMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+  for (const wp of layout.water_ponds || []) {
+    const isEvap = wp.kind === 'evap_pond';
+    const isSed = wp.kind === 'sediment_pond';
+    const col = isEvap ? 0x22d3ee : (isSed ? 0x2dd4bf : 0x0ea5e9);
+    g.add(outline(wp.rect, col));
+    const [wx, wy, ww, wl] = wp.rect;
+    const baseZ = wp.base_elevation_m ?? heightAt(wx + ww / 2, wy + wl / 2);
+    const h = Math.max(2.0, wp.depth_m || 5);
+    const wallT = 2.6;
+    for (const ey of [wy, wy + wl]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(ww + wallT, h, wallT), linerWallMat);
+      wall.position.copy(toV(wx + ww / 2, ey, baseZ + h / 2));
+      g.add(wall);
+    }
+    for (const ex of [wx, wx + ww]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, wl), linerWallMat);
+      wall.position.copy(toV(ex, wy + wl / 2, baseZ + h / 2));
+      g.add(wall);
+    }
+    const waterMat = new THREE.MeshLambertMaterial({
+      color: col, transparent: true, opacity: wp.volume_m3 > 1 ? 0.78 : 0.22, side: THREE.DoubleSide,
+    });
+    const waterZ = wp.volume_m3 > 1 ? (wp.water_elevation_m ?? baseZ + 0.5) : baseZ + 0.2;
+    const surf = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(1, ww - wallT), Math.max(1, wl - wallT)), waterMat);
+    surf.rotation.x = -Math.PI / 2;
+    surf.position.copy(toV(wx + ww / 2, wy + wl / 2, waterZ + 0.1));
+    g.add(surf);
+    const wpTag = label(`${wp.label} ${wp.id} (${fmt(wp.volume_m3)} / ${fmt(wp.capacity_m3)} m³)`);
+    wpTag.position.copy(toV(wx + ww / 2, wy + wl + 5, baseZ + h + 2.5));
+    g.add(wpTag);
+  }
+
+  // Render Diversion & Drainage Open Channels
+  const riprapMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+  const divWaterMat = new THREE.MeshLambertMaterial({ color: 0x7dd3fc });
+  const drnWaterMat = new THREE.MeshLambertMaterial({ color: 0x0d9488 });
+  for (const ch of layout.channels || []) {
+    const pts = ch.points || [];
+    if (pts.length < 2) continue;
+    const isDiv = ch.kind === 'diversion';
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+      const p1 = toV(x1, y1, heightAt(x1, y1) + 0.35);
+      const p2 = toV(x2, y2, heightAt(x2, y2) + 0.35);
+      const seg = p2.clone().sub(p1);
+      const len = seg.length();
+      if (len < 0.2) continue;
+      const mid = p1.clone().add(p2).multiplyScalar(0.5);
+      const yaw = Math.atan2(-seg.z, seg.x);
+      const pitch = Math.asin(Math.max(-1, Math.min(1, seg.y / len)));
+      const grp = new THREE.Group();
+      grp.position.copy(mid);
+      grp.rotation.order = 'YXZ';
+      grp.rotation.y = yaw;
+      grp.rotation.z = pitch;
+      grp.add(box(len, 0.5, 3.2, riprapMat, 0, -0.1, 0));
+      grp.add(box(len * 0.99, 0.35, 1.9, isDiv ? divWaterMat : drnWaterMat, 0, 0.12, 0));
+      g.add(grp);
+    }
+    const midPt = pts[Math.floor(pts.length / 2)];
+    const cTag = label(`${isDiv ? 'Diversion' : 'Drainage'} Ch. ${ch.id} (${Math.round(ch.length_m || 0)} m)`);
+    cTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 3.2));
+    g.add(cTag);
+  }
+
+  // Render Pressurized HDPE Water Transfer Pipes
+  const wPipeMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
+  for (const wp of layout.water_pipes || []) {
+    const pts = wp.points || [];
+    if (pts.length < 2) continue;
+    const elev = 0.9;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+      const p1 = toV(x1, y1, heightAt(x1, y1) + elev);
+      const p2 = toV(x2, y2, heightAt(x2, y2) + elev);
+      const seg = p2.clone().sub(p1);
+      const len = seg.length();
+      if (len < 0.2) continue;
+      const mid = p1.clone().add(p2).multiplyScalar(0.5);
+      const yaw = Math.atan2(-seg.z, seg.x);
+      const pitch = Math.asin(Math.max(-1, Math.min(1, seg.y / len)));
+      const grp = new THREE.Group();
+      grp.position.copy(mid);
+      grp.rotation.order = 'YXZ';
+      grp.rotation.y = yaw;
+      grp.rotation.z = pitch;
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, len, 10), wPipeMat);
+      cyl.rotation.z = Math.PI / 2;
+      grp.add(cyl);
+      g.add(grp);
+    }
+    const midPt = pts[Math.floor(pts.length / 2)];
+    const pTag = label(`Water Pipe ${wp.id} (${Math.round(wp.length_m || 0)} m)`);
+    pTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 3.2));
+    g.add(pTag);
+  }
+
+  // Render Centrifugal Pump Stations
+  const pumpBaseMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+  const pumpBodyMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
+  const pumpTopMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+  for (const pm of layout.pumps || []) {
+    const pz = heightAt(pm.x, pm.y);
+    const pg = new THREE.Group();
+    pg.position.copy(toV(pm.x, pm.y, pz));
+    pg.add(box(5.0, 0.8, 4.0, pumpBaseMat, 0, 0.4, 0));
+    pg.add(box(3.4, 2.2, 2.6, pumpBodyMat, -0.3, 1.9, 0));
+    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 2.2, 12), pumpTopMat);
+    motor.rotation.z = Math.PI / 2;
+    motor.position.set(1.2, 2.0, 0);
+    pg.add(motor);
+    const pmTag = label(`Pump ${pm.id} (${fmt(pm.capacity_m3_day)} m³/d)`);
+    pmTag.position.set(0, 5.2, 0);
+    pg.add(pmTag);
+    g.add(pg);
   }
 
   scene.add(g);
@@ -1551,6 +1670,19 @@ function pendingSummary(pending) {
   if (pending.type === 'pipeline') {
     return `Pending Slurry & Reclaim Pipe (${Math.round(pending.length_m || 0)} m, CAPEX $${fmt(pending.capex_usd || 0)})`;
   }
+  if (pending.type === 'water_pond') {
+    const [, , w, l] = pending.rect;
+    return `Pending ${pending.label || 'Water Pond'} (${w}×${l} m, ${fmt(pending.capacity_m3 || 0)} m³)`;
+  }
+  if (pending.type === 'channel') {
+    return `Pending ${pending.label || 'Channel'} (${Math.round(pending.length_m || 0)} m, CAPEX $${fmt(pending.capex_usd || 0)})`;
+  }
+  if (pending.type === 'water_pipe') {
+    return `Pending Water Pipe (${pending.source} → ${pending.dest}, ${Math.round(pending.length_m || 0)} m)`;
+  }
+  if (pending.type === 'pump') {
+    return `Pending Pump Station (${fmt(pending.capacity_m3_day || 3000)} m³/d, CAPEX $${fmt(pending.capex_usd || 0)})`;
+  }
   return `Pending ${pending.type || 'proposal'}`;
 }
 
@@ -1569,27 +1701,41 @@ function updatePending(pending) {
 
   const g = new THREE.Group();
   const lift = 0.8;
-  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile' || pending.type === 'paf_dump' || pending.type === 'topsoil' || pending.type === 'plant' || pending.type === 'tsf') && Array.isArray(pending.rect)) {
+  if ((pending.type === 'pit' || pending.type === 'dump' || pending.type === 'stockpile' || pending.type === 'paf_dump' || pending.type === 'topsoil' || pending.type === 'plant' || pending.type === 'tsf' || pending.type === 'water_pond') && Array.isArray(pending.rect)) {
     const [x, y, w, l] = pending.rect;
     const colour = pending.type === 'pit'
       ? 0xf2b632
       : (pending.type === 'stockpile' ? 0xffd54f
         : (pending.type === 'paf_dump' ? 0xc084fc
           : (pending.type === 'topsoil' ? 0x4ade80
-            : (pending.type === 'plant' ? 0x26c6da : (pending.type === 'tsf' ? 0x38bdf8 : 0xffffff)))));
+            : (pending.type === 'plant' ? 0x26c6da : (pending.type === 'tsf' || pending.type === 'water_pond' ? 0x38bdf8 : 0xffffff)))));
     const pts = [[x, y], [x + w, y], [x + w, y + l], [x, y + l], [x, y]]
       .map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
     g.add(dashedLine(pts, colour));
     const tag = label(pendingSummary(pending));
     tag.position.copy(toV(x + w / 2, y + l + 6, heightAt(x + w / 2, y + l) + 2.5));
     g.add(tag);
-  } else if ((pending.type === 'road' || pending.type === 'conveyor' || pending.type === 'pipeline') && Array.isArray(pending.points) && pending.points.length >= 2) {
+  } else if ((pending.type === 'road' || pending.type === 'conveyor' || pending.type === 'pipeline' || pending.type === 'channel' || pending.type === 'water_pipe') && Array.isArray(pending.points) && pending.points.length >= 2) {
     const pts = pending.points.map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
-    const col = pending.type === 'conveyor' ? 0xf59e0b : (pending.type === 'pipeline' ? 0x38bdf8 : 0xffe082);
+    const col = pending.type === 'conveyor'
+      ? 0xf59e0b
+      : (pending.type === 'pipeline' || pending.type === 'water_pipe' ? 0x38bdf8
+        : (pending.type === 'channel' ? 0x2dd4bf : 0xffe082));
     g.add(dashedLine(pts, col));
     const mid = pending.points[Math.floor(pending.points.length / 2)];
     const tag = label(pendingSummary(pending));
     tag.position.copy(toV(mid[0], mid[1], heightAt(mid[0], mid[1]) + 2.5));
+    g.add(tag);
+  } else if (pending.type === 'pump' && pending.x != null && pending.y != null) {
+    const pz = heightAt(pending.x, pending.y);
+    const marker = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.5, 2.5, 3.0, 14),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true }),
+    );
+    marker.position.copy(toV(pending.x, pending.y, pz + 1.5));
+    g.add(marker);
+    const tag = label(pendingSummary(pending));
+    tag.position.copy(toV(pending.x, pending.y, pz + 5.0));
     g.add(tag);
   }
   scene.add(g);
@@ -1840,6 +1986,259 @@ function clock(t) {
 let autoBlastPending = false;
 let dewaterPending = false;
 let ardTreatPending = false;
+let zeroDischargePending = false;
+
+// ------------------------------------------------ 3D pit lake & map inspector
+let lastPitLakeKey = '';
+function updatePitLakeVisual(s) {
+  const layout = S.lastLayout;
+  const pits = layout?.pits || [];
+  const depth = Number(s?.pit_water_depth_m ?? 0);
+  const elev = s?.pit_water_elevation_m;
+  const pit = pits[0];
+  const key = pit && depth > 0.05 && elev != null
+    ? `${pit.id}:${pit.rect.join(',')}:${Number(elev).toFixed(2)}:${depth.toFixed(2)}`
+    : 'none';
+  if (key === lastPitLakeKey) return;
+  lastPitLakeKey = key;
+  removeGroup(S.pitLakeGroup);
+  S.pitLakeGroup = null;
+  if (!pit || depth <= 0.05 || elev == null) return;
+  const [x, y, w, l] = pit.rect;
+  const inset = Math.min(w, l) * 0.14;
+  const pw = Math.max(4, w - 2 * inset);
+  const pl = Math.max(4, l - 2 * inset);
+  const g = new THREE.Group();
+  const lake = new THREE.Mesh(
+    new THREE.PlaneGeometry(pw, pl),
+    new THREE.MeshLambertMaterial({ color: 0x0284c7, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+  );
+  lake.rotation.x = -Math.PI / 2;
+  lake.position.copy(toV(x + w / 2, y + l / 2, Number(elev)));
+  g.add(lake);
+  const tag = label(`Pit Lake (${depth.toFixed(1)} m · ${fmt(s.pit_water_m3 ?? 0)} m³)`, 'label');
+  tag.position.copy(toV(x + w / 2, y + l / 2, Number(elev) + 2.5));
+  g.add(tag);
+  scene.add(g);
+  S.pitLakeGroup = g;
+}
+
+function ptToSegmentDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-9) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function ptToPolylineDist(px, py, pts) {
+  let best = Infinity;
+  for (let i = 0; i < (pts || []).length - 1; i++) {
+    const d = ptToSegmentDist(px, py, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function hitTestComponent(x, y) {
+  const layout = S.lastLayout;
+  if (!layout) return null;
+  // Point / small-footprint items first (pumps, drillholes)
+  for (const pm of (layout.pumps || [])) {
+    if (Math.hypot(x - pm.x, y - pm.y) <= 9) return { type: 'pump', id: pm.id, item: pm };
+  }
+  // Linear conveyance (within 6 m)
+  for (const p of (layout.water_pipes || [])) {
+    if (ptToPolylineDist(x, y, p.points) <= 6) return { type: 'water_pipe', id: p.id, item: p };
+  }
+  for (const ch of (layout.channels || [])) {
+    if (ptToPolylineDist(x, y, ch.points) <= 6) return { type: 'channel', id: ch.id, item: ch };
+  }
+  for (const c of (layout.conveyors || [])) {
+    if (ptToPolylineDist(x, y, c.points) <= 6) return { type: 'conveyor', id: c.id, item: c };
+  }
+  for (const pl of (layout.pipelines || [])) {
+    if (ptToPolylineDist(x, y, pl.points) <= 6) return { type: 'pipeline', id: pl.id, item: pl };
+  }
+  // Rectangular facilities
+  const inRect = (r) => r && x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+  for (const wp of (layout.water_ponds || [])) {
+    if (inRect(wp.rect)) return { type: 'water_pond', id: wp.id, item: wp };
+  }
+  for (const tsf of (layout.tsfs || [])) {
+    if (inRect(tsf.rect)) return { type: 'tsf', id: tsf.id, item: tsf };
+  }
+  for (const pl of (layout.plants || [])) {
+    if (inRect(pl.rect)) return { type: 'plant', id: pl.id, item: pl };
+  }
+  for (const d of (layout.dumps || [])) {
+    if (inRect(d.rect)) return { type: 'dump', id: d.id, item: d };
+  }
+  for (const pit of (layout.pits || [])) {
+    if (inRect(pit.rect)) return { type: 'pit', id: pit.id, item: pit };
+  }
+  // Haul roads last (so touching a dump/pit shows the facility)
+  for (const r of (layout.roads || [])) {
+    if (ptToPolylineDist(x, y, r.points) <= 6) return { type: 'road', id: r.id, item: r };
+  }
+  return null;
+}
+
+function resolveHitItem(ref) {
+  const layout = S.lastLayout;
+  if (!layout || !ref) return null;
+  const map = {
+    pit: layout.pits,
+    dump: layout.dumps,
+    plant: layout.plants,
+    tsf: layout.tsfs,
+    water_pond: layout.water_ponds,
+    channel: layout.channels,
+    water_pipe: layout.water_pipes,
+    pump: layout.pumps,
+    road: layout.roads,
+    conveyor: layout.conveyors,
+    pipeline: layout.pipelines,
+  };
+  const arr = map[ref.type] || [];
+  const item = arr.find((o) => o.id === ref.id);
+  return item ? { type: ref.type, id: ref.id, item } : null;
+}
+
+function describeComponent(hit) {
+  const s = S.lastStats || {};
+  const it = hit.item;
+  const rows = [];
+  let title = '';
+  if (hit.type === 'pit') {
+    title = `Pit ${it.id}`;
+    const [x, y, w, l] = it.rect;
+    rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m (${fmt(w * l)} m²)`]);
+    rows.push(['Bench / Depth', `Bench ${s.pit_bench ?? it.current_bench ?? 0}/${s.pit_benches ?? it.benches ?? 0} · ${Number(it.depth ?? 0).toFixed(0)} m`]);
+    rows.push(['Excavation', `${fmt((s.pit_progress ?? 0) * 100, 1)}% (${fmt(s.pit_removed_bank_m3 ?? 0)} bank m³)`]);
+    rows.push(['Slope / FoS', `${Number(it.overall_slope_deg ?? s.overall_slope_deg ?? 0).toFixed(1)}° · FoS ${Number(s.wall_fos ?? 2).toFixed(2)} (${String(s.stability_status ?? 'safe').toUpperCase()})`]);
+    const pw = Number(s.pit_water_m3 ?? 0);
+    const pwd = Number(s.pit_water_depth_m ?? 0);
+    rows.push(['Pit Water', pw > 0.5 ? `${fmt(pw)} m³ (depth ${pwd.toFixed(1)} m)` : 'Dry (0 m³)']);
+    rows.push(['Pre-strip', `Topsoil ${it.topsoil_stripped ? 'stripped' : 'pending'} · Free-dig ${fmt(s.free_dig_bank_m3 ?? 0)} m³`]);
+    rows.push(['Blasted Rock', `${fmt(s.blasted_in_place_m3 ?? 0)} bank m³`]);
+  } else if (hit.type === 'dump') {
+    const labelMap = {
+      topsoil: 'Topsoil Stockpile',
+      ore: 'Ore Stockpile',
+      waste: it.waste_class === 'paf' ? 'PAF Waste Dump' : 'NAF Waste Dump',
+    };
+    title = `${labelMap[it.kind] || 'Dump'} ${it.id}`;
+    const [x, y, w, l] = it.rect;
+    rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m (lift ${Number(it.lift_height ?? 10).toFixed(0)} m)`]);
+    if (it.kind === 'ore') {
+      rows.push(['Stockpiled Ore', `${fmt(s.ore_stockpile_t ?? s.ore_dumped_t ?? 0)} t`]);
+      rows.push(['Avg Grade', S.deposit === 'copper' ? `${fmt(s.ore_cu_pct ?? 0, 2)}% Cu` : (S.deposit === 'iron' ? `${fmt(s.ore_fe_pct ?? 0, 1)}% Fe` : `${fmt(s.ore_grade_gt ?? 0, 2)} g/t Au`)]);
+      rows.push(['Milled to Date', `${fmt(s.ore_processed_t ?? 0)} t`]);
+    } else if (it.kind === 'topsoil') {
+      rows.push(['Topsoil Stored', `${fmt(s.topsoil_stripped_t ?? 0)} t`]);
+    } else if (it.waste_class === 'paf') {
+      rows.push(['PAF Segregated', `${fmt(s.paf_waste_segregated_t ?? 0)} t`]);
+      rows.push(['ARD Protection', 'Engineered lined pad (90% lower ARD)']);
+    } else {
+      rows.push(['NAF Waste Dumped', `${fmt(s.naf_waste_t ?? s.waste_dumped_t ?? 0)} t`]);
+      if ((s.paf_waste_unsegregated_t ?? 0) > 1) {
+        rows.push(['Co-disposed PAF', `${fmt(s.paf_waste_unsegregated_t)} t (ARD risk)`]);
+      }
+    }
+    const rainMm = Number(s.rainfall_mm_day ?? 0);
+    const runoffM3d = (w * l) * (rainMm / 1000) * (it.kind === 'topsoil' ? 0.30 : 0.45);
+    rows.push(['Est. Runoff', `${fmt(runoffM3d, 1)} m³/day @ ${rainMm} mm/d`]);
+  } else if (hit.type === 'plant') {
+    title = `${it.route_label || 'Processing Plant'} ${it.id}`;
+    rows.push(['Status', String(s.plant_state || 'idle').replace(/_/g, ' ')]);
+    rows.push(['Capacity', `${fmt(it.throughput_tpd ?? 0)} t/day · Rec ${fmt((it.recovery ?? 0.9) * 100, 0)}%`]);
+    rows.push(['Ore Processed', `${fmt(s.ore_processed_t ?? 0)} t`]);
+    rows.push(['Gold / Metal', `${fmt(s.gold_recovered_oz ?? 0, 1)} oz Au`]);
+    rows.push(['Revenue', `$${fmt(s.revenue_usd ?? 0)}`]);
+  } else if (hit.type === 'tsf') {
+    title = `TSF ${it.id}`;
+    const [x, y, w, l] = it.rect;
+    rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m · Dam ${Number(it.dam_height_m ?? 15).toFixed(0)} m`]);
+    rows.push(['Tailings Solids', `${fmt(it.solids_t ?? s.tsf_solids_t ?? 0)} t`]);
+    rows.push(['Supernatant Pond', `${fmt(it.pond_m3 ?? s.tsf_pond_m3 ?? 0)} m³`]);
+    rows.push(['Freeboard', `${fmt(it.freeboard_m ?? s.tsf_freeboard_m ?? 0, 2)} m`]);
+    const evapMm = Number(s.evaporation_mm_day ?? 0);
+    const rainMm = Number(s.rainfall_mm_day ?? 0);
+    rows.push(['Climate Net', `Rain ${rainMm} / Evap ${evapMm} mm/d`]);
+  } else if (hit.type === 'water_pond') {
+    title = `${it.label || 'Water Pond'} ${it.id}`;
+    const [x, y, w, l] = it.rect;
+    rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m · Depth ${Number(it.depth_m ?? 4).toFixed(1)} m`]);
+    rows.push(['Stored Volume', `${fmt(it.volume_m3 ?? 0)} / ${fmt(it.usable_capacity_m3 ?? 0)} m³ (${fmt(it.fill_pct ?? 0, 1)}%)`]);
+    rows.push(['Water Depth / FB', `${Number(it.water_depth_m ?? 0).toFixed(2)} m · Freeboard ${Number(it.freeboard_m ?? 0).toFixed(2)} m`]);
+    rows.push(['Role', it.kind === 'evap_pond' ? 'Enhanced evaporation (1.35× pan rate)' : (it.kind === 'sediment_pond' ? 'TSS settling & mill reclaim' : 'Contact water storage & mill reclaim')]);
+  } else if (hit.type === 'channel') {
+    title = `${it.kind === 'diversion' ? 'Diversion Channel' : 'Drainage Channel'} ${it.id}`;
+    rows.push(['Length', `${fmt(it.length_m ?? 0)} m`]);
+    rows.push(['Design Capacity', `${fmt(it.capacity_m3_day ?? 15000)} m³/day`]);
+    rows.push(['Role', it.kind === 'diversion' ? 'Intercepts upgradient clean runoff (−50% pad runoff)' : 'Gravity contact-water conveyance to ponds']);
+  } else if (hit.type === 'water_pipe') {
+    title = `Water Pipe ${it.id}`;
+    rows.push(['Length', `${fmt(it.length_m ?? 0)} m · Ø${it.diameter_mm ?? 300} mm HDPE`]);
+    rows.push(['Capacity', `${fmt(it.capacity_m3_day ?? 3000)} m³/day`]);
+    rows.push(['Route', `${it.from_node || 'source'} → ${it.to_node || 'destination'}`]);
+    rows.push(['Total Pumped', `${fmt(s.pump_transfer_m3 ?? 0)} m³`]);
+  } else if (hit.type === 'pump') {
+    title = `Pump Station ${it.id}`;
+    rows.push(['Location', `x ${Number(it.x).toFixed(0)} m, y ${Number(it.y).toFixed(0)} m`]);
+    rows.push(['Capacity', `${fmt(it.capacity_m3_day ?? 3000)} m³/day`]);
+    rows.push(['Role', 'Boosts pit dewatering & water pipe transfers']);
+  } else if (hit.type === 'road') {
+    title = `Haul Road ${it.id}`;
+    rows.push(['Length', `${fmt(it.length_m ?? 0)} m · Width ${Number(it.width ?? 14).toFixed(0)} m`]);
+    rows.push(['Active Fleet', `${s.trucks ?? 0} trucks`]);
+  } else if (hit.type === 'conveyor') {
+    title = `Ore Conveyor ${it.id}`;
+    rows.push(['Length', `${fmt(it.length_m ?? 0)} m`]);
+    rows.push(['Status', S.plantRunning ? 'Running (feeding mill)' : 'Standby']);
+  } else if (hit.type === 'pipeline') {
+    title = `Slurry & Reclaim Pipeline ${it.id}`;
+    rows.push(['Length', `${fmt(it.length_m ?? 0)} m`]);
+    rows.push(['Reclaim Water', `${fmt(s.reclaim_water_m3 ?? 0)} m³`]);
+  }
+  return { title, rows };
+}
+
+function renderInspector(hit, pinned = false) {
+  const card = $('map-inspector');
+  if (!card) return;
+  if (!hit) {
+    card.hidden = true;
+    card.classList.remove('pinned');
+    return;
+  }
+  const info = describeComponent(hit);
+  if ($('insp-title')) $('insp-title').textContent = pinned ? `${info.title} (pinned)` : info.title;
+  const body = $('insp-rows');
+  if (body) {
+    body.innerHTML = info.rows
+      .map(([k, v]) => `<div><span class="ik">${k}</span><span class="iv">${v}</span></div>`)
+      .join('');
+  }
+  card.classList.toggle('pinned', pinned);
+  card.hidden = false;
+}
+
+function refreshPinnedInspector() {
+  if (!S.pinnedInspect) return;
+  const resolved = resolveHitItem(S.pinnedInspect);
+  if (resolved) renderInspector(resolved, true);
+  else {
+    S.pinnedInspect = null;
+    renderInspector(null, false);
+  }
+}
+
+$('btn-insp-close')?.addEventListener('click', () => {
+  S.pinnedInspect = null;
+  renderInspector(null, false);
+});
 
 function stateLabel(st) {
   return String(st || '').replace(/_/g, ' ');
@@ -2008,6 +2407,7 @@ function updateHud(state) {
     capEl.title = `Plant ${fmtUsd(s.plant_capex_usd ?? 0)} · TSF ${fmtUsd(s.tsf_capex_usd ?? 0)} · ` +
       `PAF ${fmtUsd(s.paf_capex_usd ?? 0)} · Roads ${fmtUsd(s.road_capex_usd ?? 0)} · ` +
       `Conveyors ${fmtUsd(s.conveyor_capex_usd ?? 0)} · Pipelines ${fmtUsd(s.pipeline_capex_usd ?? 0)} · ` +
+      `Water Infra ${fmtUsd(s.water_infra_capex_usd ?? 0)} · ` +
       `Equipment ${fmtUsd(s.equipment_capex_usd ?? 0)}`;
   }
   const exCnt = Number(s.excavators ?? 1);
@@ -2062,10 +2462,38 @@ function updateHud(state) {
   $('s-tsf-solids').textContent = `${fmt(s.tsf_solids_t ?? 0)} t`;
   $('s-tsf-pond').textContent = `${fmt(s.tsf_pond_m3 ?? 0)} m³`;
   $('s-tsf-fb').textContent = s.tsf_freeboard_m != null ? `${fmt(s.tsf_freeboard_m, 1)} m` : '–';
+  if ($('s-wponds')) $('s-wponds').textContent = `${fmt(s.water_ponds_m3 ?? 0)} m³`;
+  if ($('s-runoff-in')) $('s-runoff-in').textContent = `${fmt(s.runoff_in_m3 ?? 0)} m³`;
+  if ($('s-diverted')) $('s-diverted').textContent = `${fmt(s.diverted_runoff_m3 ?? 0)} m³`;
+  if ($('s-evap-out')) $('s-evap-out').textContent = `${fmt(s.evaporation_m3 ?? 0)} m³`;
+  if ($('s-convey-flow')) $('s-convey-flow').textContent = `${fmt((s.channel_flow_m3 ?? 0) + (s.pump_transfer_m3 ?? 0))} m³`;
   $('s-reclaim').textContent = `${fmt(s.reclaim_water_m3 ?? 0)} m³`;
   $('s-makeup').textContent = `${fmt(s.makeup_water_m3 ?? 0)} m³`;
-  $('s-pit-water').textContent = `${fmt(s.pit_water_m3 ?? 0)} m³`;
+  const pwEl = $('s-pit-water');
+  const pwVol = Number(s.pit_water_m3 ?? 0);
+  const pwDepth = Number(s.pit_water_depth_m ?? 0);
+  pwEl.textContent = pwDepth > 0.05 ? `${fmt(pwVol)} m³ (${pwDepth.toFixed(1)} m)` : `${fmt(pwVol)} m³`;
+  pwEl.classList.toggle('warn', pwDepth >= 0.5 && pwDepth < 3.0);
+  pwEl.classList.toggle('neg', pwDepth >= 3.0);
+  if ($('s-pit-overflow')) {
+    const ov = Number(s.overflow_to_pit_m3 ?? 0);
+    $('s-pit-overflow').textContent = `${fmt(ov)} m³`;
+    $('s-pit-overflow').classList.toggle('warn', ov > 10);
+  }
   $('s-river').textContent = `${fmt(s.river_discharge_m3 ?? 0)} m³`;
+  if ($('inp-rain') && document.activeElement !== $('inp-rain') && typeof s.rainfall_mm_day === 'number') {
+    $('inp-rain').value = String(s.rainfall_mm_day);
+  }
+  if ($('inp-evap') && document.activeElement !== $('inp-evap') && typeof s.evaporation_mm_day === 'number') {
+    $('inp-evap').value = String(s.evaporation_mm_day);
+  }
+  const chkZd = $('chk-zero-discharge');
+  if (chkZd && !zeroDischargePending && typeof s.zero_discharge === 'boolean') {
+    chkZd.checked = s.zero_discharge;
+  }
+  S.lastStats = s;
+  updatePitLakeVisual(s);
+  if (S.pinnedInspect) refreshPinnedInspector();
   $('s-naf-waste').textContent = `${fmt(s.naf_waste_t ?? 0)} t`;
   $('s-paf-seg').textContent = `${fmt(s.paf_waste_segregated_t ?? 0)} t`;
   $('s-paf-unseg').textContent = `${fmt(s.paf_waste_unsegregated_t ?? 0)} t`;
@@ -2345,6 +2773,33 @@ $('chk-ard-treat')?.addEventListener('change', async (e) => {
     ardTreatPending = false;
   }
 });
+$('chk-zero-discharge')?.addEventListener('change', async (e) => {
+  zeroDischargePending = true;
+  try {
+    await callTool('set_climate', { zero_discharge: Boolean(e.target.checked) });
+  } finally {
+    zeroDischargePending = false;
+  }
+});
+const CLIMATE_PRESETS = {
+  arid: { rain: 0.5, evap: 7.0 },
+  semiarid: { rain: 1.5, evap: 5.0 },
+  temperate: { rain: 3.5, evap: 3.0 },
+  monsoon: { rain: 12.0, evap: 3.5 },
+  storm: { rain: 45.0, evap: 2.0 },
+};
+$('sel-climate')?.addEventListener('change', async (e) => {
+  const p = CLIMATE_PRESETS[e.target.value];
+  if (!p) return;
+  if ($('inp-rain')) $('inp-rain').value = String(p.rain);
+  if ($('inp-evap')) $('inp-evap').value = String(p.evap);
+  await callTool('set_climate', { rainfall_mm_day: p.rain, evaporation_mm_day: p.evap });
+});
+$('btn-climate-set')?.addEventListener('click', async () => {
+  const rain = Math.max(0, Number($('inp-rain')?.value ?? 1.5));
+  const evap = Math.max(0, Number($('inp-evap')?.value ?? 5.0));
+  await callTool('set_climate', { rainfall_mm_day: rain, evaporation_mm_day: evap });
+});
 $('btn-reset').addEventListener('click', () => command('reset'));
 $('btn-truck-plus')?.addEventListener('click', () => callTool('buy_equipment', { kind: 'truck', count: 1 }));
 $('btn-truck-minus')?.addEventListener('click', () => {
@@ -2427,9 +2882,9 @@ $('btn-clear-clicks').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------- graphical map toolbar
-const RECT_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'drill_grid', 'blast_strip']);
-const POLYLINE_TOOLS = new Set(['road', 'conveyor', 'pipeline']);
-const SINGLE_BUILD_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'road', 'conveyor', 'pipeline']);
+const RECT_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'water_pond', 'drill_grid', 'blast_strip']);
+const POLYLINE_TOOLS = new Set(['road', 'conveyor', 'pipeline', 'diversion', 'drainage', 'water_pipe']);
+const SINGLE_BUILD_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'water_pond', 'road', 'conveyor', 'pipeline', 'diversion', 'drainage', 'water_pipe', 'pump']);
 const TOOL_TITLES = {
   orbit: 'Orbit',
   drill: 'Drill Hole',
@@ -2444,6 +2899,11 @@ const TOOL_TITLES = {
   road: 'Haul Road',
   conveyor: 'Ore Conveyor',
   pipeline: 'Slurry & Reclaim Pipe',
+  water_pond: 'Water Pond',
+  diversion: 'Diversion Channel',
+  drainage: 'Drainage Channel',
+  water_pipe: 'Water Pipe',
+  pump: 'Pump Station',
   blast_strip: 'Blast Strip',
   assign: 'Assign & Cutoff',
 };
@@ -2461,6 +2921,11 @@ const TOOL_HINTS = {
   road: 'Click waypoints on the map for a haul road; double-click or press Enter to propose.',
   conveyor: 'Click waypoints from an Ore Stockpile to a Plant (or click Auto-route link) to feed crushed ore to the mill.',
   pipeline: 'Click waypoints from a Plant to a TSF (or click Auto-route link) to carry tailings slurry out & reclaim water back.',
+  water_pond: 'Left-drag a rectangle to propose a Contact Water Pond, Sediment Pond, or Evaporation Pond.',
+  diversion: 'Click waypoints upgradient of pads/pit for a clean-water Diversion Channel (−50% site runoff). Double-click or Enter to propose.',
+  drainage: 'Click waypoints from waste dumps/pads to a Water Pond for a gravity Drainage Channel. Double-click or Enter to propose.',
+  water_pipe: 'Click waypoints between Pit, Water Ponds, or TSF for a pressurized HDPE Water Pipe. Double-click or Enter to propose.',
+  pump: 'Click on the map near the pit or a pond to place a dewatering / booster Pump Station.',
   blast_strip: 'Left-drag a rectangle inside a pit to blast a strip on its current bench.',
   assign: 'Choose a pit, waste dump, optional ore stockpile, and optional PAF dump.',
 };
@@ -2472,6 +2937,13 @@ const TOOL_COLORS = {
   stockpile: 0xffd54f,
   plant: 0x26c6da,
   tsf: 0x38bdf8,
+  water_pond: 0x0ea5e9,
+  diversion: 0x34d399,
+  drainage: 0x38bdf8,
+  water_pipe: 0x0284c7,
+  pump: 0xfb923c,
+  conveyor: 0xf59e0b,
+  pipeline: 0x22d3ee,
   drill_grid: 0x4fc3f7,
   blast_strip: 0xff7043,
   road: 0xffe082,
@@ -2595,10 +3067,12 @@ function drawRoadDraft() {
   if (!S.roadDraft.length || !S.heights) return;
   const g = new THREE.Group();
   const lift = 1.0;
-  const hoverSnapped = S.hoverPt ? snapOutsidePitRim(S.hoverPt.x, S.hoverPt.y) : null;
+  const hoverSnapped = S.hoverPt
+    ? (S.tool === 'road' ? snapOutsidePitRim(S.hoverPt.x, S.hoverPt.y) : [S.hoverPt.x, S.hoverPt.y])
+    : null;
   const allPts = hoverSnapped ? [...S.roadDraft, hoverSnapped] : S.roadDraft;
-  const crossedPit = allPts.length >= 2 ? findCrossedPit(allPts) : null;
-  const lineColour = crossedPit != null ? 0xf87171 : TOOL_COLORS.road;
+  const crossedPit = (S.tool === 'road' && allPts.length >= 2) ? findCrossedPit(allPts) : null;
+  const lineColour = crossedPit != null ? 0xf87171 : (TOOL_COLORS[S.tool] || TOOL_COLORS.road);
   if (allPts.length >= 2) {
     const vecs = allPts.map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
     g.add(dashedLine(vecs, lineColour));
@@ -2615,9 +3089,10 @@ function drawRoadDraft() {
     g.add(dot);
   }
   const last = S.roadDraft[S.roadDraft.length - 1];
+  const toolCaption = TOOL_TITLES[S.tool] || 'Road';
   const caption = crossedPit != null
     ? `Crosses Pit ${crossedPit} — add a waypoint around the pit rim`
-    : `Road: ${S.roadDraft.length} pts (${totalLen.toFixed(0)} m) — Finish / Enter / dbl-click`;
+    : `${toolCaption}: ${S.roadDraft.length} pts (${totalLen.toFixed(0)} m) — Finish / Enter / dbl-click`;
   const tag = label(caption, 'label label-click');
   tag.position.copy(toV(last[0], last[1], heightAt(last[0], last[1]) + 5));
   g.add(tag);
@@ -2716,6 +3191,10 @@ function setTool(name) {
   S.tool = name;
   clearDragPreview();
   clearRoadDraft();
+  if (name !== 'orbit') {
+    S.pinnedInspect = null;
+    renderInspector(null, false);
+  }
   const isDraw = name !== 'orbit' && name !== 'assign';
   document.body.classList.toggle('draw-mode', isDraw);
   controls.enableRotate = !isDraw;
@@ -2768,10 +3247,18 @@ async function finishRoadDraft() {
     return;
   }
   const pts = S.roadDraft.map(([x, y]) => [Number(x.toFixed(1)), Number(y.toFixed(1))]);
-  const toolName = S.tool === 'conveyor'
-    ? 'propose_conveyor'
-    : (S.tool === 'pipeline' ? 'propose_pipeline' : 'propose_haul_road');
-  const r = await callTool(toolName, { points: pts });
+  let r;
+  if (S.tool === 'conveyor') {
+    r = await callTool('propose_conveyor', { points: pts });
+  } else if (S.tool === 'pipeline') {
+    r = await callTool('propose_pipeline', { points: pts });
+  } else if (S.tool === 'diversion' || S.tool === 'drainage') {
+    r = await callTool('propose_channel', { points: pts, kind: S.tool });
+  } else if (S.tool === 'water_pipe') {
+    r = await callTool('propose_water_pipe', { points: pts });
+  } else {
+    r = await callTool('propose_haul_road', { points: pts });
+  }
   if (r.ok) clearRoadDraft();
 }
 
@@ -2824,6 +3311,11 @@ $('opt-plant-route')?.addEventListener('change', (e) => {
   if (d) {
     if ($('opt-plant-tpd')) $('opt-plant-tpd').value = String(d.tpd);
     if ($('opt-plant-rec')) $('opt-plant-rec').value = String(d.rec);
+  }
+});
+$('opt-pond-kind')?.addEventListener('change', (e) => {
+  if ($('opt-pond-depth')) {
+    $('opt-pond-depth').value = e.target.value === 'evap_pond' ? '2.5' : '4';
   }
 });
 $('btn-assign-go')?.addEventListener('click', async () => {
@@ -2943,6 +3435,9 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     drawDragRect(S.dragStart, p);
   } else if (POLYLINE_TOOLS.has(S.tool) && S.roadDraft.length) {
     drawRoadDraft();
+  } else if (S.tool === 'orbit' && !S.pinnedInspect) {
+    const hit = p ? hitTestComponent(p.x, p.y) : null;
+    renderInspector(hit, false);
   }
 });
 let downAt = null;
@@ -3003,6 +3498,12 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
         x, y, width, length,
         dam_height_m: Number($('opt-tsf-dam').value || 15),
       });
+    } else if (S.tool === 'water_pond') {
+      await callTool('propose_water_pond', {
+        x, y, width, length,
+        kind: $('opt-pond-kind')?.value || 'contact_pond',
+        depth_m: Number($('opt-pond-depth')?.value || 4),
+      });
     } else if (S.tool === 'drill_grid') {
       await callTool('drill_grid', {
         x, y, width, length,
@@ -3028,6 +3529,15 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
     return;
   }
 
+  if (S.tool === 'pump') {
+    await callTool('propose_pump', {
+      x: Number(p.x.toFixed(1)),
+      y: Number(p.y.toFixed(1)),
+      capacity_m3_day: Number($('opt-pump-cap')?.value || 3000),
+    });
+    return;
+  }
+
   if (POLYLINE_TOOLS.has(S.tool)) {
     const [rx, ry] = S.tool === 'road' ? snapOutsidePitRim(p.x, p.y) : [p.x, p.y];
     const prev = S.roadDraft[S.roadDraft.length - 1];
@@ -3038,7 +3548,25 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
     return;
   }
 
-  // Default Orbit / Assign mode: drop numbered P1-P10 marker
+  // Orbit mode: clicking a built component pins/unpins its live inspector card
+  if (S.tool === 'orbit') {
+    const hit = hitTestComponent(p.x, p.y);
+    if (hit) {
+      if (S.pinnedInspect && S.pinnedInspect.type === hit.type && S.pinnedInspect.id === hit.id) {
+        S.pinnedInspect = null;
+        renderInspector(hit, false);
+      } else {
+        S.pinnedInspect = { type: hit.type, id: hit.id };
+        renderInspector(hit, true);
+      }
+      return;
+    } else if (S.pinnedInspect) {
+      S.pinnedInspect = null;
+      renderInspector(null, false);
+    }
+  }
+
+  // Default Orbit / Assign mode on empty ground: drop numbered P1-P10 marker
   try {
     const r = await post('/api/click', { x: Number(p.x.toFixed(1)), y: Number(p.y.toFixed(1)) });
     updateClicks(r.clicks);
@@ -3062,6 +3590,9 @@ async function loadFull() {
   S.drillholesKey = '';
   S.clicksKey = '';
   S.pendingKey = '';
+  lastPitLakeKey = '';
+  S.pinnedInspect = null;
+  renderInspector(null, false);
   if (full.stats && typeof full.stats.cutoff_grade_gt === 'number') {
     S.cutoffGrade = full.stats.cutoff_grade_gt;
   }

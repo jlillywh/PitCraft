@@ -198,6 +198,12 @@
       <button class="tool-btn" data-tool="pipeline" type="button" title="Connect a Processing Plant to a TSF with a twin Slurry &amp; Reclaim Pipeline">Slurry Pipe</button>
       <button class="tool-btn" data-tool="blast_strip" type="button" title="Drag a box inside a pit to blast a strip">Blast Strip</button>
       <button class="tool-btn" data-tool="assign" type="button" title="Assign excavator and set ore cutoff grade">Assign &amp; Cutoff</button>
+      <div class="tool-cat">Water Conveyance</div>
+      <button class="tool-btn tool-water" data-tool="water_pond" type="button" title="Drag a rectangle to build a Contact Water, Sediment, or Evaporation Pond">Water Pond</button>
+      <button class="tool-btn tool-water" data-tool="diversion" type="button" title="Draw an upgradient Diversion Channel to intercept clean runoff around the mine">Diversion Ch.</button>
+      <button class="tool-btn tool-water" data-tool="drainage" type="button" title="Draw a gravity Drainage Channel from pads/ponds into a pond or TSF">Drainage Ch.</button>
+      <button class="tool-btn tool-water" data-tool="water_pipe" type="button" title="Draw a pressurized HDPE Water Pipe between Pit, Water Ponds, and TSF">Water Pipe</button>
+      <button class="tool-btn tool-water" data-tool="pump" type="button" title="Click on a Pit, Water Pond, TSF, or Water Pipe to place a Pump Station">Pump Station</button>
     </div>
   </aside>
 
@@ -242,7 +248,20 @@
       <div class="opt-group" data-for="tsf" hidden>
         <label>Dam height (m) <input id="opt-tsf-dam" type="number" value="15" min="3" max="60" step="1"></label>
       </div>
-      <div class="opt-group" data-for="road conveyor pipeline" hidden>
+      <div class="opt-group" data-for="water_pond" hidden>
+        <label>Type
+          <select id="opt-pond-kind">
+            <option value="contact_pond" selected>Contact Water</option>
+            <option value="sediment_pond">Sediment Pond</option>
+            <option value="evap_pond">Evaporation Pond</option>
+          </select>
+        </label>
+        <label>Depth (m) <input id="opt-pond-depth" type="number" value="6" min="2" max="20" step="1"></label>
+      </div>
+      <div class="opt-group" data-for="pump" hidden>
+        <label>Rate (m³/d) <input id="opt-pump-cap" type="number" value="3000" min="200" max="30000" step="500"></label>
+      </div>
+      <div class="opt-group" data-for="road conveyor pipeline diversion drainage water_pipe" hidden>
         <div class="muted" id="road-pts-count">0 waypoints</div>
         <div class="opt-actions">
           <button id="btn-road-finish" type="button">Finish</button>
@@ -404,14 +423,38 @@
         </dl>
       </details>
       <details open class="stats-sec">
-        <summary>Water &amp; Tailings</summary>
+        <summary>Water &amp; Environment</summary>
+        <div id="climate-box">
+          <div class="clim-row">
+            <label>Climate
+              <select id="sel-climate" title="Quick site climate / storm presets">
+                <option value="temperate" selected>Temperate (2.5 / 4.5)</option>
+                <option value="arid">Arid (0.5 / 8.0)</option>
+                <option value="wet">Wet / Monsoon (12 / 3.0)</option>
+                <option value="storm">Storm Event! (45 / 2.0)</option>
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+          </div>
+          <div class="clim-inputs">
+            <label title="Site precipitation (mm/day)">Rain <input id="inp-rain" type="number" value="2.5" min="0" max="500" step="0.5"></label>
+            <label title="Open-water pan evaporation (mm/day)">Evap <input id="inp-evap" type="number" value="4.5" min="0" max="100" step="0.5"></label>
+            <button id="btn-climate-set" type="button">Set</button>
+          </div>
+        </div>
         <dl>
           <dt>TSF solids</dt><dd id="s-tsf-solids">0 t</dd>
           <dt>TSF pond</dt><dd id="s-tsf-pond">0 m³</dd>
           <dt>Freeboard</dt><dd id="s-tsf-fb">–</dd>
+          <dt>Water ponds</dt><dd id="s-wponds">0 m³</dd>
+          <dt>Surface runoff</dt><dd id="s-runoff-in">0 m³</dd>
+          <dt>Diverted runoff</dt><dd id="s-diverted">0 m³</dd>
+          <dt>Evaporation</dt><dd id="s-evap-out">0 m³</dd>
+          <dt>Conveyed flow</dt><dd id="s-convey-flow">0 m³</dd>
           <dt>Reclaim water</dt><dd id="s-reclaim">0 m³</dd>
           <dt>Make-up water</dt><dd id="s-makeup">0 m³</dd>
           <dt>Pit water</dt><dd id="s-pit-water">0 m³</dd>
+          <dt>Overflow → pit</dt><dd id="s-pit-overflow">0 m³</dd>
           <dt>River discharge</dt><dd id="s-river">0 m³</dd>
           <dt>NAF waste</dt><dd id="s-naf-waste">0 t</dd>
           <dt>PAF segregated</dt><dd id="s-paf-seg">0 t</dd>
@@ -421,6 +464,7 @@
           <dt>Untreated ARD</dt><dd id="s-ard-untreat">0 kg</dd>
           <dt>Water err</dt><dd id="s-w-err">0 m³</dd>
         </dl>
+        <label class="toggle stats-toggle" title="Contain all site surface runoff &amp; excess water on site (routes to mine pit if no pond space)"><input id="chk-zero-discharge" type="checkbox" checked> Zero discharge</label>
         <label class="toggle stats-toggle"><input id="chk-dewater" type="checkbox" checked> Pit dewatering</label>
         <label class="toggle stats-toggle"><input id="chk-ard-treat" type="checkbox" checked> ARD lime treatment</label>
       </details>
@@ -459,6 +503,14 @@
       </form>
     </div>
   </section>
+
+  <div id="map-inspector" class="panel" hidden role="status" aria-live="polite">
+    <div class="insp-head">
+      <strong id="insp-title">Component</strong>
+      <button id="btn-insp-close" type="button" title="Unpin inspector" hidden>×</button>
+    </div>
+    <dl id="insp-rows"></dl>
+  </div>
 
   <script type="module" src="{% static 'web/js/app.js' %}"></script>
 </body>

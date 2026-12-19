@@ -1,11 +1,11 @@
-"""Tailings Storage Facility (TSF) and site-wide water & solids balance (Phase 6).
+"""Tailings Storage Facility (TSF), water management ponds, and site-wide water & solids balance.
 
 Every water and solids flow is accounted for so both balances close identically:
 
     Water (m3):
-        (makeup + rainfall + groundwater)
+        (makeup + rainfall + groundwater + runoff_in)
         - (evaporation + seepage + entrained_pore_water + river_discharge)
-        == tsf_pond_m3 + pit_water_m3
+        == tsf_pond_m3 + pit_water_m3 + water_ponds_m3
 
     Tailings solids (t):
         plant_tailings_solids_t == tsf_solids_t + uncontained_tailings_t
@@ -16,6 +16,123 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .terrain import EPS, Terrain
+
+WATER_POND_KINDS: dict[str, dict] = {
+    "contact_pond": {
+        "label": "Contact Water Pond",
+        "evap_factor": 1.0,
+        "default_depth_m": 6.0,
+        "min_freeboard_m": 1.0,
+        "seepage_m3_day": 0.0,
+    },
+    "sediment_pond": {
+        "label": "Sediment Pond",
+        "evap_factor": 1.0,
+        "default_depth_m": 4.0,
+        "min_freeboard_m": 0.8,
+        "seepage_m3_day": 2.0,
+    },
+    "evap_pond": {
+        "label": "Evaporation Pond",
+        "evap_factor": 1.35,
+        "default_depth_m": 3.0,
+        "min_freeboard_m": 0.5,
+        "seepage_m3_day": 0.0,
+    },
+}
+
+
+class WaterPond:
+    """Engineered water management basin (Contact Water Pond, Sediment Pond, or Evaporation Pond)."""
+
+    def __init__(
+        self,
+        terrain: Terrain,
+        x: float,
+        y: float,
+        width: float,
+        length: float,
+        kind: str = "contact_pond",
+        depth_m: float | None = None,
+        min_freeboard_m: float | None = None,
+    ):
+        k = str(kind or "contact_pond").strip().lower()
+        if k not in WATER_POND_KINDS:
+            raise ValueError(f"Unknown water pond kind {kind!r}. Choose from: {', '.join(WATER_POND_KINDS)}")
+        spec = WATER_POND_KINDS[k]
+        self.terrain = terrain
+        self.rect = (float(x), float(y), float(width), float(length))
+        self.kind = k
+        self.depth_m = float(spec["default_depth_m"] if depth_m is None else depth_m)
+        self.min_freeboard_m = float(spec["min_freeboard_m"] if min_freeboard_m is None else min_freeboard_m)
+        if self.depth_m <= 0.0:
+            raise ValueError("Pond depth_m must be positive")
+        if not (0.0 <= self.min_freeboard_m < self.depth_m):
+            raise ValueError("Pond min_freeboard_m must be non-negative and less than depth_m")
+
+        cells = terrain.cells_in_rect(x, y, width, length)
+        if cells.size == 0:
+            raise ValueError("Water pond footprint is outside the terrain")
+        self.cells = cells
+        self.base_elevation_m = float(terrain.flat[cells].mean())
+        self.volume_m3 = 0.0
+
+    @property
+    def spec(self) -> dict:
+        return WATER_POND_KINDS[self.kind]
+
+    @property
+    def area_m2(self) -> float:
+        return float(self.cells.size * self.terrain.cell_area)
+
+    @property
+    def crest_elevation_m(self) -> float:
+        return self.base_elevation_m + self.depth_m
+
+    @property
+    def usable_capacity_m3(self) -> float:
+        return max(0.0, self.depth_m - self.min_freeboard_m) * self.area_m2
+
+    @property
+    def capacity_m3(self) -> float:
+        return self.depth_m * self.area_m2
+
+    @property
+    def water_depth_m(self) -> float:
+        return self.volume_m3 / self.area_m2 if self.area_m2 > EPS else 0.0
+
+    @property
+    def water_elevation_m(self) -> float:
+        return self.base_elevation_m + self.water_depth_m
+
+    @property
+    def freeboard_m(self) -> float:
+        return self.crest_elevation_m - self.water_elevation_m
+
+    @property
+    def fill_pct(self) -> float:
+        cap = self.usable_capacity_m3
+        return min(100.0, (self.volume_m3 / cap) * 100.0) if cap > EPS else 0.0
+
+    def to_dict(self, pond_id: int) -> dict:
+        return {
+            "id": pond_id,
+            "kind": self.kind,
+            "label": self.spec["label"],
+            "rect": list(self.rect),
+            "depth_m": round(self.depth_m, 2),
+            "min_freeboard_m": round(self.min_freeboard_m, 2),
+            "base_elevation_m": round(self.base_elevation_m, 2),
+            "crest_elevation_m": round(self.crest_elevation_m, 2),
+            "area_m2": round(self.area_m2, 1),
+            "capacity_m3": round(self.usable_capacity_m3, 1),
+            "volume_m3": round(self.volume_m3, 1),
+            "water_depth_m": round(self.water_depth_m, 2),
+            "water_elevation_m": round(self.water_elevation_m, 2),
+            "freeboard_m": round(self.freeboard_m, 2),
+            "fill_pct": round(self.fill_pct, 1),
+            "evap_factor": float(self.spec["evap_factor"]),
+        }
 
 
 class TailingsFacility:
@@ -121,6 +238,8 @@ class WaterBalance:
     makeup_m3: float = 0.0
     rainfall_m3: float = 0.0
     groundwater_m3: float = 0.0
+    runoff_in_m3: float = 0.0
+    diverted_runoff_m3: float = 0.0
     # External water outflows (m3)
     evaporation_m3: float = 0.0
     seepage_m3: float = 0.0
@@ -129,6 +248,9 @@ class WaterBalance:
     # Internal transfers (m3; cancel across the site boundary)
     reclaim_m3: float = 0.0
     dewater_to_tsf_m3: float = 0.0
+    channel_flow_m3: float = 0.0
+    pump_transfer_m3: float = 0.0
+    overflow_to_pit_m3: float = 0.0
     # Pit sump water storage (m3)
     pit_water_m3: float = 0.0
     # Uncontained tailings solids if plant runs without a TSF (t)
@@ -148,10 +270,11 @@ class WaterBalance:
         tsf_solids_t: float,
         plant_tailings_t: float,
         waste_dumped_t: float = 0.0,
+        water_ponds_m3: float = 0.0,
     ) -> dict:
-        inflows = self.makeup_m3 + self.rainfall_m3 + self.groundwater_m3
+        inflows = self.makeup_m3 + self.rainfall_m3 + self.groundwater_m3 + self.runoff_in_m3
         outflows = self.evaporation_m3 + self.seepage_m3 + self.entrained_m3 + self.river_discharge_m3
-        storage = float(tsf_pond_m3) + self.pit_water_m3
+        storage = float(tsf_pond_m3) + self.pit_water_m3 + float(water_ponds_m3)
         water_err = (inflows - outflows) - storage
         solids_err = float(plant_tailings_t) - (float(tsf_solids_t) + self.uncontained_tailings_t)
         waste_split_err = float(waste_dumped_t) - (
@@ -163,6 +286,8 @@ class WaterBalance:
             "makeup_m3": self.makeup_m3,
             "rainfall_m3": self.rainfall_m3,
             "groundwater_m3": self.groundwater_m3,
+            "runoff_in_m3": self.runoff_in_m3,
+            "diverted_runoff_m3": self.diverted_runoff_m3,
             "outflows_m3": outflows,
             "evaporation_m3": self.evaporation_m3,
             "seepage_m3": self.seepage_m3,
@@ -170,7 +295,11 @@ class WaterBalance:
             "river_discharge_m3": self.river_discharge_m3,
             "reclaim_m3": self.reclaim_m3,
             "dewater_to_tsf_m3": self.dewater_to_tsf_m3,
+            "channel_flow_m3": self.channel_flow_m3,
+            "pump_transfer_m3": self.pump_transfer_m3,
+            "overflow_to_pit_m3": self.overflow_to_pit_m3,
             "tsf_pond_m3": float(tsf_pond_m3),
+            "water_ponds_m3": float(water_ponds_m3),
             "pit_water_m3": self.pit_water_m3,
             "storage_m3": storage,
             "water_balance_error_m3": water_err,

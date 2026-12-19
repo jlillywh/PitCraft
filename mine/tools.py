@@ -16,16 +16,20 @@ from .geotech import evaluate_pit_stability
 from .plant import (
     PROCESSING_ROUTES,
     ProcessingPlant,
+    estimate_channel_capex_usd,
     estimate_conveyor_capex_usd,
     estimate_paf_dump_capex_usd,
     estimate_pipeline_capex_usd,
     estimate_plant_capex_usd,
+    estimate_pump_capex_usd,
     estimate_road_capex_usd,
     estimate_tsf_capex_usd,
+    estimate_water_pipe_capex_usd,
+    estimate_water_pond_capex_usd,
 )
 from .roads import RoadNetwork
 from .terrain import Dump, Pit
-from .water import TailingsFacility
+from .water import WATER_POND_KINDS, TailingsFacility, WaterPond
 from .world import World
 
 MIN_SIDE_M = 10.0
@@ -133,6 +137,9 @@ def _check_footprint_free(world: World, rect: tuple[float, float, float, float],
     for tid, tsf in layout.tsfs.items():
         if _rects_overlap(rect, tsf.rect):
             return f"Proposed {kind} overlaps existing TSF {tid}."
+    for wpid, wp in layout.water_ponds.items():
+        if _rects_overlap(rect, wp.rect):
+            return f"Proposed {kind} overlaps existing water pond {wpid}."
     return None
 
 
@@ -875,6 +882,315 @@ def propose_pipeline(
     }
 
 
+def _match_water_node(layout, pt: Sequence[float], max_dist: float, include_pads: bool = False) -> str | None:
+    """Match a map [x, y] point to the nearest water-relevant facility within ``max_dist``."""
+    px, py = float(pt[0]), float(pt[1])
+    best: tuple[float, str] | None = None
+    candidates: list[tuple[str, tuple[float, float, float, float]]] = []
+    for pid, p in layout.water_ponds.items():
+        candidates.append((f"pond:{pid}", p.rect))
+    for tid, t in layout.tsfs.items():
+        candidates.append((f"tsf:{tid}", t.rect))
+    for pit_id, pit in layout.pits.items():
+        candidates.append((f"pit:{pit_id}", pit.rect))
+    if include_pads:
+        for did, d in layout.dumps.items():
+            candidates.append((f"dump:{did}", d.rect))
+        for plid, pl in layout.plants.items():
+            candidates.append((f"plant:{plid}", pl.rect))
+    for key, rect in candidates:
+        d = _point_to_rect_distance(px, py, rect)
+        if d <= max_dist + EPS and (best is None or d < best[0]):
+            best = (d, key)
+    return best[1] if best is not None else None
+
+
+def _pt_to_polyline_dist(px: float, py: float, pts: Sequence[Sequence[float]]) -> float:
+    best = math.inf
+    for a, b in zip(pts, pts[1:]):
+        ax, ay = float(a[0]), float(a[1])
+        bx, by = float(b[0]), float(b[1])
+        vx, vy = bx - ax, by - ay
+        l2 = vx * vx + vy * vy
+        t = 0.0 if l2 <= EPS else max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / l2))
+        d = math.hypot(px - (ax + t * vx), py - (ay + t * vy))
+        if d < best:
+            best = d
+    return best
+
+
+def propose_water_pond(
+    world: World,
+    width: float,
+    length: float,
+    kind: str = "contact_pond",
+    depth_m: float | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    cx: float | None = None,
+    cy: float | None = None,
+) -> dict:
+    """Propose an HDPE-lined Water Management Pond (Contact Water, Sediment, or Evaporation Pond)."""
+    k = str(kind or "contact_pond").strip().lower()
+    if k not in WATER_POND_KINDS:
+        return {"ok": False, "message": f"Unknown pond kind {kind!r}. Choose: {', '.join(WATER_POND_KINDS)}."}
+    spec = WATER_POND_KINDS[k]
+    try:
+        w = _to_float(width, "width")
+        l = _to_float(length, "length")
+        x0, y0, w, l = _resolve_rect(x, y, cx, cy, w, l)
+        dep = float(spec["default_depth_m"]) if depth_m is None else _to_float(depth_m, "depth_m")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    if not (MIN_SIDE_M <= w <= MAX_SIDE_M and MIN_SIDE_M <= l <= MAX_SIDE_M):
+        return {"ok": False, "message": f"Pond width and length must be between {MIN_SIDE_M:g} and {MAX_SIDE_M:g} m."}
+    if not (1.5 <= dep <= 25.0):
+        return {"ok": False, "message": "Pond depth must be between 1.5 and 25 m."}
+
+    min_fb = min(float(spec["min_freeboard_m"]), dep * 0.3)
+    rect = (x0, y0, w, l)
+    with world.lock:
+        err = _check_footprint_free(world, rect, spec["label"])
+        if err:
+            return {"ok": False, "message": err}
+        cap_m3 = max(0.0, dep - min_fb) * w * l
+        capex = estimate_water_pond_capex_usd(world.cfg, w, l)
+        proposal = {
+            "type": "water_pond",
+            "kind": k,
+            "label": spec["label"],
+            "rect": [x0, y0, w, l],
+            "depth_m": dep,
+            "min_freeboard_m": round(min_fb, 2),
+            "capacity_m3": round(cap_m3, 1),
+            "capex_usd": round(capex, 2),
+        }
+        world.pending = proposal
+
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed {spec['label']} {w:g} x {l:g} m, {dep:g} m deep ({cap_m3:,.0f} m3 usable storage, "
+            f"evap {spec['evap_factor']:.2f}x, CAPEX ${capex:,.0f}). Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
+def propose_channel(
+    world: World,
+    points: Sequence[Sequence[float]],
+    kind: str = "drainage",
+    capacity_m3_day: float | None = None,
+) -> dict:
+    """Propose an open-channel water conveyance ('diversion' interceptor ditch or 'drainage' contact channel)."""
+    k = str(kind or "drainage").strip().lower()
+    if k not in ("diversion", "drainage"):
+        return {"ok": False, "message": "Channel kind must be 'diversion' or 'drainage'."}
+    if not isinstance(points, Sequence) or isinstance(points, (str, bytes)) or len(points) < 2:
+        return {"ok": False, "message": "Channel needs at least 2 [x, y] waypoints."}
+    pts: list[list[float]] = []
+    for idx, p in enumerate(points):
+        if not isinstance(p, Sequence) or isinstance(p, (str, bytes)) or len(p) != 2:
+            return {"ok": False, "message": f"Channel point {idx + 1} must be an [x, y] pair."}
+        try:
+            px, py = _to_float(p[0], f"points[{idx}][0]"), _to_float(p[1], f"points[{idx}][1]")
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        pts.append([round(px, 2), round(py, 2)])
+    total_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+    if total_len <= EPS:
+        return {"ok": False, "message": "Channel must have positive length."}
+
+    with world.lock:
+        map_w, map_l = _map_bounds(world)
+        for px, py in pts:
+            if not (-EPS <= px <= map_w + EPS and -EPS <= py <= map_l + EPS):
+                return {"ok": False, "message": f"Channel point ({px:g}, {py:g}) is outside the map."}
+        cap = (
+            float(world.cfg.get("water", {}).get("default_channel_m3_day", 15000.0))
+            if capacity_m3_day is None
+            else float(capacity_m3_day)
+        )
+        max_dist = max(_access_m(world), 25.0)
+        src = _match_water_node(world.layout, pts[0], max_dist, include_pads=True) if k == "drainage" else None
+        dst = _match_water_node(world.layout, pts[-1], max_dist, include_pads=False) if k == "drainage" else None
+        capex = estimate_channel_capex_usd(world.cfg, total_len)
+        label = "Diversion Channel" if k == "diversion" else "Drainage Channel"
+        proposal = {
+            "type": "channel",
+            "kind": k,
+            "label": label,
+            "source": src,
+            "dest": dst,
+            "points": pts,
+            "length_m": round(total_len, 2),
+            "capacity_m3_day": round(cap, 1),
+            "capex_usd": round(capex, 2),
+        }
+        world.pending = proposal
+
+    link_note = f" ({src or 'site'} -> {dst or 'catchment'})" if k == "drainage" else " (clean upgradient runoff diversion)"
+    return {
+        "ok": True,
+        "message": f"Proposed {label}{link_note}, {total_len:.0f} m (CAPEX ${capex:,.0f}). Confirm to build or cancel.",
+        "proposal": proposal,
+    }
+
+
+def propose_water_pipe(
+    world: World,
+    points: Sequence[Sequence[float]],
+    capacity_m3_day: float | None = None,
+) -> dict:
+    """Propose a pressurized HDPE Water Transfer Pipeline between pits, water ponds, and TSF."""
+    if not isinstance(points, Sequence) or isinstance(points, (str, bytes)) or len(points) < 2:
+        return {"ok": False, "message": "Water pipe needs at least 2 [x, y] waypoints."}
+    pts: list[list[float]] = []
+    for idx, p in enumerate(points):
+        if not isinstance(p, Sequence) or isinstance(p, (str, bytes)) or len(p) != 2:
+            return {"ok": False, "message": f"Water pipe point {idx + 1} must be an [x, y] pair."}
+        try:
+            px, py = _to_float(p[0], f"points[{idx}][0]"), _to_float(p[1], f"points[{idx}][1]")
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        pts.append([round(px, 2), round(py, 2)])
+    total_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+    if total_len <= EPS:
+        return {"ok": False, "message": "Water pipe must have positive length."}
+
+    with world.lock:
+        map_w, map_l = _map_bounds(world)
+        for px, py in pts:
+            if not (-EPS <= px <= map_w + EPS and -EPS <= py <= map_l + EPS):
+                return {"ok": False, "message": f"Water pipe point ({px:g}, {py:g}) is outside the map."}
+        max_dist = max(_access_m(world), 25.0)
+        src = _match_water_node(world.layout, pts[0], max_dist, include_pads=False)
+        dst = _match_water_node(world.layout, pts[-1], max_dist, include_pads=False)
+        if src is None or dst is None or src == dst:
+            return {
+                "ok": False,
+                "message": (
+                    f"Water pipe endpoints must connect two different water nodes "
+                    f"(Pit, Water Pond, or TSF) within {max_dist:g} m."
+                ),
+            }
+        cap = (
+            float(world.cfg.get("water", {}).get("default_pump_m3_day", 3000.0))
+            if capacity_m3_day is None
+            else float(capacity_m3_day)
+        )
+        capex = estimate_water_pipe_capex_usd(world.cfg, total_len)
+        proposal = {
+            "type": "water_pipe",
+            "source": src,
+            "dest": dst,
+            "points": pts,
+            "length_m": round(total_len, 2),
+            "capacity_m3_day": round(cap, 1),
+            "capex_usd": round(capex, 2),
+        }
+        world.pending = proposal
+
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed Water Pipe ({src} -> {dst}, {total_len:.0f} m, {cap:,.0f} m3/day, "
+            f"CAPEX ${capex:,.0f}). Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
+def propose_pump(
+    world: World,
+    x: float,
+    y: float,
+    capacity_m3_day: float | None = None,
+) -> dict:
+    """Propose a centrifugal Pump Station at (x, y) on a Pit, Water Pond, TSF, or Water Pipe."""
+    try:
+        px = _to_float(x, "x")
+        py = _to_float(y, "y")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        map_w, map_l = _map_bounds(world)
+        if not (-EPS <= px <= map_w + EPS and -EPS <= py <= map_l + EPS):
+            return {"ok": False, "message": f"Pump location ({px:g}, {py:g}) is outside the map."}
+        max_dist = max(_access_m(world), 25.0)
+        node = _match_water_node(world.layout, (px, py), max_dist, include_pads=False)
+        pipe_id = None
+        best_pd = max_dist + EPS
+        for pid_w, wp in world.layout.water_pipes.items():
+            d = _pt_to_polyline_dist(px, py, wp["points"])
+            if d <= best_pd:
+                best_pd = d
+                pipe_id = pid_w
+        if node is None and pipe_id is None:
+            return {
+                "ok": False,
+                "message": (
+                    f"Place Pump Station within {max_dist:g} m of a Pit, Water Pond, TSF, or Water Pipe."
+                ),
+            }
+        cap = (
+            float(world.cfg.get("water", {}).get("default_pump_m3_day", 3000.0))
+            if capacity_m3_day is None
+            else float(capacity_m3_day)
+        )
+        capex = estimate_pump_capex_usd(world.cfg, 1)
+        pz = world.sim.terrain.height_at(px, py)
+        proposal = {
+            "type": "pump",
+            "x": round(px, 2),
+            "y": round(py, 2),
+            "z": round(pz, 2),
+            "node": node,
+            "pipe_id": pipe_id,
+            "capacity_m3_day": round(cap, 1),
+            "capex_usd": round(capex, 2),
+        }
+        world.pending = proposal
+
+    attach = f"on {node}" if node else f"on water pipe {pipe_id}"
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed Pump Station {attach} at ({px:g}, {py:g}) "
+            f"({cap:,.0f} m3/day, CAPEX ${capex:,.0f}). Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
+def set_climate(
+    world: World,
+    rainfall_mm_day: float | None = None,
+    evaporation_mm_day: float | None = None,
+    zero_discharge: bool | None = None,
+) -> dict:
+    """Update live rainfall, evaporation, or zero-discharge environmental policy."""
+    with world.lock:
+        try:
+            res = world.sim.set_climate(
+                rainfall_mm_day=None if rainfall_mm_day is None else _to_float(rainfall_mm_day, "rainfall_mm_day"),
+                evaporation_mm_day=None if evaporation_mm_day is None else _to_float(evaporation_mm_day, "evaporation_mm_day"),
+                zero_discharge=None if zero_discharge is None else bool(zero_discharge),
+            )
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+    zd_txt = "Zero-Discharge ON" if res["zero_discharge"] else "Controlled Discharge ON"
+    return {
+        "ok": True,
+        "message": (
+            f"Climate set: rainfall {res['rainfall_mm_day']:g} mm/day, "
+            f"evaporation {res['evaporation_mm_day']:g} mm/day ({zd_txt})."
+        ),
+        **res,
+    }
+
+
 def confirm_build(world: World) -> dict:
     """Build the currently pending proposal and clear world.pending."""
     with world.lock:
@@ -1082,6 +1398,104 @@ def confirm_build(world: World) -> dict:
                 "id": pipe_id,
                 "type": "pipeline",
                 "length_m": length_m,
+                "capex_usd": round(capex, 2),
+            }
+
+        if kind == "water_pond":
+            rect = tuple(proposal["rect"])
+            err = _check_footprint_free(world, rect, proposal.get("label", "water pond"))
+            if err:
+                world.pending = None
+                return {"ok": False, "message": err}
+            x0, y0, w, l = rect
+            pond = WaterPond(
+                world.sim.terrain,
+                x0, y0, w, l,
+                kind=proposal["kind"],
+                depth_m=proposal["depth_m"],
+                min_freeboard_m=proposal["min_freeboard_m"],
+            )
+            wp_id = layout.add_water_pond(pond)
+            world.sim.ensure_water_process()
+            world.sim.record_cashflow_point(force=True)
+            world.pending = None
+            capex = estimate_water_pond_capex_usd(world.cfg, w, l)
+            return {
+                "ok": True,
+                "message": (
+                    f"Built {pond.spec['label']} {wp_id} ({w:g} x {l:g} m, "
+                    f"{pond.usable_capacity_m3:,.0f} m3 usable, CAPEX ${capex:,.0f})."
+                ),
+                "id": wp_id,
+                "type": "water_pond",
+                "kind": pond.kind,
+                "capex_usd": round(capex, 2),
+            }
+
+        if kind == "channel":
+            ch_id = layout.add_channel(
+                proposal["kind"],
+                proposal["points"],
+                source=proposal.get("source"),
+                dest=proposal.get("dest"),
+                capacity_m3_day=proposal.get("capacity_m3_day", 15000.0),
+            )
+            length_m = layout.channels[ch_id]["length_m"]
+            capex = estimate_channel_capex_usd(world.cfg, length_m)
+            world.sim.ensure_water_process()
+            world.sim.record_cashflow_point(force=True)
+            world.pending = None
+            return {
+                "ok": True,
+                "message": f"Built {proposal['label']} {ch_id} ({length_m:.0f} m, CAPEX ${capex:,.0f}).",
+                "id": ch_id,
+                "type": "channel",
+                "kind": proposal["kind"],
+                "capex_usd": round(capex, 2),
+            }
+
+        if kind == "water_pipe":
+            wp_id = layout.add_water_pipe(
+                proposal["points"],
+                source=proposal.get("source"),
+                dest=proposal.get("dest"),
+                capacity_m3_day=proposal.get("capacity_m3_day", 3000.0),
+            )
+            length_m = layout.water_pipes[wp_id]["length_m"]
+            capex = estimate_water_pipe_capex_usd(world.cfg, length_m)
+            world.sim.ensure_water_process()
+            world.sim.record_cashflow_point(force=True)
+            world.pending = None
+            return {
+                "ok": True,
+                "message": (
+                    f"Built Water Pipe {wp_id} ({proposal['source']} -> {proposal['dest']}, "
+                    f"{length_m:.0f} m, CAPEX ${capex:,.0f})."
+                ),
+                "id": wp_id,
+                "type": "water_pipe",
+                "capex_usd": round(capex, 2),
+            }
+
+        if kind == "pump":
+            pm_id = layout.add_pump(
+                proposal["x"], proposal["y"], proposal["z"],
+                node=proposal.get("node"),
+                pipe_id=proposal.get("pipe_id"),
+                capacity_m3_day=proposal.get("capacity_m3_day", 3000.0),
+            )
+            capex = estimate_pump_capex_usd(world.cfg, 1)
+            world.sim.ensure_water_process()
+            world.sim.record_cashflow_point(force=True)
+            world.pending = None
+            return {
+                "ok": True,
+                "message": (
+                    f"Built Pump Station {pm_id} ({proposal['capacity_m3_day']:,.0f} m3/day, "
+                    f"CAPEX ${capex:,.0f})."
+                ),
+                "id": pm_id,
+                "type": "pump",
                 "capex_usd": round(capex, 2),
             }
 
@@ -2022,6 +2436,11 @@ TOOLS: dict[str, Callable] = {
     "propose_haul_road": propose_haul_road,
     "propose_conveyor": propose_conveyor,
     "propose_pipeline": propose_pipeline,
+    "propose_water_pond": propose_water_pond,
+    "propose_channel": propose_channel,
+    "propose_water_pipe": propose_water_pipe,
+    "propose_pump": propose_pump,
+    "set_climate": set_climate,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
     "assign_excavator": assign_excavator,
@@ -2620,6 +3039,71 @@ TOOL_SPECS: list[dict] = [
                 "plant_id": {"type": "integer", "description": "Optional plant ID to expand."},
             },
             "required": ["kind"],
+        },
+    },
+    {
+        "name": "propose_water_pond",
+        "description": "Propose a lined water management pond ('contact_pond', 'sediment_pond', or 'evap_pond').",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "cx": {"type": "number"}, "cy": {"type": "number"},
+                "width": {"type": "number"}, "length": {"type": "number"},
+                "kind": {"type": "string", "enum": ["contact_pond", "sediment_pond", "evap_pond"]},
+                "depth_m": {"type": "number"},
+            },
+            "required": ["width", "length"],
+        },
+    },
+    {
+        "name": "propose_channel",
+        "description": "Propose a water channel ('diversion' clean-water interceptor ditch or 'drainage' contact runoff channel).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+                "kind": {"type": "string", "enum": ["diversion", "drainage"]},
+                "capacity_m3_day": {"type": "number"},
+            },
+            "required": ["points"],
+        },
+    },
+    {
+        "name": "propose_water_pipe",
+        "description": "Propose a pressurized HDPE water transfer pipeline connecting two water nodes (Pit, Water Pond, or TSF).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+                "capacity_m3_day": {"type": "number"},
+            },
+            "required": ["points"],
+        },
+    },
+    {
+        "name": "propose_pump",
+        "description": "Propose a centrifugal pump station at (x, y) attached to a Pit, Water Pond, TSF, or Water Pipe.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "capacity_m3_day": {"type": "number"},
+            },
+            "required": ["x", "y"],
+        },
+    },
+    {
+        "name": "set_climate",
+        "description": "Set live rainfall (mm/day), evaporation (mm/day), or zero_discharge site policy.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "rainfall_mm_day": {"type": "number"},
+                "evaporation_mm_day": {"type": "number"},
+                "zero_discharge": {"type": "boolean"},
+            },
+            "required": [],
         },
     },
 ]

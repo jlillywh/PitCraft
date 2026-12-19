@@ -9,7 +9,7 @@ from .plant import ProcessingPlant
 from .roads import RoadNetwork
 from .route import Route
 from .terrain import Dump, Pit, Terrain
-from .water import TailingsFacility
+from .water import TailingsFacility, WaterPond
 
 
 class MineLayout:
@@ -20,8 +20,12 @@ class MineLayout:
         self.dumps: dict[int, Dump] = {}
         self.plants: dict[int, ProcessingPlant] = {}
         self.tsfs: dict[int, TailingsFacility] = {}
+        self.water_ponds: dict[int, WaterPond] = {}
         self.conveyors: dict[int, dict] = {}
         self.pipelines: dict[int, dict] = {}
+        self.channels: dict[int, dict] = {}
+        self.water_pipes: dict[int, dict] = {}
+        self.pumps: dict[int, dict] = {}
         self.roads: RoadNetwork = roads if roads is not None else RoadNetwork()
         self.access_m: float = float(access_m)
         self.loading_points: dict[int, tuple[float, float]] = {}
@@ -31,8 +35,12 @@ class MineLayout:
         self._next_dump_id = 1
         self._next_plant_id = 1
         self._next_tsf_id = 1
+        self._next_water_pond_id = 1
         self._next_conveyor_id = 1
         self._next_pipeline_id = 1
+        self._next_channel_id = 1
+        self._next_water_pipe_id = 1
+        self._next_pump_id = 1
         self._next_drillhole_id = 1
 
     @classmethod
@@ -122,6 +130,92 @@ class MineLayout:
         self._next_tsf_id = max(self._next_tsf_id, tsf_id + 1)
         self.tsfs[tsf_id] = tsf
         return tsf_id
+
+    def add_water_pond(self, pond: WaterPond, pond_id: int | None = None) -> int:
+        if pond_id is None:
+            pond_id = self._next_water_pond_id
+        self._next_water_pond_id = max(self._next_water_pond_id, pond_id + 1)
+        self.water_ponds[pond_id] = pond
+        return pond_id
+
+    def add_channel(
+        self,
+        kind: str,
+        points: Sequence[Sequence[float]],
+        *,
+        source: str | None = None,
+        dest: str | None = None,
+        capacity_m3_day: float = 15000.0,
+        channel_id: int | None = None,
+    ) -> int:
+        if channel_id is None:
+            channel_id = self._next_channel_id
+        self._next_channel_id = max(self._next_channel_id, channel_id + 1)
+        pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in points]
+        length_m = self._polyline_length(pts)
+        self.channels[channel_id] = {
+            "id": channel_id,
+            "kind": str(kind),
+            "source": source,
+            "dest": dest,
+            "points": pts,
+            "length_m": round(length_m, 2),
+            "capacity_m3_day": round(float(capacity_m3_day), 1),
+            "last_flow_m3_day": 0.0,
+        }
+        return channel_id
+
+    def add_water_pipe(
+        self,
+        points: Sequence[Sequence[float]],
+        *,
+        source: str | None = None,
+        dest: str | None = None,
+        capacity_m3_day: float = 3000.0,
+        pipe_id: int | None = None,
+    ) -> int:
+        if pipe_id is None:
+            pipe_id = self._next_water_pipe_id
+        self._next_water_pipe_id = max(self._next_water_pipe_id, pipe_id + 1)
+        pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in points]
+        length_m = self._polyline_length(pts)
+        self.water_pipes[pipe_id] = {
+            "id": pipe_id,
+            "source": source,
+            "dest": dest,
+            "points": pts,
+            "length_m": round(length_m, 2),
+            "capacity_m3_day": round(float(capacity_m3_day), 1),
+            "last_flow_m3_day": 0.0,
+        }
+        return pipe_id
+
+    def add_pump(
+        self,
+        x: float,
+        y: float,
+        z: float,
+        *,
+        node: str | None = None,
+        pipe_id: int | None = None,
+        capacity_m3_day: float = 3000.0,
+        pump_id: int | None = None,
+    ) -> int:
+        if pump_id is None:
+            pump_id = self._next_pump_id
+        self._next_pump_id = max(self._next_pump_id, pump_id + 1)
+        self.pumps[pump_id] = {
+            "id": pump_id,
+            "x": round(float(x), 2),
+            "y": round(float(y), 2),
+            "z": round(float(z), 2),
+            "node": node,
+            "pipe_id": pipe_id,
+            "capacity_m3_day": round(float(capacity_m3_day), 1),
+            "active": True,
+            "last_flow_m3_day": 0.0,
+        }
+        return pump_id
 
     @staticmethod
     def _polyline_length(points: Sequence[Sequence[float]]) -> float:
@@ -329,11 +423,23 @@ class MineLayout:
             "tsfs": [
                 tsf.to_dict(tid) for tid, tsf in sorted(self.tsfs.items())
             ],
+            "water_ponds": [
+                wp.to_dict(wpid) for wpid, wp in sorted(self.water_ponds.items())
+            ],
             "conveyors": [
                 dict(c) for _, c in sorted(self.conveyors.items())
             ],
             "pipelines": [
                 dict(p) for _, p in sorted(self.pipelines.items())
+            ],
+            "channels": [
+                dict(ch) for _, ch in sorted(self.channels.items())
+            ],
+            "water_pipes": [
+                dict(wp) for _, wp in sorted(self.water_pipes.items())
+            ],
+            "pumps": [
+                dict(pm) for _, pm in sorted(self.pumps.items())
             ],
             "roads": self.roads.to_list(),
             "drillholes": [

@@ -54,7 +54,7 @@ def test_hand_calculated_slurry_settling_and_reclaim():
 
 
 def test_pit_dewatering_on_vs_off_and_freeboard_river_discharge():
-    cfg = merged(load_config(), {"scenario": {"start": "bare"}})
+    cfg = merged(load_config(), {"scenario": {"start": "bare"}, "water": {"zero_discharge": False}})
     w = World(cfg)
     assert tools.propose_pit(w, cx=120.0, cy=120.0, width=80.0, length=80.0, depth=20.0)["ok"]
     assert tools.confirm_build(w)["ok"]

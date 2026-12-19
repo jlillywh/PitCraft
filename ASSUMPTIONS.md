@@ -121,6 +121,10 @@ Keep the two in step.
 | economics.paf_dump_capex_usd_m2 | $25 /m² | Engineered PAF waste dump compacted clay/HDPE basal liner & encapsulation CAPEX (`$160k` for 80 × 80 m pad). |
 | economics.conveyor_capex_usd_m | $450 /m | Overland troughed belt conveyor & apron feeder from Ore Stockpile to Plant crusher/mill. |
 | economics.pipeline_capex_usd_m | $320 /m | Twin HDPE tailings slurry discharge & reclaim water return pipeline corridor between Plant and TSF. |
+| economics.water_pond_capex_usd_m2 | $35 /m² | HDPE-lined water management pond (Contact Water Pond, Sediment Pond, or Evaporation Pond). |
+| economics.channel_capex_usd_m | $150 /m | Riprap/lined diversion ditch or gravity contact-water drainage channel. |
+| economics.water_pipe_capex_usd_m | $220 /m | Pressurized HDPE water transfer pipeline connecting pits, ponds, TSF, and plant. |
+| economics.pump_station_capex_usd | $180,000 | Skid-mounted centrifugal pump station & manifold for dewatering / uphill transfer. |
 | economics.excavator_capex_usd | $2,500,000 | Purchase CAPEX for each additional ~200 t class hydraulic excavator (adds parallel loading capacity). |
 | economics.truck_capex_usd | $1,200,000 | Purchase CAPEX for each additional ~90 t rigid haul truck. |
 | economics.bucket_upgrade_capex_usd | $600,000 | High-capacity rock bucket & hydraulics upgrade (+25% bucket payload, −10% cycle pass time). |
@@ -155,6 +159,13 @@ Keep the two in step.
 | water.pit_inflow_m3_day_per_m | 25 m³/day/m | Groundwater seepage into excavated pits per metre of depth below original ground. |
 | water.dewatering_capacity_m3_day | 2,000 m³/day | Pit sump dewatering pump capacity (pumps to TSF if built, else treated river discharge). |
 | water.dewatering_on | `true` | Dewater pits automatically by default; toggle off to watch pit water accumulate. |
+| water.zero_discharge | `true` | Enforce zero off-site river discharge by default; excess runoff and pond overflow route into engineered ponds or back into the mine pit as default containment sump. |
+| water.runoff_coeff_pad | 0.45 | Surface runoff coefficient for disturbed pads (waste/PAF dumps, ore stockpiles, plant pads). |
+| water.runoff_coeff_topsoil | 0.30 | Surface runoff coefficient for vegetated/organic topsoil stockpiles. |
+| water.evap_pond_factor | 1.35 | Evaporation multiplier on shallow lined Evaporation Ponds relative to pan rate. |
+| water.diversion_reduction | 0.50 (50%) | Clean-water Diversion Channel reduction in upgradient surface runoff reaching mine pads. |
+| water.default_pump_m3_day | 3,000 m³/day | Default centrifugal Pump Station and pressurized HDPE Water Pipe transfer capacity. |
+| water.default_channel_m3_day | 15,000 m³/day | Default gravity open-channel (Diversion / Drainage Channel) conveyance capacity. |
 | water.ard_rate_kg_t_day | 0.004 kg/t/day | Baseline Acid Rock Drainage load (`kg CaCO3 eq` per tonne exposed unsegregated PAF waste per day at 2.5 mm/day rain). |
 | water.paf_cover_efficiency | 0.90 (90%) | ARD load reduction achieved by encapsulating PAF waste in an engineered lined/capped PAF dump. |
 | water.lime_stoich_ratio | 0.74 kg/kg | Stoichiometric hydrated lime `Ca(OH)2` per kg `CaCO3`-equivalent acidity neutralized (`74.09 / 100.09`). |

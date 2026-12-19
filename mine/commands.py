@@ -28,6 +28,9 @@ HELP = """Commands:
   buy excavator|truck [N]       purchase capital equipment from cash balance
   upgrade bucket|plant [TPD]    invest in excavator bucket/hydraulics or plant expansion
   dewater on|off                toggle pit dewatering pumps
+  zero_discharge on|off         toggle zero-discharge site runoff containment
+  climate RAIN EVAP             set rainfall and evaporation (mm/day)
+  pond here W L [KIND]          propose a water pond (contact_pond|sediment_pond|evap_pond)
   ard treat on|off              toggle hydrated-lime ARD neutralization treatment
   water                         show site-wide water and tailings balance
   dem flat|sample|PATH          load flat terrain, sample valley DEM, or a DEM file; resets
@@ -404,6 +407,16 @@ def run_command(world: World, text: str) -> str:
             kind = args[0]
             add_tpd = _num(args[1]) if len(args) >= 2 and _is_num(args[1]) else 2000.0
             return tools.buy_upgrade(world, kind, add_tpd=add_tpd)["message"]
+        if cmd in ("zero_discharge", "zerodischarge") and len(args) == 1 and args[0] in ("on", "off"):
+            return tools.set_climate(world, zero_discharge=(args[0] == "on"))["message"]
+        if cmd == "climate" and len(args) == 2 and _is_num(args[0]) and _is_num(args[1]):
+            return tools.set_climate(world, rainfall_mm_day=_num(args[0]), evaporation_mm_day=_num(args[1]))["message"]
+        if cmd == "pond" and args and args[0] == "here" and len(args) in (3, 4) and _is_num(args[1]) and _is_num(args[2]):
+            if not world.clicks:
+                return "No clicked point yet. Click on the map first."
+            cx, cy = _click_xy(world.clicks[-1])
+            pkind = args[3] if len(args) == 4 else "contact_pond"
+            return tools.propose_water_pond(world, cx=cx, cy=cy, width=_num(args[1]), length=_num(args[2]), kind=pkind)["message"]
         if cmd == "assign" and len(args) in (2, 3, 4):
             if not (_is_num(args[0]) and _is_num(args[1])):
                 return "Bad arguments for 'assign'. Use: assign PIT DUMP [STOCKPILE|none] [PAF_DUMP]."

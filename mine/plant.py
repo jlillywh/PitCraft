@@ -275,8 +275,32 @@ def estimate_pipeline_capex_usd(cfg: dict, length_m: float) -> float:
     return max(0.0, float(length_m)) * rate
 
 
+def estimate_water_pond_capex_usd(cfg: dict, width_m: float, length_m: float) -> float:
+    """Estimate HDPE-lined water management pond CAPEX from basin footprint area."""
+    rate = float(cfg.get("economics", {}).get("water_pond_capex_usd_m2", 35.0))
+    return max(0.0, float(width_m) * float(length_m)) * rate
+
+
+def estimate_channel_capex_usd(cfg: dict, length_m: float) -> float:
+    """Estimate diversion or drainage water channel CAPEX from polyline length."""
+    rate = float(cfg.get("economics", {}).get("channel_capex_usd_m", 150.0))
+    return max(0.0, float(length_m)) * rate
+
+
+def estimate_water_pipe_capex_usd(cfg: dict, length_m: float) -> float:
+    """Estimate pressurized HDPE water transfer pipeline CAPEX from polyline length."""
+    rate = float(cfg.get("economics", {}).get("water_pipe_capex_usd_m", 220.0))
+    return max(0.0, float(length_m)) * rate
+
+
+def estimate_pump_capex_usd(cfg: dict, count: int = 1) -> float:
+    """Estimate centrifugal pump station CAPEX."""
+    rate = float(cfg.get("economics", {}).get("pump_station_capex_usd", 180000.0))
+    return max(0, int(count)) * rate
+
+
 def compute_layout_capex(cfg: dict, layout) -> dict:
-    """Compute itemized infrastructure CAPEX (USD) for built plants, TSFs, PAF dumps, roads, conveyors, and pipelines."""
+    """Compute itemized infrastructure CAPEX (USD) for all built facilities and water conveyance."""
     plant_capex = sum(
         estimate_plant_capex_usd(cfg, p.route, p.throughput_tpd)
         for p in getattr(layout, "plants", {}).values()
@@ -303,7 +327,17 @@ def compute_layout_capex(cfg: dict, layout) -> dict:
     conv_capex = estimate_conveyor_capex_usd(cfg, conv_len)
     pipe_len = sum(float(p.get("length_m", 0.0)) for p in getattr(layout, "pipelines", {}).values())
     pipe_capex = estimate_pipeline_capex_usd(cfg, pipe_len)
-    total = plant_capex + tsf_capex + paf_capex + road_capex + conv_capex + pipe_capex
+    wpond_capex = sum(
+        estimate_water_pond_capex_usd(cfg, wp.rect[2], wp.rect[3])
+        for wp in getattr(layout, "water_ponds", {}).values()
+    )
+    chan_len = sum(float(ch.get("length_m", 0.0)) for ch in getattr(layout, "channels", {}).values())
+    chan_capex = estimate_channel_capex_usd(cfg, chan_len)
+    wpipe_len = sum(float(wp.get("length_m", 0.0)) for wp in getattr(layout, "water_pipes", {}).values())
+    wpipe_capex = estimate_water_pipe_capex_usd(cfg, wpipe_len)
+    pump_capex = estimate_pump_capex_usd(cfg, len(getattr(layout, "pumps", {})))
+    water_infra_capex = wpond_capex + chan_capex + wpipe_capex + pump_capex
+    total = plant_capex + tsf_capex + paf_capex + road_capex + conv_capex + pipe_capex + water_infra_capex
     return {
         "plant_capex_usd": round(plant_capex, 2),
         "tsf_capex_usd": round(tsf_capex, 2),
@@ -311,6 +345,7 @@ def compute_layout_capex(cfg: dict, layout) -> dict:
         "road_capex_usd": round(road_capex, 2),
         "conveyor_capex_usd": round(conv_capex, 2),
         "pipeline_capex_usd": round(pipe_capex, 2),
+        "water_infra_capex_usd": round(water_infra_capex, 2),
         "capex_usd": round(total, 2),
     }
 
@@ -359,9 +394,13 @@ def compute_economics(
     road_capex = float(cap.get("road_capex_usd", 0.0))
     conv_capex = float(cap.get("conveyor_capex_usd", 0.0))
     pipe_capex = float(cap.get("pipeline_capex_usd", 0.0))
+    water_infra_capex = float(cap.get("water_infra_capex_usd", 0.0))
     equip_capex = max(0.0, float(equipment_capex_usd))
     infra_capex = float(
-        cap.get("capex_usd", plant_capex + tsf_capex + paf_capex + road_capex + conv_capex + pipe_capex)
+        cap.get(
+            "capex_usd",
+            plant_capex + tsf_capex + paf_capex + road_capex + conv_capex + pipe_capex + water_infra_capex,
+        )
     )
     capex_usd = infra_capex + equip_capex
 
@@ -414,6 +453,7 @@ def compute_economics(
         "road_capex_usd": round(road_capex, 2),
         "conveyor_capex_usd": round(conv_capex, 2),
         "pipeline_capex_usd": round(pipe_capex, 2),
+        "water_infra_capex_usd": round(water_infra_capex, 2),
         "equipment_capex_usd": round(equip_capex, 2),
         "capex_usd": round(capex_usd, 2),
         "total_spend_usd": round(total_cost + capex_usd, 2),

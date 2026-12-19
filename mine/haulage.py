@@ -215,6 +215,12 @@ class MineSim:
         self.pit_inflow_m3_day_per_m = float(wt.get("pit_inflow_m3_day_per_m", 25.0))
         self.dewatering_capacity_m3_day = float(wt.get("dewatering_capacity_m3_day", 2000.0))
         self.dewatering_on = bool(wt.get("dewatering_on", True))
+        self.zero_discharge = bool(wt.get("zero_discharge", True))
+        self.runoff_coeff_pad = float(wt.get("runoff_coeff_pad", 0.45))
+        self.runoff_coeff_topsoil = float(wt.get("runoff_coeff_topsoil", 0.30))
+        self.diversion_reduction = float(wt.get("diversion_reduction", 0.50))
+        self.default_pump_m3_day = float(wt.get("default_pump_m3_day", 3000.0))
+        self.default_channel_m3_day = float(wt.get("default_channel_m3_day", 15000.0))
         self.ard_rate_kg_t_day = float(wt.get("ard_rate_kg_t_day", 0.004))
         self.paf_cover_efficiency = float(wt.get("paf_cover_efficiency", 0.90))
         self.lime_stoich_ratio = float(wt.get("lime_stoich_ratio", 0.74))
@@ -231,7 +237,7 @@ class MineSim:
 
         if self.mine_layout.plants:
             self.ensure_plant_process()
-        if self.mine_layout.tsfs:
+        if self.mine_layout.tsfs or self.mine_layout.water_ponds:
             self.ensure_water_process()
 
         self.terrain.pop_dirty()  # the initial surface is sent whole, not as a diff
@@ -378,6 +384,32 @@ class MineSim:
         self.ard_treatment_on = bool(on)
         return self.ard_treatment_on
 
+    def set_climate(
+        self,
+        *,
+        rainfall_mm_day: float | None = None,
+        evaporation_mm_day: float | None = None,
+        zero_discharge: bool | None = None,
+    ) -> dict:
+        if rainfall_mm_day is not None:
+            r = float(rainfall_mm_day)
+            if r < 0.0 or r > 500.0:
+                raise ValueError("rainfall_mm_day must be between 0 and 500 mm/day")
+            self.rainfall_mm_day = r
+        if evaporation_mm_day is not None:
+            e = float(evaporation_mm_day)
+            if e < 0.0 or e > 100.0:
+                raise ValueError("evaporation_mm_day must be between 0 and 100 mm/day")
+            self.evaporation_mm_day = e
+        if zero_discharge is not None:
+            self.zero_discharge = bool(zero_discharge)
+        self.ensure_water_process()
+        return {
+            "rainfall_mm_day": round(self.rainfall_mm_day, 2),
+            "evaporation_mm_day": round(self.evaporation_mm_day, 2),
+            "zero_discharge": self.zero_discharge,
+        }
+
     def _on_tailings_generated(
         self,
         tailings_t: float,
@@ -402,6 +434,20 @@ class MineSim:
         tsf.pond_volume_m3 -= reclaim
         self.water.reclaim_m3 += reclaim
 
+        # Also reclaim captured contact/sediment pond water before drawing fresh make-up water
+        need_more = slurry_water_m3 - reclaim
+        if need_more > EPS:
+            for _, wp in sorted(self.mine_layout.water_ponds.items()):
+                if wp.kind in ("contact_pond", "sediment_pond") and wp.volume_m3 > EPS:
+                    take = min(need_more, wp.volume_m3, max(0.0, reclaim_cap - reclaim))
+                    if take > EPS:
+                        wp.volume_m3 -= take
+                        self.water.reclaim_m3 += take
+                        reclaim += take
+                        need_more -= take
+                    if need_more <= EPS:
+                        break
+
         makeup = slurry_water_m3 - reclaim
         self.water.makeup_m3 += makeup
 
@@ -412,19 +458,127 @@ class MineSim:
         self.water.entrained_m3 += entrained
         tsf.pond_volume_m3 += supernatant
 
+    def _water_node_avail(self, node: str | None) -> float:
+        if not node or ":" not in node:
+            return 0.0
+        kind, raw_id = node.split(":", 1)
+        nid = int(raw_id)
+        if kind == "pit":
+            return max(0.0, self.water.pit_water_m3)
+        if kind == "pond" and nid in self.mine_layout.water_ponds:
+            return max(0.0, self.mine_layout.water_ponds[nid].volume_m3)
+        if kind == "tsf" and nid in self.mine_layout.tsfs:
+            return max(0.0, self.mine_layout.tsfs[nid].pond_volume_m3)
+        return 0.0
+
+    def _water_node_spare(self, node: str | None) -> float:
+        if not node or ":" not in node:
+            return 0.0
+        kind, raw_id = node.split(":", 1)
+        nid = int(raw_id)
+        if kind == "pit":
+            return 1e12
+        if kind == "pond" and nid in self.mine_layout.water_ponds:
+            wp = self.mine_layout.water_ponds[nid]
+            return max(0.0, wp.usable_capacity_m3 - wp.volume_m3)
+        if kind == "tsf" and nid in self.mine_layout.tsfs:
+            tsf = self.mine_layout.tsfs[nid]
+            return max(0.0, tsf.max_pond_volume_m3 - tsf.pond_volume_m3)
+        return 0.0
+
+    def _water_node_transfer(self, src: str | None, dst: str | None, amount: float) -> float:
+        if amount <= EPS or not src or not dst or src == dst:
+            return 0.0
+        moved = min(amount, self._water_node_avail(src), self._water_node_spare(dst))
+        if moved <= EPS:
+            return 0.0
+        sk, sid = src.split(":", 1)
+        dk, did = dst.split(":", 1)
+        sid_i, did_i = int(sid), int(did)
+        if sk == "pit":
+            self.water.pit_water_m3 -= moved
+        elif sk == "pond" and sid_i in self.mine_layout.water_ponds:
+            self.mine_layout.water_ponds[sid_i].volume_m3 -= moved
+        elif sk == "tsf" and sid_i in self.mine_layout.tsfs:
+            self.mine_layout.tsfs[sid_i].pond_volume_m3 -= moved
+        else:
+            return 0.0
+
+        if dk == "pit":
+            self.water.pit_water_m3 += moved
+        elif dk == "pond" and did_i in self.mine_layout.water_ponds:
+            self.mine_layout.water_ponds[did_i].volume_m3 += moved
+        elif dk == "tsf" and did_i in self.mine_layout.tsfs:
+            self.mine_layout.tsfs[did_i].pond_volume_m3 += moved
+            if sk == "pit":
+                self.water.dewater_to_tsf_m3 += moved
+        return moved
+
+    def _deposit_to_pond_or_pit(
+        self,
+        vol: float,
+        *,
+        preferred_kinds: tuple[str, ...] = ("contact_pond", "sediment_pond", "evap_pond"),
+        exclude_pond_id: int | None = None,
+        allow_tsf: bool = False,
+    ) -> float:
+        """Store ``vol`` in available engineered ponds (optionally TSF), overflowing to mine pit under zero discharge."""
+        rem = max(0.0, float(vol))
+        if rem <= EPS:
+            return 0.0
+        for kind in preferred_kinds:
+            for pid, wp in sorted(self.mine_layout.water_ponds.items()):
+                if pid == exclude_pond_id or wp.kind != kind:
+                    continue
+                spare = max(0.0, wp.usable_capacity_m3 - wp.volume_m3)
+                take = min(rem, spare)
+                if take > EPS:
+                    wp.volume_m3 += take
+                    rem -= take
+                if rem <= EPS:
+                    return 0.0
+        if allow_tsf:
+            for _, tsf in sorted(self.mine_layout.tsfs.items()):
+                spare = max(0.0, tsf.max_pond_volume_m3 - tsf.pond_volume_m3)
+                take = min(rem, spare)
+                if take > EPS:
+                    tsf.pond_volume_m3 += take
+                    rem -= take
+                if rem <= EPS:
+                    return 0.0
+        if rem > EPS:
+            if self.zero_discharge:
+                self.water.pit_water_m3 += rem
+                self.water.overflow_to_pit_m3 += rem
+            else:
+                self.water.river_discharge_m3 += rem
+        return rem
+
     def _advance_water(self, dt: float) -> None:
         if dt <= EPS:
             return
         has_tsf = bool(self.mine_layout.tsfs)
-        excavated_pits = [p for p in self.mine_layout.pits.values() if p.removed_bank_m3 > EPS]
+        has_ponds = bool(self.mine_layout.water_ponds)
+        has_dumps = bool(self.mine_layout.dumps)
+        has_plants = bool(self.mine_layout.plants)
+        all_pits = list(self.mine_layout.pits.values())
+        excavated_pits = [p for p in all_pits if p.removed_bank_m3 > EPS]
         has_paf = (self.water.paf_waste_unsegregated_t + self.water.paf_waste_segregated_t) > EPS
-        if not has_tsf and not excavated_pits and not has_paf:
+        if not (has_tsf or has_ponds or has_dumps or has_plants or all_pits or has_paf):
             return
 
         dt_days = dt / 86400.0
         rain_m = (self.rainfall_mm_day / 1000.0) * dt_days
         evap_m = (self.evaporation_mm_day / 1000.0) * dt_days
 
+        for ch in self.mine_layout.channels.values():
+            ch["last_flow_m3_day"] = 0.0
+        for wp in self.mine_layout.water_pipes.values():
+            wp["last_flow_m3_day"] = 0.0
+        for pm in self.mine_layout.pumps.values():
+            pm["last_flow_m3_day"] = 0.0
+
+        # 1. Direct rainfall, evaporation & seepage on TSFs
         for _, tsf in sorted(self.mine_layout.tsfs.items()):
             rain = rain_m * tsf.area_m2
             tsf.pond_volume_m3 += rain
@@ -438,6 +592,23 @@ class MineSim:
             tsf.pond_volume_m3 -= seep
             self.water.seepage_m3 += seep
 
+        # 2. Direct rainfall, evaporation & seepage on Water Management Ponds
+        for _, wp in sorted(self.mine_layout.water_ponds.items()):
+            rain = rain_m * wp.area_m2
+            wp.volume_m3 += rain
+            self.water.rainfall_m3 += rain
+
+            evap = min(wp.volume_m3, evap_m * wp.area_m2 * float(wp.spec["evap_factor"]))
+            wp.volume_m3 -= evap
+            self.water.evaporation_m3 += evap
+
+            seep_rate = float(wp.spec.get("seepage_m3_day", 0.0))
+            if seep_rate > EPS:
+                seep = min(wp.volume_m3, seep_rate * dt_days)
+                wp.volume_m3 -= seep
+                self.water.seepage_m3 += seep
+
+        # 3. Direct rainfall, groundwater inflow & pit-lake evaporation on Pits
         for pit in excavated_pits:
             pit_area = float(pit.cells.size * self.terrain.cell_area)
             pit_depth = max(0.0, float(pit.surface.mean()) - pit.floor_elevation())
@@ -453,23 +624,172 @@ class MineSim:
             self.water.pit_water_m3 -= evap_p
             self.water.evaporation_m3 += evap_p
 
-        if self.dewatering_on and self.water.pit_water_m3 > EPS:
-            pumped = min(self.water.pit_water_m3, self.dewatering_capacity_m3_day * dt_days)
-            self.water.pit_water_m3 -= pumped
-            tsf = self._primary_tsf()
-            if tsf is not None:
-                tsf.pond_volume_m3 += pumped
-                self.water.dewater_to_tsf_m3 += pumped
+        # 4. Zero-discharge surface runoff from dumps, stockpiles, topsoil piles & plant pads
+        has_diversion = any(ch.get("kind") == "diversion" for ch in self.mine_layout.channels.values())
+        div_frac = self.diversion_reduction if has_diversion else 0.0
+        if rain_m > EPS and (has_dumps or has_plants):
+            pad_sources: list[tuple[str, float, float]] = []
+            for did, d in sorted(self.mine_layout.dumps.items()):
+                area = float(d.rect[2] * d.rect[3])
+                c_r = self.runoff_coeff_topsoil if d.kind == "topsoil" else self.runoff_coeff_pad
+                pad_sources.append((f"dump:{did}", area, c_r))
+            for pid_pl, pl in sorted(self.mine_layout.plants.items()):
+                area = float(pl.rect[2] * pl.rect[3])
+                pad_sources.append((f"plant:{pid_pl}", area, self.runoff_coeff_pad))
+
+            drainage_chans = [
+                ch for _, ch in sorted(self.mine_layout.channels.items())
+                if ch.get("kind") == "drainage"
+            ]
+            for src_key, area, c_r in pad_sources:
+                gross = rain_m * area * c_r
+                if gross <= EPS:
+                    continue
+                diverted = gross * div_frac
+                net = gross - diverted
+                self.water.diverted_runoff_m3 += diverted
+                self.water.runoff_in_m3 += net
+
+                rem = net
+                # Prefer drainage channel specifically connected to this pad
+                for ch in drainage_chans:
+                    if ch.get("source") == src_key and ch.get("dest"):
+                        cap_rem = max(0.0, float(ch["capacity_m3_day"]) * dt_days - float(ch["last_flow_m3_day"]) * dt_days)
+                        spare = self._water_node_spare(ch["dest"])
+                        flow = min(rem, cap_rem, spare)
+                        if flow > EPS:
+                            dk, did_s = ch["dest"].split(":", 1)
+                            did_i = int(did_s)
+                            if dk == "pond" and did_i in self.mine_layout.water_ponds:
+                                self.mine_layout.water_ponds[did_i].volume_m3 += flow
+                            elif dk == "tsf" and did_i in self.mine_layout.tsfs:
+                                self.mine_layout.tsfs[did_i].pond_volume_m3 += flow
+                            else:
+                                self.water.pit_water_m3 += flow
+                            self.water.channel_flow_m3 += flow
+                            ch["last_flow_m3_day"] = round(float(ch["last_flow_m3_day"]) + flow / dt_days, 1)
+                            rem -= flow
+                        if rem <= EPS:
+                            break
+                if rem > EPS:
+                    # Capture in any available Contact / Sediment Pond, else route into Mine Pit (zero discharge!)
+                    self._deposit_to_pond_or_pit(rem, preferred_kinds=("contact_pond", "sediment_pond"))
+
+        # 5. Active gravity Drainage Channels between storage nodes (pond/tsf -> pond/tsf)
+        for _, ch in sorted(self.mine_layout.channels.items()):
+            if ch.get("kind") != "drainage":
+                continue
+            src, dst = ch.get("source"), ch.get("dest")
+            if not src or not dst or not src.startswith(("pond:", "tsf:")):
+                continue
+            avail = self._water_node_avail(src)
+            if avail <= EPS:
+                continue
+            cap = float(ch.get("capacity_m3_day", self.default_channel_m3_day)) * dt_days
+            moved = self._water_node_transfer(src, dst, min(avail * 0.5, cap))
+            if moved > EPS:
+                self.water.channel_flow_m3 += moved
+                ch["last_flow_m3_day"] = round(float(ch["last_flow_m3_day"]) + moved / dt_days, 1)
+
+        # 6. Pressurized Water Pipes & Pump Stations
+        for pipe_id, wp in sorted(self.mine_layout.water_pipes.items()):
+            src, dst = wp.get("source"), wp.get("dest")
+            if not src or not dst:
+                continue
+            attached_pumps = [
+                pm for pm in self.mine_layout.pumps.values()
+                if pm.get("active", True) and (pm.get("pipe_id") == pipe_id or (src and pm.get("node") == src))
+            ]
+            if attached_pumps:
+                rate_m3_day = sum(float(pm.get("capacity_m3_day", self.default_pump_m3_day)) for pm in attached_pumps)
+            elif src.startswith("pit:"):
+                rate_m3_day = self.dewatering_capacity_m3_day if self.dewatering_on else 0.0
             else:
-                self.water.river_discharge_m3 += pumped
+                rate_m3_day = float(wp.get("capacity_m3_day", self.default_pump_m3_day)) * 0.35
+            if rate_m3_day <= EPS:
+                continue
+            moved = self._water_node_transfer(src, dst, rate_m3_day * dt_days)
+            if moved > EPS:
+                self.water.pump_transfer_m3 += moved
+                flow_day = moved / dt_days
+                wp["last_flow_m3_day"] = round(flow_day, 1)
+                if attached_pumps:
+                    per_p = flow_day / len(attached_pumps)
+                    for pm in attached_pumps:
+                        pm["last_flow_m3_day"] = round(float(pm["last_flow_m3_day"]) + per_p, 1)
+
+        # 7. Automatic pit sump dewatering (when dewatering is ON)
+        if self.dewatering_on and self.water.pit_water_m3 > EPS:
+            pit_pumps = [
+                pm for pm in self.mine_layout.pumps.values()
+                if pm.get("active", True) and str(pm.get("node") or "").startswith("pit:")
+            ]
+            extra_cap = sum(float(pm.get("capacity_m3_day", 0.0)) for pm in pit_pumps)
+            pump_cap = (self.dewatering_capacity_m3_day + extra_cap) * dt_days
+            want = min(self.water.pit_water_m3, pump_cap)
+            if want > EPS:
+                # Prefer Evaporation / Contact Ponds with spare capacity, then primary TSF
+                rem = want
+                for kind in ("evap_pond", "contact_pond", "sediment_pond"):
+                    for _, wp_pond in sorted(self.mine_layout.water_ponds.items()):
+                        if wp_pond.kind != kind:
+                            continue
+                        spare = max(0.0, wp_pond.usable_capacity_m3 - wp_pond.volume_m3)
+                        take = min(rem, spare)
+                        if take > EPS:
+                            self.water.pit_water_m3 -= take
+                            wp_pond.volume_m3 += take
+                            self.water.pump_transfer_m3 += take
+                            rem -= take
+                        if rem <= EPS:
+                            break
+                    if rem <= EPS:
+                        break
+                if rem > EPS:
+                    tsf = self._primary_tsf()
+                    if tsf is not None:
+                        spare_tsf = max(0.0, tsf.max_pond_volume_m3 - tsf.pond_volume_m3)
+                        take = min(rem, spare_tsf) if self.zero_discharge else rem
+                        if take > EPS:
+                            self.water.pit_water_m3 -= take
+                            tsf.pond_volume_m3 += take
+                            self.water.dewater_to_tsf_m3 += take
+                            rem -= take
+                    elif not self.zero_discharge:
+                        self.water.pit_water_m3 -= rem
+                        self.water.river_discharge_m3 += rem
+                        rem = 0.0
+                # Under zero_discharge with no spare pond or TSF space, remaining water stays in pit!
+
+        # 8. Freeboard enforcement on Water Ponds and TSFs (zero-discharge overflows to Evap Pond -> Mine Pit)
+        for pid_wp, wp_pond in sorted(self.mine_layout.water_ponds.items()):
+            excess = wp_pond.volume_m3 - wp_pond.usable_capacity_m3
+            if excess > EPS:
+                wp_pond.volume_m3 -= excess
+                if self.zero_discharge:
+                    self._deposit_to_pond_or_pit(
+                        excess,
+                        preferred_kinds=("evap_pond", "contact_pond", "sediment_pond"),
+                        exclude_pond_id=pid_wp,
+                        allow_tsf=True,
+                    )
+                else:
+                    self.water.river_discharge_m3 += excess
 
         for _, tsf in sorted(self.mine_layout.tsfs.items()):
             excess = tsf.pond_volume_m3 - tsf.max_pond_volume_m3
             if excess > EPS:
                 tsf.pond_volume_m3 -= excess
-                self.water.river_discharge_m3 += excess
+                if self.zero_discharge:
+                    self._deposit_to_pond_or_pit(
+                        excess,
+                        preferred_kinds=("evap_pond", "contact_pond", "sediment_pond"),
+                        allow_tsf=False,
+                    )
+                else:
+                    self.water.river_discharge_m3 += excess
 
-        # Acid Rock Drainage (ARD) generation from exposed PAF waste & lime neutralization
+        # 9. Acid Rock Drainage (ARD) generation from exposed PAF waste & lime neutralization
         if has_paf:
             rain_factor = max(0.1, self.rainfall_mm_day / 2.5)
             unseg_acid = self.water.paf_waste_unsegregated_t * self.ard_rate_kg_t_day * rain_factor * dt_days
@@ -500,7 +820,14 @@ class MineSim:
     def water_balance(self) -> dict:
         tsf_pond = sum(t.pond_volume_m3 for t in self.mine_layout.tsfs.values())
         tsf_solids = sum(t.solids_t for t in self.mine_layout.tsfs.values())
-        return self.water.check(tsf_pond, tsf_solids, self.tailings_solids_t, waste_dumped_t=self.waste_dumped_t)
+        water_ponds = sum(wp.volume_m3 for wp in self.mine_layout.water_ponds.values())
+        return self.water.check(
+            tsf_pond,
+            tsf_solids,
+            self.tailings_solids_t,
+            waste_dumped_t=self.waste_dumped_t,
+            water_ponds_m3=water_ponds,
+        )
 
     def _advance_plant(self, dt: float) -> None:
         if dt <= EPS or not self.mine_layout.plants:
@@ -1325,7 +1652,13 @@ class MineSim:
     # --- running ----------------------------------------------------------
     def run_for(self, seconds: float) -> None:
         if seconds > 0:
-            if (self.mine_layout.tsfs or self.mine_layout.pits) and not self._water_process_started:
+            if (
+                self.mine_layout.tsfs
+                or self.mine_layout.pits
+                or self.mine_layout.water_ponds
+                or self.mine_layout.dumps
+                or self.mine_layout.plants
+            ) and not self._water_process_started:
                 self.ensure_water_process()
             self.env.run(until=self.env.now + seconds)
             if self._plant_process_started:
@@ -1730,6 +2063,7 @@ class MineSim:
             "road_capex_usd": econ["road_capex_usd"],
             "conveyor_capex_usd": econ["conveyor_capex_usd"],
             "pipeline_capex_usd": econ["pipeline_capex_usd"],
+            "water_infra_capex_usd": econ["water_infra_capex_usd"],
             "equipment_capex_usd": econ["equipment_capex_usd"],
             "capex_usd": econ["capex_usd"],
             "total_spend_usd": econ["total_spend_usd"],
@@ -1741,11 +2075,30 @@ class MineSim:
             "cashflow_history": list(self.cashflow_history),
             "tsf_solids_t": round(wb["tsf_solids_t"], 1),
             "tsf_pond_m3": round(wb["tsf_pond_m3"], 1),
+            "water_ponds_m3": round(wb["water_ponds_m3"], 1),
             "tsf_freeboard_m": round(primary_tsf.freeboard_m, 2) if primary_tsf is not None else None,
             "reclaim_water_m3": round(wb["reclaim_m3"], 1),
             "makeup_water_m3": round(wb["makeup_m3"], 1),
+            "rainfall_m3": round(wb["rainfall_m3"], 1),
+            "runoff_in_m3": round(wb["runoff_in_m3"], 1),
+            "diverted_runoff_m3": round(wb["diverted_runoff_m3"], 1),
+            "evaporation_m3": round(wb["evaporation_m3"], 1),
+            "channel_flow_m3": round(wb["channel_flow_m3"], 1),
+            "pump_transfer_m3": round(wb["pump_transfer_m3"], 1),
+            "overflow_to_pit_m3": round(wb["overflow_to_pit_m3"], 1),
             "pit_water_m3": round(wb["pit_water_m3"], 1),
+            "pit_water_depth_m": round(
+                wb["pit_water_m3"] / max(100.0, float(pit_for_geo.rect[2] * pit_for_geo.rect[3])), 2
+            ) if pit_for_geo is not None else 0.0,
+            "pit_water_elevation_m": round(
+                pit_for_geo.floor_elevation()
+                + wb["pit_water_m3"] / max(100.0, float(pit_for_geo.rect[2] * pit_for_geo.rect[3])),
+                2,
+            ) if pit_for_geo is not None else None,
             "river_discharge_m3": round(wb["river_discharge_m3"], 1),
+            "rainfall_mm_day": round(self.rainfall_mm_day, 2),
+            "evaporation_mm_day": round(self.evaporation_mm_day, 2),
+            "zero_discharge": self.zero_discharge,
             "dewatering_on": self.dewatering_on,
             "ard_treatment_on": self.ard_treatment_on,
             "naf_waste_t": round(wb["naf_waste_t"], 1),
