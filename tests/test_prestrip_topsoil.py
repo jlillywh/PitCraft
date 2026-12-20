@@ -193,3 +193,37 @@ def test_browser_prestrip_ui_and_readiness(bare_client):
             check=False,
         )
         assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+
+
+def test_assign_excavator_aligns_pit_start_to_haul_road_not_topsoil_road():
+    """When a topsoil road touches the WEST side first and the main haul road touches the EAST side,
+    assign_excavator aligns loading_point & excavator start to the EAST haul road entrance."""
+    w = World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    assert tools.propose_pit(w, x=155.0, y=150.0, width=90.0, length=80.0, depth=20.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_topsoil_stockpile(w, x=50.0, y=155.0, width=70.0, length=60.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_dump(w, x=330.0, y=200.0, width=90.0, length=80.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+
+    # Build WEST topsoil road first (initially sets pit loading_point on WEST edge x=150)
+    assert tools.propose_haul_road(w, [[150.0, 185.0], [125.0, 185.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert w.layout.loading_points[1][0] == pytest.approx(150.0)
+
+    # Build EAST main haul road to waste dump
+    assert tools.propose_haul_road(w, [[250.0, 190.0], [325.0, 220.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+
+    # Strip topsoil first (must still allow re-aligning dig start before digging begins!)
+    assert tools.strip_topsoil(w, pit_id=1)["ok"]
+    assert tools.strip_overburden(w, pit_id=1)["ok"]
+
+    # Assign fleet: pit loading_point & excavator must now anchor at EAST haul road (x=250)
+    assert tools.assign_excavator(w, pit_id=1, dump_id=2)["ok"]
+    assert w.layout.loading_points[1][0] == pytest.approx(250.0)
+    ex = w.sim.excavator_pose()
+    assert ex is not None
+    assert ex["x"] > 235.0  # right inside the EAST rim entrance, NOT the west side (155)
+    assert w.sim.explosives_kg == pytest.approx(0.0)
+    assert w.sim.mass_balance()["pit_volume_error_m3"] == pytest.approx(0.0, abs=1e-6)

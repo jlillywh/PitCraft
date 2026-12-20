@@ -77,7 +77,7 @@ const S = {
   trucks: new Map(), excavator: null, excavators: new Map(),
   conveyorBelts: [], dumpRamps: [], pitWallRamps: new Map(), dozers: [], loaders: [],
   dozerPhases: new Map(), loaderPhases: new Map(),
-  pitLakeGroup: null, lastStats: null, pinnedInspect: null,
+  pitLakeGroup: null, lastStats: null, lastReadiness: null, pinnedInspect: null,
   simTime: 0, passTime: 30, running: false, assigned: false,
   sub: {
     open: false,
@@ -2486,21 +2486,47 @@ function getActivePitWallRamp() {
   return null;
 }
 
+function clampAboveGround(vec, pad = 0.22) {
+  if (!S.heights) return;
+  const gz = heightAt(vec.x, -vec.z);
+  const minY = gz + pad - S.zRef;
+  if (vec.y < minY) vec.y = minY;
+}
+
 function visualGoalForEntity(entity, isTruck) {
   const t = entity.target;
   const goal = toV(t.x, t.y, t.z);
   let desiredHeading = t.heading;
 
-  // Keep excavators planted firmly on the flat active bench floor pad
+  // Keep excavators planted firmly on solid bench/ground surface (never buried underground)
   if (!isTruck) {
     const pitRamp = getActivePitWallRamp();
     if (pitRamp && t.z < pitRamp.floor_z + 0.5) {
       goal.y = (Math.max(t.z, pitRamp.floor_z) + 0.25) - S.zRef;
     }
+    clampAboveGround(goal, 0.22);
     return { goal, heading: desiredHeading };
   }
 
   if (isTruck) {
+    // Safety clearance: while a blast plume is active in the pit, hold in-pit trucks outside the rim
+    const pit0 = S.lastLayout?.pits?.[0];
+    const lp = pit0?.loading_point;
+    if (S.blastEffects.length > 0 && lp && (t.in_pit || t.state === 'ramp_down' || t.state === 'spot' || t.state === 'load')) {
+      const [px, py, pw, pl] = pit0.rect;
+      const ox = lp[0] - (px + pw * 0.5);
+      const oy = lp[1] - (py + pl * 0.5);
+      const od = Math.hypot(ox, oy) || 1.0;
+      const ux = ox / od, uy = oy / od;
+      const holdDist = 10.0 + ((t.id % 4) * 7.5);
+      const holdX = lp[0] + ux * holdDist;
+      const holdY = lp[1] + uy * holdDist;
+      const holdZ = S.heights ? heightAt(holdX, holdY) : S.zRef;
+      goal.copy(toV(holdX, holdY, holdZ + 0.25));
+      clampAboveGround(goal, 0.22);
+      return { goal, heading: Math.atan2(-uy, -ux) };
+    }
+
     // 0. In-pit wide wall-hugging spiral ramp (ramp_down, ramp_up, and in-pit queue)
     const pitRamp = getActivePitWallRamp();
     if (pitRamp && (t.state === 'ramp_down' || t.state === 'ramp_up' || (t.state === 'queue' && t.in_pit))) {
@@ -2510,6 +2536,7 @@ function visualGoalForEntity(entity, isTruck) {
         const sp = sampleWallRamp(pitRamp, frac * pitRamp.totalLen, laneHalf);
         if (sp) {
           goal.copy(toV(sp.x, sp.y, sp.z + 0.35));
+          clampAboveGround(goal, 0.22);
           return { goal, heading: sp.heading };
         }
       } else if (t.state === 'ramp_up') {
@@ -2517,6 +2544,7 @@ function visualGoalForEntity(entity, isTruck) {
         const sp = sampleWallRamp(pitRamp, (1.0 - frac) * pitRamp.totalLen, -laneHalf);
         if (sp) {
           goal.copy(toV(sp.x, sp.y, sp.z + 0.35));
+          clampAboveGround(goal, 0.22);
           return { goal, heading: sp.heading + Math.PI };
         }
       } else if (t.state === 'queue' && t.in_pit) {
@@ -2526,6 +2554,7 @@ function visualGoalForEntity(entity, isTruck) {
           const sp = sampleWallRamp(pitRamp, pitRamp.totalLen - backDist, laneHalf);
           if (sp) {
             goal.copy(toV(sp.x, sp.y, sp.z + 0.35));
+            clampAboveGround(goal, 0.22);
             return { goal, heading: sp.heading };
           }
         }
@@ -2601,6 +2630,7 @@ function visualGoalForEntity(entity, isTruck) {
     }
   }
 
+  clampAboveGround(goal, 0.22);
   return { goal, heading: desiredHeading };
 }
 
@@ -2617,6 +2647,7 @@ function moveToward(entity, f, isTruck = false) {
     o.position.lerp(goal, f);
     o.rotation.y = angleLerp(o.rotation.y, desiredHeading, f);
   }
+  clampAboveGround(o.position, 0.2);
 }
 
 // ---------------------------------------------------------------- HUD
@@ -3001,6 +3032,7 @@ function updateHud(state) {
   if ($('s-topsoil-t')) $('s-topsoil-t').textContent = `${fmt(s.topsoil_stripped_t ?? 0)} t`;
   if ($('s-freedig-m3')) $('s-freedig-m3').textContent = `${fmt(s.free_dig_bank_m3 ?? 0)} m³`;
   const rd = s.readiness || {};
+  S.lastReadiness = rd;
   $('chk-seq-drill')?.classList.toggle('done', Boolean(rd.drilled_ready));
   $('chk-seq-topsoil-fac')?.classList.toggle('done', Boolean(rd.has_pit && rd.has_topsoil_pile && rd.topsoil_connected));
   $('chk-seq-topsoil-strip')?.classList.toggle('done', Boolean(rd.topsoil_stripped));
@@ -3391,12 +3423,41 @@ $('cmd-form').addEventListener('submit', (e) => {
   if (text) say(text);
   $('cmd').value = '';
 });
+function highlightSequenceButton(btnId) {
+  const stats = $('stats');
+  if (stats) setPanelCollapsed(stats, false);
+  const el = $(btnId);
+  if (!el) return;
+  const det = el.closest('details');
+  if (det) det.open = true;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('btn-pulse');
+  void el.offsetWidth;
+  el.classList.add('btn-pulse');
+  el.focus();
+}
+
 $('btn-play').addEventListener('click', () => {
   const starting = $('btn-play').textContent === 'Start';
   if (starting && !S.assigned) {
     setTool('assign');
     log('No excavator/trucks assigned yet. Click Assign in the Assign & Cutoff panel (all built destinations are pre-selected), then click Start.');
     return;
+  }
+  if (starting) {
+    const rd = S.lastReadiness || {};
+    const pitDug = Number(S.lastStats?.pit_removed_bank_m3 ?? 0);
+    const blastedNow = Number(S.lastStats?.blasted_in_place_m3 ?? 0);
+    if (rd.has_pit && !rd.topsoil_stripped && pitDug <= 0) {
+      highlightSequenceButton('btn-strip-topsoil');
+      log('Safe startup (Step 1/3): Pit topsoil is still intact. Click "Strip Topsoil" in Mine Sequence (0 kg explosives — saves organic soil to Topsoil Pile), then "Free-Dig OB" before starting haulage.');
+      return;
+    }
+    if (rd.has_pit && !rd.overburden_ready && blastedNow <= 0 && pitDug <= 0) {
+      highlightSequenceButton('btn-strip-ob');
+      log('Safe startup (Step 2/3): Release Bench 1 unconsolidated overburden first. Click "Free-Dig OB" in Mine Sequence (0 kg explosives — mechanical free-dig, no blasting under trucks), then click Start.');
+      return;
+    }
   }
   command(starting ? 'start' : 'pause');
 });
@@ -3522,8 +3583,19 @@ $('btn-blast').addEventListener('click', () => {
     command('blast');
   }
 });
-$('btn-strip-topsoil')?.addEventListener('click', () => callTool('strip_topsoil', {}));
-$('btn-strip-ob')?.addEventListener('click', () => callTool('strip_overburden', {}));
+$('btn-strip-topsoil')?.addEventListener('click', async () => {
+  const r = await callTool('strip_topsoil', {});
+  if (r && r.ok !== false) {
+    highlightSequenceButton('btn-strip-ob');
+    log('Next (Step 2/3): Click "Free-Dig OB" to release Bench 1 overburden (0 kg explosives), then click Start.');
+  }
+});
+$('btn-strip-ob')?.addEventListener('click', async () => {
+  const r = await callTool('strip_overburden', {});
+  if (r && r.ok !== false) {
+    log('Ready (Step 3/3): Bench 1 overburden released for mechanical free-digging (0 kg explosives). Click Start to begin safe haulage!');
+  }
+});
 $('chk-autoblast').addEventListener('change', async (e) => {
   autoBlastPending = true;
   try {

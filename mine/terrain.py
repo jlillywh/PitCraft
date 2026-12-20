@@ -197,7 +197,12 @@ class Pit:
                 prev_blasted.append({int(b_order[k]): float(b_blasted[k]) for k in nz})
 
         self.order = _order_by_distance(self.terrain, self.cells, *start_xy)
-        self.surface = self.terrain.flat[self.order].copy()  # pre-mining elevation, in dig order
+        src_flat = (
+            self.terrain.original.reshape(-1)
+            if getattr(self, "topsoil_stripped", False)
+            else self.terrain.flat
+        )
+        self.surface = src_flat[self.order].copy()  # pre-mining elevation, in dig order
 
         x0, y0, w, l = self.rect
         j, i = np.divmod(self.order, self.terrain.nx)
@@ -241,7 +246,7 @@ class Pit:
 
     def set_start(self, start_xy: tuple[float, float]) -> None:
         """Re-order dig cells from a new loading point (only before digging starts)."""
-        if self.removed_bank_m3 > 0 or self.topsoil_stripped:
+        if self.removed_bank_m3 > EPS:
             return
         self._build_benches(start_xy)
 

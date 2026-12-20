@@ -317,6 +317,10 @@ class MineSim:
         self.route = route
         self.route_ore = route_ore
         self.route_paf = route_paf
+        # Align pit's active loading portal & dig start order to the assigned haul road entrance
+        # (so an earlier topsoil-only road on the opposite side never pulls excavators/trucks across uncut ground)
+        if self.pit.removed_bank_m3 <= EPS:
+            self.mine_layout.set_loading_point(pit_id, route.start)
         if spawn_trucks and self.active_trucks == 0:
             for _ in range(int(self.cfg["trucks"]["count"])):
                 self.add_truck()
