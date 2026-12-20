@@ -1,5 +1,7 @@
 # PitCraft roadmap
 
+> **Product Direction (Updated 2026-12-19):** PitCraft started as a local brainstorm prototype and has grown into a long-term **hosted educational 3D mining engineering simulator** (Gold, Copper, Iron). The roadmap now prioritizes **(1) hosting PitCraft cleanly on Jason's Heroku site** and **(2) elevating live chat/voice interaction with an embedded AI mining-engineer agent into a flagship core capability**, alongside realistic inter-component operational feedback loops.
+
 Status key: ✅ done · 🔜 next · ⬜ not started
 
 ## ✅ Phase 1 – Flat ground and haulage loop
@@ -115,3 +117,31 @@ Done (2026-12-18):
 - Capital improvements, multi-excavator loading & ore/slurry transport links (`mine/layout.py`, `mine/haulage.py`, `mine/plant.py`, `mine/tools.py`, `mine/save.py`, `web/`): purchasable additional hydraulic excavators (up to 6 parallel loading bays with articulated 4-DOF IK bucket-to-truck-bed animations), haul trucks (`$1.2M`), excavator bucket/hydraulics upgrades (`$0.6M`, Tier 1–3), and plant capacity expansions (`+2,000 t/d`), plus buildable **Ore Conveyor** (`$450/m`, stockpile → plant) and twin HDPE **Slurry & Reclaim Pipeline** (`$320/m`, plant → TSF) components that physically gate ore processing (`needs_conveyor` / `needs_pipeline`).
 - Headless Chrome GUI E2E test harness (`scripts/e2e_gui.mjs`, `tests/test_e2e_gui.py`): zero-dependency native CDP browser walkthrough that starts Django + headless Chrome, verifies zero topbar/panel overlap, exercises panel expand/collapse, drills an exploration grid via canvas drag, inspects Core Log & Subsurface 3D, builds a full mine (Pit, Topsoil Pile, Waste Dump, Ore Stockpile, PAF Dump, Haul Roads, Plant, TSF, Ore Conveyor, Slurry Pipe), verifies physical gating, runs live playback + time-skip + Capital Improvements, and asserts closed mass/gold/water balances with zero JS/API errors.
 - Map component hover/click inspector, zero-discharge environmental water balance & **Water Conveyance** toolbar (`mine/water.py`, `mine/layout.py`, `mine/haulage.py`, `mine/tools.py`, `mine/save.py`, `web/`): hovering or clicking any built component in Orbit mode shows live engineering state; site-wide precipitation, evaporation, and pad surface runoff enforce zero discharge by default (routing uncontained runoff/overflow into the mine pit as a visible 3D pit lake coupled to wall FoS); adds **Water Conveyance** drawing tools (`Water Pond`: contact / sediment / evaporation ponds, `Diversion Ch.`, `Drainage Ch.`, `Water Pipe`, `Pump Station`) and live climate presets (`Arid` → `Storm`) with exact closed water balance (`0.0 m³` error).
+- Realistic earthworks, safe startup & CAD-style UI (`mine/terrain.py`, `mine/haulage.py`, `web/`): 37° angle-of-repose sloped dump lifts, smooth dump access ramps, multi-bay side-by-side tipping, tracked dozers & ROM reclaim loader, 12 m wide 10%-grade wall-hugging pit spiral haul ramps, East haul-road dig alignment, above-grade equipment clamping, safe **Strip Topsoil → Free-Dig OB → Start** gating, vendored local Three.js `0.170.0`, embedded AI agent prototype (local Antigravity CLI + Gemini/Anthropic adapters), and CAD-style standard top Menu Bar (`File`, `View`, `Explore`, `Operations`, `Simulation`) with separate Quick-Action Bar and physical-only Drawing Toolbar.
+
+## 🔜 Phase 10 – Inter-Component Operational Feedback & Living Mine Lifecycle
+Detailed component plan: [`docs/phase10-feedback-plan.md`](docs/phase10-feedback-plan.md).
+**Current focus (local-first agile development):** Couple mine components into true closed-loop operational feedback so students experience real upstream/downstream bottlenecks across **Gold, Copper, and Iron** mines—and can iteratively modify, expand, and rebalance a running mine in response.
+
+Planned increments (one feedback loop at a time):
+- **10.1 Stockpile & Dump Capacity Backpressure → Pit Dispatch:** Finite 37° geometric capacities on Ore Stockpiles, Waste Dumps, PAF Dumps, and Topsoil Piles; `≥ 80%` full throttles pit excavators, `100%` halts dumping until milled or expanded.
+- **10.2 Pit Excavation Progression, Wall FoS & Sump Flooding Gating:** Contiguous ramp-fed bench access rules, `wall_fos < 1.10` geotechnical stability hold, and `pit_water_depth > 1.0 m` flooded-bench pause until dewatering pumps clear the sump.
+- **10.3 TSF Freeboard & Process Water Feedback → Plant Throttle/Shutdown:** Freeboard `< 2.0 m` throttles mill throughput, `< 0.5 m` halts slurry discharge; water scarcity in arid climates scales throughput to available reclaim/pond water.
+- **10.4 Gold / Copper / Iron Ore-Domain Metallurgy & Mill Starvation:** Weathering-domain mismatch penalties (e.g. refractory sulfide ore on Heap Leach, oxide Cu in Flotation, low-grade Fe dilution) and `< 4 h` ROM buffer plant turndown.
+- **10.5 Iterative Mine Modifications, Expansions & Live Feedback UI:** Mid-simulation modifications (pit deepening/pushbacks, adding/reassigning stockpiles, dumps, roads, and water conveyance, dump crest bay limits, fleet bottleneck advisor) plus a live **Cause → Effect → Engineering Fix** System Feedback banner.
+
+## 🔜 Phase 11 – Flagship Local Embedded AI Engineering Agent (Voice & Chat)
+Elevate chatting and speaking with the local embedded AI mining-engineer agent (powered by local Antigravity CLI) into PitCraft's **core educational co-pilot** for building, inspecting, and iteratively modifying the mine.
+
+Planned scope:
+- **Dedicated Live Copilot Chat & Voice UX:** Responsive replies, clear tool-call transparency (with Confirm/Cancel guardrails), continuous pause-tolerant voice dictation, optional speaker TTS playback, and clickable engineering prompts (*"Walk me through building a gold mine"*, *"Why is my pit throttled?"*).
+- **Context-Aware Engineering Tutor:** Agent reads live mine telemetry, geology/core logs, geotechnical FoS, water balance, cashflow, and Phase 10 operational bottlenecks to explain *why* events happen across Gold, Copper, and Iron flows—and drives the 3D camera + component inspector to highlight what it is explaining.
+- **Iterative Co-Builder:** Proposes targeted mid-run expansions (new stockpile, road re-route, evaporation pond, pump station, fleet/plant upgrade) directly in response to live system feedback.
+
+## ⬜ Phase 12 – Cloud / Heroku Hosting & Multi-User Web Deployment *(Deferred — Later Milestone)*
+Explicitly deferred until local gameplay, educational process depth, and iterative living-mine workflows are dialed in.
+
+Planned future scope:
+- **Per-Session Isolated Worlds:** Replace the module-level `mine.world` singleton with session-scoped `World` instances (signed cookie / session ID registry with idle TTL eviction, memory caps, and thread safety).
+- **Cloud Hosting Packaging (Heroku):** `Procfile` (`gunicorn`), `WhiteNoise` static serving (with vendored Three.js), environment-driven `DEBUG=0`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, HTTPS redirect, `/healthz` readiness probe, persistent DB/object saves, and bundled starter scenarios.
+- **Cloud LLM Provider Parity & Safety:** Hosted Gemini/Anthropic API support via Config Vars, per-session rate limits, token/turn budgets, and optional Bring-Your-Own-Key (BYOK).

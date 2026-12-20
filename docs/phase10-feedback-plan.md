@@ -1,7 +1,9 @@
 # Phase 10 – Inter-Component Operational Feedback & Realistic Mine Process Coupling
 
-## Educational Goal
-PitCraft is an educational engineering simulator for learning everything required to explore, design, build, and operate an open-pit **Gold**, **Copper**, or **Iron** mine. Real mines are not independent counters running in parallel — they are **coupled physical systems** where upstream access, intermediate stockpile buffers, processing plant limits, tailings/water safety, geotechnical wall stability, and working capital continuously feed back into operations.
+## Educational Goal & Local-First Focus
+PitCraft is a **local-first educational engineering simulator** for learning everything required to explore, design, build, run, and iteratively expand an open-pit **Gold**, **Copper**, or **Iron** mine (cloud/Heroku hosting is explicitly deferred to Phase 12 until local gameplay, operational feedback depth, and iterative living-mine workflows are dialed in).
+
+Real mines are not static layouts or independent counters running in parallel — they are **coupled, living physical systems** where upstream access, intermediate stockpile buffers, processing plant limits, tailings/water safety, geotechnical wall stability, and working capital continuously feed back into operations, prompting the operator (or local embedded AI agent) to modify and expand the mine mid-run.
 
 Each component below is designed to be implemented **one feedback loop at a time**, with:
 - Clear physical engineering assumptions in `pitcraft.toml` and `ASSUMPTIONS.md`,
