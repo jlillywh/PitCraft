@@ -1914,13 +1914,13 @@ class MineSim:
                         if dump_hold is not None:
                             slot["state"] = dump_hold
                             self._sync_excavator_state()
-                            yield env.timeout(60.0)
+                            yield env.timeout(300.0)
                             continue
                         pit_hold = self._pit_safety_hold_reason(pit)
                         if pit_hold is not None:
                             slot["state"] = pit_hold
                             self._sync_excavator_state()
-                            yield env.timeout(60.0)
+                            yield env.timeout(300.0)
                             continue
                         if pit.has_blasted_on_current_bench():
                             break
@@ -2194,8 +2194,8 @@ class MineSim:
         return self._pit_flooded
 
     def _pit_wall_stability_hold(self, pit: Pit | None) -> dict | None:
-        """Return geotechnical dict if an engineered pit's wall FoS drops below critical_fos."""
-        if pit is None or (not pit.ramp and pit.batter_angle_deg >= 89.5):
+        """Return geotechnical dict if an engineered benched pit's wall FoS drops below critical_fos."""
+        if pit is None or pit.batter_angle_deg >= 89.5:
             return None
         pd = self.cfg.get("pit_design", {})
         crit = float(pd.get("critical_fos", 1.10))
