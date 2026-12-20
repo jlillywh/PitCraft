@@ -178,10 +178,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .stats-toggle input[type="checkbox"] { margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 
 body.draw-mode #view { cursor: crosshair; }
-#toolbar { top: var(--top-offset); left: 10px; width: 138px; padding: 8px;
-  max-height: calc(100vh - var(--top-offset) - var(--bottom-offset)); overflow-y: auto; z-index: 10; }
-#toolbar > .panel-body { display: flex; flex-direction: column; gap: 5px; }
-.tool-btn { text-align: left; padding: 5px 8px; font-size: 12px; }
+#toolbar { top: var(--top-offset); left: 10px; bottom: 10px; width: 144px; padding: 8px;
+  overflow-y: auto; z-index: 10; }
+#toolbar.collapsed { bottom: auto; }
+#toolbar > .panel-body { display: flex; flex-direction: column; gap: 4px; }
+.tool-btn { text-align: left; padding: 4px 8px; font-size: 12px; }
 .tool-btn.active { background: #6b4f12; border-color: var(--accent); color: #fff; font-weight: 600; }
 .tool-cat { font-size: 10px; text-transform: uppercase; letter-spacing: 0.9px; color: var(--muted);
   border-top: 1px solid var(--line); margin-top: 4px; padding-top: 5px; font-weight: 700; }
@@ -275,10 +276,13 @@ body.draw-mode #view { cursor: crosshair; }
 .st-ore { background: #b58316; color: #fff; }
 .st-paf { background: #7e22ce; color: #fff; }
 
-#console { left: 10px; bottom: 10px; width: min(640px, calc(100% - 20px)); padding: 8px; z-index: 12; }
-#console.collapsed { min-width: 130px; max-width: min(640px, calc(100% - 20px)); }
+#console { left: var(--left-offset); right: var(--right-offset); bottom: 10px;
+  width: min(680px, calc(100vw - var(--left-offset) - var(--right-offset)));
+  margin-inline: auto; padding: 8px; z-index: 12; }
+#console.collapsed { width: fit-content !important; min-width: 155px;
+  max-width: min(680px, calc(100vw - var(--left-offset) - var(--right-offset))); }
 #console.collapsed #pending-bar { margin-top: 6px; margin-bottom: 0; }
-#log { height: 150px; overflow-y: auto; white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace;
+#log { height: 118px; overflow-y: auto; white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace;
   padding: 2px 4px 6px; }
 #log .you { color: var(--accent); }
 #log .sys { color: var(--muted); }
