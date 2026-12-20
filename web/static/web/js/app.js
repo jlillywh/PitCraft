@@ -584,60 +584,68 @@ function buildLayout(layout) {
       const rampFillMat = new THREE.MeshLambertMaterial({ color: isOre ? 0xb59b5c : (isPaf ? 0x6b5b7b : 0x7c766d) });
       const bermMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
 
-      // Start ramp at surface road end (4 m outside dump toe) and climb onto the active top deck
-      const startX = edgeX - ux * 5.0;
-      const startY = edgeY - uy * 5.0;
+      // Start ramp at surface road end and climb cleanly above the 37° sloped outer face onto the active top deck
+      const roadGap = Math.max(5.0, Math.min(13.0, Math.hypot(tipX - edgeX, tipY - edgeY) + 5.0));
+      const startX = edgeX - ux * roadGap;
+      const startY = edgeY - uy * roadGap;
       const roadZ = heightAt(startX, startY);
-      // Sample top lift elevation well inside the dump so the ramp lands cleanly on top of the active deck
-      const sampleIn = Math.min(spanIn * 0.42, 24);
+      // Sample top lift elevation inside the sloped deck (past the 37° outer batter)
+      const sampleIn1 = Math.min(spanIn * 0.30, 18);
+      const sampleIn2 = Math.min(spanIn * 0.45, 28);
       const topZ = Math.max(
         roadZ,
-        heightAt(edgeX + ux * sampleIn, edgeY + uy * sampleIn),
-        heightAt(edgeX + ux * Math.min(spanIn * 0.25, 14), edgeY + uy * Math.min(spanIn * 0.25, 14)),
+        heightAt(edgeX + ux * sampleIn1, edgeY + uy * sampleIn1),
+        heightAt(edgeX + ux * sampleIn2, edgeY + uy * sampleIn2),
       );
       const rise = Math.max(0, topZ - roadZ);
-      const rampLen = rise > 0.4
-        ? Math.min(spanIn * 0.48, Math.max(18, rise * 2.1))
-        : 12;
+      const insideRun = rise > 0.4
+        ? Math.min(spanIn * 0.42, Math.max(14, rise / Math.tan(37 * Math.PI / 180) + 3.0))
+        : 10;
+      const rampLen = roadGap + insideRun;
       const topX = startX + ux * rampLen;
       const topY = startY + uy * rampLen;
 
-      // 3D sloped gravel haul ramp + earthwork fill embankment underneath + twin safety berms
-      const pStart = toV(startX, startY, roadZ + 0.18);
-      const pTop = toV(topX, topY, topZ + 0.18);
-      const seg = pTop.clone().sub(pStart);
-      const segLen = Math.max(1.0, seg.length());
-      const segMid = pStart.clone().add(pTop).multiplyScalar(0.5);
-      const pitch = Math.asin(Math.max(-0.55, Math.min(0.55, seg.y / segLen)));
+      // Build ramp as 6 smooth segments following max(linear grade, terrain + 0.35 m) so it NEVER burrows inside a pile
+      const nSegs = 6;
+      const rampPts = [];
+      for (let si = 0; si <= nSegs; si++) {
+        const frac = si / nSegs;
+        const rx = startX + ux * (rampLen * frac);
+        const ry = startY + uy * (rampLen * frac);
+        const linZ = roadZ + rise * frac;
+        const terrZ = heightAt(rx, ry);
+        const rz = si === 0 ? roadZ : (si === nSegs ? topZ : Math.max(linZ, terrZ + 0.35));
+        rampPts.push({ x: rx, y: ry, z: rz });
+      }
+      for (let si = 0; si < nSegs; si++) {
+        const a = rampPts[si], b = rampPts[si + 1];
+        const pA = toV(a.x, a.y, a.z + 0.22);
+        const pB = toV(b.x, b.y, b.z + 0.22);
+        const seg = pB.clone().sub(pA);
+        const segLen = Math.max(0.5, seg.length());
+        const segMid = pA.clone().add(pB).multiplyScalar(0.5);
+        const pitch = Math.asin(Math.max(-0.62, Math.min(0.62, seg.y / segLen)));
+        const rGrp = new THREE.Group();
+        rGrp.position.copy(segMid);
+        rGrp.rotation.order = 'YXZ';
+        rGrp.rotation.y = rampYaw;
+        rGrp.rotation.z = pitch;
+        rGrp.add(box(segLen + 0.4, 0.45, 11.5, rampRoadMat, 0, 0, 0));
+        rGrp.add(box(segLen + 0.4, 0.9, 0.85, bermMat, 0, 0.52, -5.85));
+        rGrp.add(box(segLen + 0.4, 0.9, 0.85, bermMat, 0, 0.52, 5.85));
+        g.add(rGrp);
 
-      const rampGrp = new THREE.Group();
-      rampGrp.position.copy(segMid);
-      rampGrp.rotation.order = 'YXZ';
-      rampGrp.rotation.y = rampYaw;
-      rampGrp.rotation.z = pitch;
-      // Road running surface (11.5 m wide)
-      rampGrp.add(box(segLen, 0.45, 11.5, rampRoadMat, 0, 0, 0));
-      // Twin yellow shoulder safety berms along ramp edges
-      rampGrp.add(box(segLen, 0.95, 0.85, bermMat, 0, 0.55, -5.85));
-      rampGrp.add(box(segLen, 0.95, 0.85, bermMat, 0, 0.55, 5.85));
-      g.add(rampGrp);
-
-      // Solid earthwork embankment wedge supporting the sloped ramp down to natural ground
-      if (rise > 0.4) {
-        const steps = 6;
-        for (let si = 1; si <= steps; si++) {
-          const frac = si / steps;
-          const fx = startX + ux * (rampLen * (frac - 0.5 / steps));
-          const fy = startY + uy * (rampLen * (frac - 0.5 / steps));
-          const fz = roadZ + rise * frac;
-          const colH = Math.max(0.4, fz - roadZ);
-          const block = new THREE.Mesh(
-            new THREE.BoxGeometry((rampLen / steps) * 1.15, colH, 13.0 + colH * 0.6),
+        // Solid earthwork embankment fill down to natural ground
+        const midZ = (a.z + b.z) * 0.5;
+        const colH = Math.max(0.3, midZ - roadZ);
+        if (colH > 0.35) {
+          const fill = new THREE.Mesh(
+            new THREE.BoxGeometry((rampLen / nSegs) * 1.18, colH, 13.0 + colH * 0.7),
             rampFillMat
           );
-          block.position.copy(toV(fx, fy, roadZ + colH * 0.5));
-          block.rotation.y = rampYaw;
-          g.add(block);
+          fill.position.copy(toV((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, roadZ + colH * 0.5));
+          fill.rotation.y = rampYaw;
+          g.add(fill);
         }
       }
 
@@ -674,7 +682,7 @@ function buildLayout(layout) {
         topX, topY, topZ,
         crestX, crestY,
         ux, uy, lx, ly,
-        rampLen, rampYaw,
+        rampLen, rampYaw, rampPts,
         maxLat: Math.max(6, padW * 0.36),
       });
 
@@ -831,10 +839,21 @@ function buildLayout(layout) {
   for (const cv of layout.conveyors || []) {
     const pts = cv.points || [];
     if (pts.length < 2) continue;
+    const spObj = dumps.find((d) => d.id === cv.stockpile_id) || dumps.find((d) => d.kind === 'ore');
+    let ox = pts[1][0] - pts[0][0];
+    let oy = pts[1][1] - pts[0][1];
+    const oLen = Math.hypot(ox, oy);
+    if (oLen > 0.1) { ox /= oLen; oy /= oLen; }
+    else { ox = -1; oy = 0; }
+    // Place hopper cleanly on natural ground 14 m outside the stockpile toe and start conveyor gallery right at the hopper!
+    const hx = pts[0][0] + ox * 14.0;
+    const hy = pts[0][1] + oy * 14.0;
+    const hz = heightAt(hx, hy);
+    const drawPts = [[hx, hy], ...pts.slice(1)];
     const elev = 3.2;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
-      const z1 = heightAt(x1, y1) + elev;
+    for (let i = 0; i < drawPts.length - 1; i++) {
+      const [x1, y1] = drawPts[i], [x2, y2] = drawPts[i + 1];
+      const z1 = (i === 0 ? hz + 2.3 : heightAt(x1, y1) + elev);
       const z2 = heightAt(x2, y2) + elev;
       const p1 = toV(x1, y1, z1), p2 = toV(x2, y2, z2);
       const seg = p2.clone().sub(p1);
@@ -875,17 +894,6 @@ function buildLayout(layout) {
       S.conveyorBelts.push({ p1, p2, lumps });
     }
     // ROM Reclaim Hopper & Articulated Front-End Wheel Loader at natural ground level outside stockpile toe
-    const spObj = dumps.find((d) => d.id === cv.stockpile_id) || dumps.find((d) => d.kind === 'ore');
-    // Outward direction from stockpile toe toward plant along conveyor axis
-    let ox = pts[1][0] - pts[0][0];
-    let oy = pts[1][1] - pts[0][1];
-    const oLen = Math.hypot(ox, oy);
-    if (oLen > 0.1) { ox /= oLen; oy /= oLen; }
-    else { ox = -1; oy = 0; }
-    // Place hopper cleanly on natural ground 14 m outside the stockpile toe (clear room for loader apron)
-    const hx = pts[0][0] + ox * 14.0;
-    const hy = pts[0][1] + oy * 14.0;
-    const hz = heightAt(hx, hy);
     const hopGrp = new THREE.Group();
     hopGrp.position.copy(toV(hx, hy, hz));
     // Flat concrete/gravel reclaim pad apron at ground level
@@ -2360,8 +2368,14 @@ function visualGoalForEntity(entity, isTruck) {
             const laneShift = t.state === 'haul' ? -2.4 : 2.4; // keep loaded & empty trucks in separate ramp lanes
             const rx = ramp.startX + ramp.ux * (ramp.rampLen * frac) + ramp.lx * laneShift;
             const ry = ramp.startY + ramp.uy * (ramp.rampLen * frac) + ramp.ly * laneShift;
-            const rz = ramp.roadZ + (ramp.topZ - ramp.roadZ) * frac + 0.35;
-            goal.copy(toV(rx, ry, rz));
+            let rz = ramp.roadZ + (ramp.topZ - ramp.roadZ) * frac;
+            if (Array.isArray(ramp.rampPts) && ramp.rampPts.length >= 2) {
+              const fIdx = frac * (ramp.rampPts.length - 1);
+              const i0 = Math.min(ramp.rampPts.length - 2, Math.floor(fIdx));
+              const tSeg = fIdx - i0;
+              rz = ramp.rampPts[i0].z + (ramp.rampPts[i0 + 1].z - ramp.rampPts[i0].z) * tSeg;
+            }
+            goal.copy(toV(rx, ry, rz + 0.45));
             desiredHeading = t.state === 'haul' ? ramp.rampYaw : (ramp.rampYaw + Math.PI);
           }
         }
