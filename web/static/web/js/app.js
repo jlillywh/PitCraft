@@ -685,7 +685,7 @@ function buildLayout(layout) {
       const lx = -uy, ly = ux; // lateral axis along the crest
       const spanIn = ux !== 0 ? dw : dl;
       const spanLat = ux !== 0 ? dl : dw;
-      const rampYaw = Math.atan2(-uy, ux);
+      const rampYaw = Math.atan2(uy, ux);
       const loadMat = isOre ? ORE_LOAD : (isPaf ? PAF_LOAD : WASTE_LOAD);
       const rampRoadMat = new THREE.MeshLambertMaterial({ color: 0x4b5563 });
       const rampFillMat = new THREE.MeshLambertMaterial({ color: isOre ? 0xb59b5c : (isPaf ? 0x6b5b7b : 0x7c766d) });
@@ -782,41 +782,63 @@ function buildLayout(layout) {
         rampPts.push({ x: startX, y: startY, z: roadZ }, { x: topX, y: topY, z: topZ });
       }
 
-      // Seat the top tipping pad & yellow crest safety berm strictly on solid deck (zero diving-board overhang!)
+      // Seat the top tipping pad strictly on solid deck (zero diving-board overhang!)
       let solidDeck = 0.0;
       for (let d = 0.5; d <= 8.5; d += 0.5) {
         const tz = heightAt(topX + ux * d, topY + uy * d);
         if (Math.abs(tz - topZ) <= 1.0) solidDeck = d;
         else break;
       }
-      const padDepth = Math.max(1.5, solidDeck - 0.6);
+      const padDepth = Math.max(2.0, solidDeck - 0.5);
       const padW = Math.min(spanLat - 12, 22);
       const apronCenterX = topX + ux * (padDepth * 0.5);
       const apronCenterY = topY + uy * (padDepth * 0.5);
-      const crestX = topX + ux * Math.max(0.5, solidDeck - 0.3);
-      const crestY = topY + uy * Math.max(0.5, solidDeck - 0.3);
+      const crestX = topX + ux * Math.max(1.0, solidDeck - 0.2);
+      const crestY = topY + uy * Math.max(1.0, solidDeck - 0.2);
       const crestGroundZ = heightAt(crestX, crestY);
       const apronZ = Math.min(topZ, heightAt(apronCenterX, apronCenterY), crestGroundZ + 0.8);
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(padDepth + 0.8, 0.26, padW), rampRoadMat);
-      apron.position.copy(toV(apronCenterX, apronCenterY, apronZ + 0.16));
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(padDepth + 0.8, 0.24, padW), rampRoadMat);
+      apron.position.copy(toV(apronCenterX, apronCenterY, apronZ + 0.14));
       apron.rotation.y = rampYaw;
       g.add(apron);
 
-      // Yellow crest safety berm right along the solid tipping edge
+      // Sloped rock-fill safety windrow along the outer shoulders ONLY once an elevated drop-off exists (rise > 1.2 m).
+      // Keeps the center dozer push-slot open so trucks short-dump onto the deck and the dozer pushes loads forward cleanly!
       const crestZ = Math.min(apronZ, crestGroundZ);
-      const berm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.05, padW), bermMat);
-      berm.position.copy(toV(crestX, crestY, crestZ + 0.55));
-      berm.rotation.y = rampYaw;
-      g.add(berm);
+      if (rise > 1.2) {
+        const bermShape = new THREE.Shape();
+        bermShape.moveTo(-0.9, 0);
+        bermShape.lineTo(-0.35, 0.95);
+        bermShape.lineTo(0.35, 0.95);
+        bermShape.lineTo(0.9, 0);
+        bermShape.closePath();
+        const wingW = Math.max(3.0, padW * 0.34);
+        const slotGap = Math.min(6.5, padW * 0.28);
+        for (const sideSign of [-1, 1]) {
+          const bGeo = new THREE.ExtrudeGeometry(bermShape, { depth: wingW, bevelEnabled: false });
+          bGeo.translate(0, 0, -wingW * 0.5);
+          const bMesh = new THREE.Mesh(bGeo, rampFillMat);
+          const latShift = sideSign * (slotGap * 0.5 + wingW * 0.5);
+          const bx = crestX + ux * 0.5 + lx * latShift;
+          const by = crestY + uy * 0.5 + ly * latShift;
+          bMesh.position.copy(toV(bx, by, Math.min(crestZ, heightAt(bx, by)) + 0.05));
+          bMesh.rotation.y = rampYaw;
+          g.add(bMesh);
+          // Subtle yellow reflective safety marker post on each windrow shoulder
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.45, 6), bermMat);
+          post.position.copy(toV(bx, by, Math.min(crestZ, heightAt(bx, by)) + 0.95));
+          g.add(post);
+        }
+      }
 
-      // Freshly tipped muckpile mound only visible once material is dumped
+      // Freshly tipped muckpile mound right at the truck tailgate line on the open pad (only visible once dumped)
       const moundScale = dump.tonnes > 0 ? 1.0 : 0.001;
-      const moundX = crestX + ux * 3.5;
-      const moundY = crestY + uy * 3.5;
-      const mound = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.9, 10), loadMat);
+      const moundX = crestX - ux * 0.4;
+      const moundY = crestY - uy * 0.4;
+      const mound = new THREE.Mesh(new THREE.ConeGeometry(3.4, 1.7, 10), loadMat);
       mound.visible = dump.tonnes > 0;
       mound.scale.set(moundScale, moundScale, moundScale);
-      mound.position.copy(toV(moundX, moundY, heightAt(moundX, moundY) + 0.8));
+      mound.position.copy(toV(moundX, moundY, heightAt(moundX, moundY) + 0.7));
       g.add(mound);
 
       // Record ramp & top-deck tipping bays for smooth truck climbing and non-overlapping bays
@@ -831,8 +853,17 @@ function buildLayout(layout) {
         maxLat: Math.max(5.5, padW * 0.34),
       });
 
-      // Tracked spreading bulldozer working on top of the lift past the crest berm
-      const pushDist = Math.min(26, Math.max(10, spanIn - rampLen - 16));
+      // Tracked spreading bulldozer staged on the same open tipping deck so it can push dumped loads forward
+      let activePush = 6.0;
+      if (dump.tonnes > 0) {
+        const maxP = Math.min(20.0, Math.max(6.0, spanIn - deckIn - 10.0));
+        for (let d = 2.0; d <= maxP; d += 2.0) {
+          const px = crestX + ux * d;
+          const py = crestY + uy * d;
+          if (px < dx + 3 || px > dx + dw - 3 || py < dy + 3 || py > dy + dl - 3) break;
+          if (heightAt(px, py) > roadZ + 0.35) activePush = d;
+        }
+      }
       const dozer = makeDozer(loadMat);
       g.add(dozer.obj);
       const st = S.dozerPhases.get(dump.id) || { phase: (dump.id * 0.31) % 1, slot: 0 };
@@ -843,10 +874,11 @@ function buildLayout(layout) {
         bladePivot: dozer.bladePivot,
         wedge: dozer.wedge,
         mound,
-        edgeX: crestX + ux * 1.5,
-        edgeY: crestY + uy * 1.5,
+        edgeX: crestX - ux * 2.2,
+        edgeY: crestY - uy * 2.2,
         ux, uy, lx, ly,
-        pushDist: Math.max(8, pushDist),
+        parkLat: Math.min(7.5, padW * 0.34),
+        pushDist: Math.max(5.0, activePush),
         active: dump.tonnes > 0 || Boolean(dump.tip_point),
         hasMaterial: dump.tonnes > 0,
         state: st,
@@ -2444,11 +2476,14 @@ function angleLerp(a, b, f) {
   return a + d * f;
 }
 
-function findNearestDumpRamp(x, y, maxDist = 28.0) {
+function findNearestDumpRamp(x, y, maxDist = 45.0) {
   let best = null;
   let bestD = maxDist;
   for (const r of (S.dumpRamps || [])) {
-    const d = Math.hypot(x - r.tipX, y - r.tipY);
+    const d = Math.min(
+      Math.hypot(x - r.tipX, y - r.tipY),
+      Math.hypot(x - r.crestX, y - r.crestY),
+    );
     if (d < bestD) {
       bestD = d;
       best = r;
@@ -2588,32 +2623,32 @@ function visualGoalForEntity(entity, isTruck) {
 
     // 2. Dump/stockpile access ramp climbing & side-by-side multi-bay tipping on top deck
     if (t.state === 'dump' || t.state === 'haul' || t.state === 'return') {
-      const ramp = findNearestDumpRamp(t.x, t.y, t.state === 'dump' ? 22.0 : 20.0);
+      const ramp = findNearestDumpRamp(t.x, t.y, t.state === 'dump' ? 50.0 : 22.0);
       if (ramp) {
         if (t.state === 'dump') {
           // Assign each concurrently dumping truck at this ramp its own side-by-side tipping bay
           const dumpers = [];
           for (const [tid, trObj] of S.trucks) {
             if (trObj.target && trObj.target.state === 'dump') {
-              const dr = findNearestDumpRamp(trObj.target.x, trObj.target.y, 22.0);
+              const dr = findNearestDumpRamp(trObj.target.x, trObj.target.y, 50.0);
               if (dr && dr.id === ramp.id) dumpers.push(tid);
             }
           }
           dumpers.sort((a, b) => a - b);
           const rank = Math.max(0, dumpers.indexOf(t.id));
           const bayPattern = [0, -1, 1, -2, 2];
-          const step = Math.min(8.8, ramp.maxLat);
+          const step = Math.min(8.8, Math.max(6.8, ramp.maxLat));
           const bayLat = (bayPattern[rank % bayPattern.length] || 0) * step;
-          // Back truck up on top of the active deck so rear tailgate sits right at the yellow crest berm
+          // Back truck up on top of the active deck so rear tailgate tips onto the open tipping zone
           const bx = ramp.crestX - ramp.ux * 5.6 + ramp.lx * bayLat;
           const by = ramp.crestY - ramp.uy * 5.6 + ramp.ly * bayLat;
           goal.copy(toV(bx, by, ramp.topZ + 0.35));
-          desiredHeading = ramp.rampYaw + Math.PI; // rear tailgate facing crest berm
+          desiredHeading = ramp.rampYaw + Math.PI; // cab facing exit ramp, rear tailgate facing dump
         } else {
           // Smoothly climb UP (haul) or descend DOWN (return) the gravel access ramp as truck nears tip_point
           const dTip = Math.hypot(t.x - ramp.tipX, t.y - ramp.tipY);
-          if (dTip < 20.0) {
-            const frac = Math.max(0, Math.min(1, 1.0 - dTip / 20.0));
+          if (dTip < 22.0) {
+            const frac = Math.max(0, Math.min(1, 1.0 - dTip / 22.0));
             const laneShift = t.state === 'haul' ? -2.4 : 2.4; // keep loaded & empty trucks in separate ramp lanes
             const rx = ramp.startX + ramp.ux * (ramp.rampLen * frac) + ramp.lx * laneShift;
             const ry = ramp.startY + ramp.uy * (ramp.rampLen * frac) + ramp.ly * laneShift;
@@ -2628,6 +2663,22 @@ function visualGoalForEntity(entity, isTruck) {
             desiredHeading = t.state === 'haul' ? ramp.rampYaw : (ramp.rampYaw + Math.PI);
           }
         }
+      } else if (t.state === 'dump') {
+        // Fallback side-by-side separation so concurrent dumping trucks never stack even off-ramp
+        const nearby = [];
+        for (const [tid, trObj] of S.trucks) {
+          if (trObj.target && trObj.target.state === 'dump' &&
+              Math.hypot(trObj.target.x - t.x, trObj.target.y - t.y) < 12.0) {
+            nearby.push(tid);
+          }
+        }
+        nearby.sort((a, b) => a - b);
+        const rank = Math.max(0, nearby.indexOf(t.id));
+        const bayPattern = [0, -1, 1, -2, 2];
+        const lat = (bayPattern[rank % bayPattern.length] || 0) * 7.5;
+        const lx = -Math.sin(t.heading), ly = Math.cos(t.heading);
+        goal.x += lx * lat;
+        goal.z -= ly * lat;
       }
     }
   }
@@ -4976,37 +5027,37 @@ function updateDozersAnimation(dt) {
       }
     }
     const p = dz.state.phase;
-    const laneOffset = (dz.state.slot - 1) * 7.5; // spread across 3 parallel pass lanes
-    let along = 2.0;
+    const laneOffset = active ? ((dz.state.slot - 1) * 5.2) : (dz.parkLat ?? 7.0); // parked cleanly on deck shoulder when idle
+    let along = active ? 0.5 : 0.0;
     let bladeLift = 0.25;
     let wedgeVis = false;
     let wedgeScale = 0.5;
     if (active) {
       if (p < 0.14) {
-        // Position behind tipped muckpile & lower blade
+        // Position behind freshly tipped muckpile & lower blade
         const k = smooth(p / 0.14);
-        along = 0.5 + k * 2.0;
+        along = k * 2.0;
         bladeLift = 0.25 * (1 - k);
         wedgeVis = k > 0.5;
         wedgeScale = 0.4 + k * 0.4;
       } else if (p < 0.58) {
-        // Push material forward across the dump lift
+        // Push tipped material forward across the dump deck toward the advancing face
         const k = smooth((p - 0.14) / 0.44);
-        along = 2.5 + k * dz.pushDist;
+        along = 2.0 + k * dz.pushDist;
         bladeLift = -0.05;
         wedgeVis = true;
         wedgeScale = 0.8 + Math.sin(k * Math.PI) * 0.45;
       } else if (p < 0.70) {
         // Crest spread & lift blade
         const k = smooth((p - 0.58) / 0.12);
-        along = 2.5 + dz.pushDist + k * 1.5;
+        along = 2.0 + dz.pushDist + k * 1.2;
         bladeLift = -0.05 + k * 0.45;
         wedgeVis = k < 0.7;
         wedgeScale = Math.max(0.15, 0.8 * (1 - k));
       } else {
         // Reverse back to tipping zone (keeping forward heading)
         const k = smooth((p - 0.70) / 0.30);
-        along = (4.0 + dz.pushDist) * (1 - k) + 0.5 * k;
+        along = (3.2 + dz.pushDist) * (1 - k);
         bladeLift = 0.35;
         wedgeVis = false;
       }
@@ -5015,7 +5066,7 @@ function updateDozersAnimation(dt) {
     const wy = dz.edgeY + dz.uy * along + dz.ly * laneOffset;
     const wz = heightAt(wx, wy);
     dz.obj.position.copy(toV(wx, wy, wz));
-    dz.obj.rotation.y = Math.atan2(-dz.uy, dz.ux);
+    dz.obj.rotation.y = Math.atan2(dz.uy, dz.ux);
     dz.bladePivot.rotation.z = bladeLift;
     dz.wedge.visible = wedgeVis;
     if (wedgeVis) dz.wedge.scale.set(0.75 * wedgeScale, wedgeScale, 1.8 * Math.min(1.15, wedgeScale));
