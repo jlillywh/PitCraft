@@ -1891,6 +1891,12 @@ class MineSim:
                             self._sync_excavator_state()
                             yield self._blast_event
                             continue
+                        dump_hold = self._dump_backpressure_reason(pit, dump)
+                        if dump_hold is not None:
+                            slot["state"] = dump_hold
+                            self._sync_excavator_state()
+                            yield env.timeout(60.0)
+                            continue
                         if pit.has_blasted_on_current_bench():
                             break
                         if self.auto_blast:
@@ -1926,7 +1932,7 @@ class MineSim:
                     truck.set("load", env.now)
                     slot["state"] = "loading"
                     self._sync_excavator_state()
-                    pass_time = self.pass_time_s
+                    pass_time = self._effective_pass_time_s()
                     # Whole buckets until within half a bucket of rated payload.
                     while truck.payload_t < self.payload_t - 0.5 * self.bucket_t:
                         if in_pit_load and not pit.complete:
@@ -2070,6 +2076,117 @@ class MineSim:
 
             truck.set("return", env.now, haul_route.length / self.v_empty)
             yield env.timeout(truck.t1 - truck.t0)
+
+    def _feedback_cfg(self, key: str, default: float) -> float:
+        return float(self.cfg.get("feedback", {}).get(key, default))
+
+    def _effective_pass_time_s(self) -> float:
+        """Apply Phase 10.1 ore stockpile backpressure throttling when ROM stockpile is >= 80% full."""
+        base = self.pass_time_s
+        if self.stockpile is not None:
+            thr = self._feedback_cfg("stockpile_throttle_pct", 0.80)
+            fac = max(0.2, min(1.0, self._feedback_cfg("stockpile_throttle_factor", 0.50)))
+            if self.stockpile.fill_pct >= 1.0 - 1e-6:
+                return base / max(0.25, fac * 0.5)
+            if self.stockpile.fill_pct >= thr - 1e-6:
+                return base / fac
+        return base
+
+    def _stockpile_has_connected_plant(self) -> bool:
+        if self.stockpile is None:
+            return False
+        sp_id = None
+        for did, d in self.mine_layout.dumps.items():
+            if d is self.stockpile:
+                sp_id = did
+                break
+        if sp_id is None:
+            return False
+        for pid in self.mine_layout.plants:
+            if sp_id in self.mine_layout.connected_stockpile_ids_for_plant(pid):
+                return True
+        return False
+
+    def _dump_backpressure_reason(self, pit: Pit, waste_dump: Dump) -> str | None:
+        """Return a waiting state if the required destination dump/stockpile is 100% full."""
+        if pit.complete:
+            return None
+        # Check the active dig cell's material stream so ore waits only if ore stockpile is full, etc.
+        cell_idx = pit.current_cell()
+        cx, cy = self.terrain.cell_center(cell_idx)
+        cz = float(self.terrain.flat[cell_idx]) - 0.5 * pit.bench_height
+        g_map = self.block_model.element_grades_at(cx, cy, cz)
+        dep = self.block_model.deposit
+        if dep == "copper":
+            grade = g_map["Cu"]
+        elif dep == "iron":
+            grade = g_map["Fe"]
+        elif dep == "gold_copper":
+            au_p = float(self.cfg.get("economics", {}).get("gold_price_usd_oz", 2600.0))
+            cu_p = float(self.cfg.get("economics", {}).get("copper_price_usd_t", 9000.0))
+            cu_to_au = (cu_p / 100.0) / max(au_p / 31.1034768, 1e-6)
+            grade = g_map["Au"] + g_map["Cu"] * cu_to_au
+        else:
+            grade = g_map["Au"]
+        is_ore = (
+            self.stockpile is not None
+            and self._resolve_ore_route() is not None
+            and grade >= self.cutoff_grade_gt - EPS
+        )
+        if is_ore and self.stockpile is not None and self.stockpile.capacity_state() == "full":
+            if self._stockpile_has_connected_plant():
+                return "waiting_stockpile_full"
+            return None
+        if not is_ore:
+            is_paf = (
+                self.paf_dump is not None
+                and self._resolve_paf_route() is not None
+                and self.block_model.is_paf_at(cx, cy, cz)
+            )
+            if is_paf and self.paf_dump is not None and self.paf_dump.capacity_state() == "full":
+                return "waiting_dump_full"
+            if not is_paf and waste_dump is not None and waste_dump.capacity_state() == "full":
+                return "waiting_dump_full"
+        return None
+
+    def feedback_alerts(self) -> list[dict]:
+        """Return structured Phase 10 operational feedback alerts currently active."""
+        alerts: list[dict] = []
+        thr = self._feedback_cfg("stockpile_throttle_pct", 0.80)
+        for did, d in sorted(self.mine_layout.dumps.items()):
+            if d.kind == "topsoil":
+                continue
+            st = d.capacity_state(thr)
+            pct = round(min(100.0, d.fill_pct * 100.0), 1)
+            label = (
+                f"Ore Stockpile {did}" if d.kind == "ore"
+                else (f"PAF Dump {did}" if d.waste_class == "paf" else f"Waste Dump {did}")
+            )
+            if st == "full":
+                alerts.append({
+                    "id": f"dump_full_{did}",
+                    "severity": "halt",
+                    "source": label,
+                    "target": "Pit Excavators",
+                    "message": f"{label} is 100% full ({d.placed_tonnes:,.0f} t) — excavation of this stream is halted.",
+                    "fix": "Expand Processing Plant throughput or build another pad & haul road."
+                    if d.kind == "ore" else "Build an additional dump pad & haul road.",
+                })
+            elif st == "high":
+                alerts.append({
+                    "id": f"dump_high_{did}",
+                    "severity": "throttle",
+                    "source": label,
+                    "target": "Pit Excavators" if d.kind == "ore" else "Haulage",
+                    "message": (
+                        f"{label} at {pct:.0f}% capacity — throttling pit excavators to 50% loading speed."
+                        if d.kind == "ore"
+                        else f"{label} at {pct:.0f}% capacity — approaching engineered lift limit."
+                    ),
+                    "fix": "Expand Plant (+2k t/d) or add a second Ore Stockpile."
+                    if d.kind == "ore" else "Plan an additional waste dump pad.",
+                })
+        return alerts
 
     def _truck_cutoff_grade(self, truck: Truck) -> float:
         """Return the truck's primary grade in cutoff units (Au g/t, AuEq g/t, Cu %, or Fe %)."""
@@ -2657,6 +2774,7 @@ class MineSim:
             "budget_remaining_pct": econ["budget_remaining_pct"],
             "cost_per_oz_usd": econ["cost_per_oz_usd"],
             "cashflow_history": list(self.cashflow_history),
+            "feedback_alerts": self.feedback_alerts(),
             "tsf_solids_t": round(wb["tsf_solids_t"], 1),
             "tsf_pond_m3": round(wb["tsf_pond_m3"], 1),
             "water_ponds_m3": round(wb["water_ponds_m3"], 1),

@@ -193,6 +193,17 @@ Keep the two in step.
 | *rule* build limits | 10–400 m sides, 1–50 m lifts | Guardrails on proposed dumps in Phase 2. |
 | *rule* placement | fills outward from the tip point, then a new lift on the same footprint | Simple end-tipping advance; no setbacks yet. |
 
+## Operational Feedback Loops (Phase 10)
+| Key | Value | Reason |
+|---|---|---|
+| feedback.dump_max_lifts | 3 lifts | Engineered height/lift limit governing each dump/stockpile's geometric design capacity (`design_capacity_m3`). |
+| feedback.stockpile_throttle_pct | 0.80 (80%) | ROM stockpile fill fraction that signals pit excavators to throttle ore loading before overflowing the pad. |
+| feedback.stockpile_throttle_factor | 0.50 (50%) | Excavator loading rate multiplier while ROM ore stockpile is at or above `stockpile_throttle_pct`. |
+| feedback.pit_flood_depth_m | 1.0 m | Pit sump water depth above which the active bench floods (`bench_flooded`), halting pit excavation until dewatered. |
+| feedback.pit_resume_depth_m | 0.5 m | Sump water depth hysteresis threshold below which flooded-pit excavation safely resumes. |
+| feedback.tsf_throttle_freeboard_m | 2.0 m | TSF embankment freeboard below which slurry-generating plants throttle throughput to 50% (`tsf_freeboard_throttle`). |
+| feedback.tsf_halt_freeboard_m | 0.5 m | Critical TSF freeboard below which slurry discharge halts (`tsf_full_halt`) to prevent dam overtopping. |
+
 ## Haul route
 | Key | Value | Reason |
 |---|---|---|

@@ -1002,7 +1002,8 @@ class Dump:
 
     def __init__(self, terrain: Terrain, x: float, y: float, width: float, length: float,
                  lift_height: float, tip_xy: tuple[float, float], kind: str = "waste",
-                 waste_class: str | None = None, repose_deg: float = 90.0):
+                 waste_class: str | None = None, repose_deg: float = 90.0,
+                 max_lifts: int = 3):
         if kind not in ("waste", "ore", "topsoil"):
             raise ValueError(f"Unknown dump kind {kind!r}; expected 'waste', 'ore', or 'topsoil'")
         if waste_class is None:
@@ -1015,6 +1016,7 @@ class Dump:
         self.rect = (float(x), float(y), float(width), float(length))
         self.lift_height = float(lift_height)
         self.repose_deg = float(repose_deg)
+        self.max_lifts = max(1, int(max_lifts))
         self.kind = kind
         self.waste_class = wc
         cells = terrain.cells_in_rect(x, y, width, length)
@@ -1024,6 +1026,7 @@ class Dump:
         self.order = self._order_cells(tip_xy)
         self.base = terrain.flat[self.order].copy()
         self.max_height = self._compute_max_heights(self.order)
+        self._design_max_height = self.max_height.copy()
         self.lift = 0
         self.ptr = 0
         self.placed_loose_m3 = 0.0
@@ -1113,6 +1116,34 @@ class Dump:
         self.order = self._order_cells(tip_xy)
         self.base = self.terrain.flat[self.order].copy()
         self.max_height = self._compute_max_heights(self.order)
+        self._design_max_height = self.max_height.copy()
+
+    @property
+    def design_capacity_m3(self) -> float:
+        """Geometric design loose-volume capacity (m3) bounded by max_lifts & angle of repose."""
+        if self.repose_deg >= 89.5:
+            return float(self.cells.size * self.terrain.cell_area * self.lift_height * self.max_lifts)
+        h_cap = np.minimum(self.max_lifts * self.lift_height, self._design_max_height)
+        return float(np.sum(np.maximum(0.0, h_cap)) * self.terrain.cell_area)
+
+    @property
+    def fill_pct(self) -> float:
+        """Fractional fill ratio in [0.0, 1.0+] against geometric design capacity."""
+        cap = self.design_capacity_m3
+        return float(self.placed_loose_m3 / cap) if cap > EPS else 0.0
+
+    @property
+    def remaining_capacity_m3(self) -> float:
+        return max(0.0, self.design_capacity_m3 - self.placed_loose_m3)
+
+    def capacity_state(self, throttle_pct: float = 0.80) -> str:
+        """Return 'normal', 'high' (>= throttle_pct), or 'full' (>= 100%)."""
+        f = self.fill_pct
+        if f >= 1.0 - 1e-6:
+            return "full"
+        if f >= float(throttle_pct) - 1e-6:
+            return "high"
+        return "normal"
 
     def current_place_xy(self) -> tuple[float, float]:
         """World (x, y) of the active placement cell (clamped safely inside the pad)."""

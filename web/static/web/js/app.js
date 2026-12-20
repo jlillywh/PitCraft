@@ -928,7 +928,12 @@ function buildLayout(layout) {
     const isOre = dump.kind === 'ore';
     const isPaf = dump.waste_class === 'paf';
     const isTopsoil = dump.kind === 'topsoil';
-    const outlineCol = isOre ? 0xffd54f : (isPaf ? 0xc084fc : (isTopsoil ? 0x4ade80 : 0xffffff));
+    const capState = String(dump.capacity_state || 'normal');
+    const outlineCol = capState === 'full'
+      ? 0xef4444
+      : (capState === 'high'
+        ? 0xf59e0b
+        : (isOre ? 0xffd54f : (isPaf ? 0xc084fc : (isTopsoil ? 0x4ade80 : 0xffffff))));
     g.add(outline(dump.rect, outlineCol));
     const [dx, dy, dw, dl] = dump.rect;
     let text;
@@ -3763,6 +3768,24 @@ function updateHud(state) {
   $('s-cutoff').textContent = `${fmt(s.cutoff_grade_gt ?? 0.8, 2)} ${S.gradeUnit}`;
   $('s-ore-dumped').textContent = `${fmt(s.ore_dumped_t ?? 0)} t`;
   $('s-waste-dumped').textContent = `${fmt(s.waste_dumped_t ?? 0)} t`;
+
+  // Phase 10 Live System Feedback & Bottleneck Strip
+  const fbStrip = $('feedback-strip');
+  if (fbStrip) {
+    const alerts = Array.isArray(s.feedback_alerts) ? s.feedback_alerts : [];
+    if (!alerts.length) {
+      fbStrip.hidden = true;
+      fbStrip.innerHTML = '';
+    } else {
+      fbStrip.hidden = false;
+      fbStrip.innerHTML = alerts.slice(0, 3).map((a) => {
+        const sev = a.severity === 'halt' ? 'halt' : (a.severity === 'throttle' ? 'throttle' : 'info');
+        const tag = sev === 'halt' ? 'HALT' : (sev === 'throttle' ? 'THROTTLE' : 'INFO');
+        const fix = a.fix ? ` <span class="fb-fix">Fix: ${escHtml(a.fix)}</span>` : '';
+        return `<div class="fb-pill fb-${sev}"><span class="fb-tag">${tag}</span><span><b>${escHtml(a.source)} → ${escHtml(a.target)}:</b> ${escHtml(a.message)}${fix}</span></div>`;
+      }).join('');
+    }
+  }
   $('s-strip').textContent = s.strip_ratio != null ? `${fmt(s.strip_ratio, 2)} : 1` : '–';
   const gradeTxt = S.deposit === 'copper'
     ? `${fmt(s.ore_cu_pct ?? 0, 2)}% Cu`

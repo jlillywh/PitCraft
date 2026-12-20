@@ -165,6 +165,15 @@ length_m = 100.0
 lift_height_m = 10.0
 repose_deg = 37.0        # natural angle of repose for loose waste dumps & ore stockpiles (~1.33H:1V)
 
+[feedback]
+dump_max_lifts = 3               # default max engineered lifts for a waste/ore/PAF dump or stockpile
+stockpile_throttle_pct = 0.80    # fill fraction at which ore stockpile throttles pit ore loading
+stockpile_throttle_factor = 0.50 # excavator loading speed multiplier when ore stockpile >= throttle pct
+pit_flood_depth_m = 1.0          # pit sump water depth (m) that halts bench excavation (bench_flooded)
+pit_resume_depth_m = 0.5         # pit sump water depth (m) below which excavation resumes after dewatering
+tsf_throttle_freeboard_m = 2.0   # TSF freeboard (m) below which slurry plant throttles throughput to 50%
+tsf_halt_freeboard_m = 0.5       # critical TSF freeboard (m) below which slurry discharge halts completely
+
 [haul_route]
 # Polyline from the loading point at the pit rim to the dump tip point.
 points_m = [[165.0, 190.0], [200.0, 190.0], [240.0, 320.0], [360.0, 340.0], [390.0, 260.0], [390.0, 205.0]]

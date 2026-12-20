@@ -306,11 +306,13 @@ class BlockModel:
         rng = np.random.default_rng(self.seed)
         self.zones: tuple[OreZone, ...] = self._generate_zones(rng)
         self.grades: dict[str, np.ndarray] = self._build_grade_grids(rng)
-        self.grades_gt: np.ndarray = self.grades[self.primary_element]
 
-        # Separate RNG for weathering horizons so gold grades stay untouched.
+        # Separate RNG for weathering horizons so deep gold grades stay untouched.
         dom_rng = np.random.default_rng(self.seed + 1009)
         self.domains: np.ndarray = self._build_domains(dom_rng)
+        # Shallow surficial overburden (alluvium/colluvium, 0-4 m) is leached/barren waste above the orebody.
+        self._apply_barren_overburden_cap()
+        self.grades_gt: np.ndarray = self.grades[self.primary_element]
 
     @classmethod
     def from_config(cls, cfg: dict) -> "BlockModel":
@@ -467,6 +469,22 @@ class BlockModel:
         dom[zz < ox_lim[None, :, :]] = DOMAIN_OXIDE
         dom[zz < ob_lim[None, :, :]] = DOMAIN_OVERBURDEN
         return dom
+
+    def _apply_barren_overburden_cap(self) -> None:
+        """Apply realistic surficial weathering/leaching to shallow overburden (0-4 m) so most of
+        Bench 1 is barren waste while preserving a narrow supergene gossan cap over rich cores."""
+        ob_mask = self.domains == DOMAIN_OVERBURDEN
+        if not np.any(ob_mask):
+            return
+        au = self.grades["Au"]
+        bg_au = self.background_grade_gt
+        au[ob_mask] = np.maximum(bg_au, bg_au + 0.58 * np.maximum(0.0, au[ob_mask] - bg_au))
+        cu = self.grades["Cu"]
+        if np.any(cu > 0.0):
+            cu[ob_mask] = np.maximum(0.02, 0.02 + 0.45 * np.maximum(0.0, cu[ob_mask] - 0.02))
+        fe = self.grades["Fe"]
+        if np.any(fe > 0.0):
+            fe[ob_mask] = np.maximum(12.0, 12.0 + 0.72 * np.maximum(0.0, fe[ob_mask] - 12.0))
 
     def _indices_at(self, x: float, y: float, z: float) -> tuple[int, int, int] | None:
         xf, yf, zf = float(x), float(y), float(z)
