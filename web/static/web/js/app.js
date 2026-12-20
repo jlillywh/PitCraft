@@ -2333,8 +2333,10 @@ function renderCashflowChart(history, budget, cashBal, fmtUsdM) {
 }
 
 function updateHud(state) {
-  const s = state.stats;
-  $('clock').textContent = clock(state.time);
+  const s = state.stats || {};
+  const tNow = typeof state.time === 'number' ? state.time : Number(s.sim_time_s ?? S.simTime ?? 0);
+  $('clock').textContent = clock(tNow);
+  S.simTime = tNow;
   $('s-dug').textContent = `${fmt(s.tonnes_dug)} t`;
   $('s-dumped').textContent = `${fmt(s.tonnes_dumped)} t`;
   $('s-ontruck').textContent = `${fmt(s.tonnes_on_trucks)} t`;
@@ -2694,11 +2696,8 @@ async function command(text) {
   try {
     const r = await post('/api/command', { text });
     if (r.reply) log(r.reply);
-    if (text.trim().toLowerCase() === 'confirm' && r.ok !== false && SINGLE_BUILD_TOOLS.has(S.tool)) {
-      setTool('orbit');
-    }
     if (r.reset) await loadFull();
-    else pollNow();
+    else await pollNow();
     return r;
   } catch (e) {
     log(`Error: ${e.message}`);
@@ -2711,7 +2710,7 @@ async function callTool(name, args = {}) {
     const r = await post('/api/tool', { name, args });
     if (r.reply) log(r.reply);
     if (r.reset) await loadFull();
-    else pollNow();
+    else await pollNow();
     return r;
   } catch (e) {
     log(`Error: ${e.message}`);
@@ -2744,7 +2743,7 @@ async function say(text) {
       setTool('orbit');
     }
     if (r.reset) await loadFull();
-    else pollNow();
+    else await pollNow();
   } catch (e) {
     thinking.remove();
     log(`Error: ${e.message}`);
@@ -3848,6 +3847,7 @@ async function loadFull() {
 let lastPoll = performance.now();
 let pollTimer = null;
 let pollInFlight = false;
+let pollQueued = false;
 
 function schedulePoll(delay) {
   if (pollTimer !== null) clearTimeout(pollTimer);
@@ -3855,8 +3855,15 @@ function schedulePoll(delay) {
 }
 
 function pollNow() {
-  if (document.hidden) return;
-  if (!pollInFlight) schedulePoll(0);
+  if (pollInFlight) {
+    pollQueued = true;
+    return Promise.resolve();
+  }
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  return poll(true);
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -3868,10 +3875,13 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-async function poll() {
+async function poll(force = false) {
   pollTimer = null;
-  if (document.hidden) return;
-  if (pollInFlight) return;
+  if (document.hidden && !force) return;
+  if (pollInFlight) {
+    pollQueued = true;
+    return;
+  }
   pollInFlight = true;
   const now = performance.now();
   const realDt = (now - lastPoll) / 1000;
@@ -3884,13 +3894,18 @@ async function poll() {
       if (state.stats && typeof state.stats.cutoff_grade_gt === 'number') {
         S.cutoffGrade = state.stats.cutoff_grade_gt;
       }
-      applyTerrainDiff(state.terrain_diff);
-      updateLayout(state.layout);
-      updateClicks(state.clicks);
-      updatePending(state.pending);
-      setTargets(state);
+      // Update HUD & clock first so header day counter never stalls on scene-diff work
       updateHud(state);
       S.simTime = state.time;
+      try {
+        applyTerrainDiff(state.terrain_diff);
+        updateLayout(state.layout);
+        updateClicks(state.clicks);
+        updatePending(state.pending);
+        setTargets(state);
+      } catch (sceneErr) {
+        console.warn('Scene update error:', sceneErr);
+      }
       if (S.sub.open) {
         const dhCount = Array.isArray(state.layout?.drillholes) ? state.layout.drillholes.length : 0;
         const pitRem = Number(state.stats?.pit_removed_bank_m3 || 0);
@@ -3911,7 +3926,12 @@ async function poll() {
     pollInFlight = false;
   }
   if (!document.hidden) {
-    schedulePoll(S.running ? POLL_MS : IDLE_POLL_MS);
+    if (pollQueued) {
+      pollQueued = false;
+      schedulePoll(0);
+    } else {
+      schedulePoll(S.running ? POLL_MS : IDLE_POLL_MS);
+    }
   }
 }
 
