@@ -25,7 +25,8 @@
         <button id="menu-file-btn" class="menu-trigger" type="button" aria-haspopup="true" aria-expanded="false">File</button>
         <div id="menu-file" class="menu-dropdown" role="menu" hidden>
           <button id="btn-save" class="menu-action" type="button" role="menuitem" title="Save or load a mine project">Save / Load Project…</button>
-          <button id="btn-reset" class="menu-action" type="button" role="menuitem" title="Reset mine back to bare ground">New / Reset Mine</button>
+          <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-restart-sim" title="Rewind to Day 1 00:00 keeping all built mine components, roads, ponds &amp; fleet (pit unexcavated)">Restart Simulation (Keep Mine)</button>
+          <button id="btn-reset" class="menu-action" type="button" role="menuitem" title="Clear all built components and start from bare ground at Day 1 00:00">Blank Slate (Reset All)</button>
           <div class="menu-sep"></div>
           <label class="menu-field"><span>Deposit</span>
             <select id="sel-deposit" title="Switch mineral deposit preset">
@@ -102,6 +103,7 @@
         <button id="menu-sim-btn" class="menu-trigger" type="button" aria-haspopup="true" aria-expanded="false">Simulation</button>
         <div id="menu-sim" class="menu-dropdown" role="menu" hidden>
           <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-play">Start / Pause</button>
+          <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-restart-sim">Restart Sim (Keep Mine, t=0)</button>
           <div class="menu-sep"></div>
           <div class="menu-group-lbl">Skip Ahead</div>
           <button class="menu-action" type="button" role="menuitem" data-skip="1 h">Skip +1 Hour</button>
@@ -118,7 +120,9 @@
 
     <div class="actionbar" role="toolbar" aria-label="Simulation and quick actions">
       <div class="action-group">
-        <button id="btn-play" type="button">Start</button>
+        <button id="btn-play" type="button" title="Start or pause live simulation">▶ Start</button>
+        <button id="btn-restart-sim" type="button" title="Rewind simulation to Day 1 00:00 keeping all built mine components, roads, ponds &amp; fleet (pit unexcavated for re-simulation)">↺ Restart Sim</button>
+        <button id="btn-reset-blank" type="button" title="Clear all built components and start over from a blank slate at Day 1 00:00">Blank Slate</button>
         <label>Speed
           <select id="sel-speed" title="Live playback speed (use Skip to jump forward hours or days instantly)">
             <option value="1">1x</option>

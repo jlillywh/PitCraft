@@ -14,8 +14,11 @@ import threading
 from .config import load_config, merged
 from .haulage import MineSim
 from .layout import MineLayout
+from .plant import ProcessingPlant
+from .roads import RoadNetwork
 from .subsurface import build_orebody_payload
-from .terrain import Terrain
+from .terrain import Dump, Pit, Terrain
+from .water import TailingsFacility, WaterPond
 
 MAX_CLICKS = 10
 
@@ -66,6 +69,204 @@ class World:
             self.clicks: list[list[float]] = []
             self.agent_history: list[dict] = []
             self.scenario += 1
+
+    def restart_simulation(self) -> dict:
+        """Rewind simulation to Day 1 (t = 0.0 s, paused) while keeping all built mine components,
+        roads, conveyances, water facilities, drillholes, fleet upgrades, and CAPEX intact.
+
+        Terrain returns to untouched pre-mining elevation, pits return to unexcavated (with topsoil
+        intact), dumps/stockpiles/TSFs/ponds start empty, and all operating ledgers reset cleanly.
+        """
+        with self.lock:
+            old_sim = self.sim
+            old_t = old_sim.terrain
+            old_layout = old_sim.mine_layout
+
+            # 1. Restore pristine pre-mining terrain surface
+            terrain = Terrain(
+                old_t.nx * old_t.cell,
+                old_t.ny * old_t.cell,
+                old_t.cell,
+                float(self.cfg["terrain"]["ground_elevation_m"]),
+            )
+            terrain.original = old_t.original.copy()
+            terrain.heights = old_t.original.copy()
+            terrain.blasted[:] = False
+
+            # 2. Rebuild MineLayout with identical infrastructure footprints at t = 0
+            old_rn = old_layout.roads
+            rn = RoadNetwork(snap_m=old_rn.snap_m)
+            rn.nodes = {nid: (float(pt[0]), float(pt[1])) for nid, pt in old_rn.nodes.items()}
+            rn.adj = {nid: {o: float(w) for o, w in nbrs.items()} for nid, nbrs in old_rn.adj.items()}
+            rn.roads = {rid: list(nids) for rid, nids in old_rn.roads.items()}
+            rn._next_node_id = old_rn._next_node_id
+            rn._next_road_id = old_rn._next_road_id
+
+            layout = MineLayout(
+                roads=rn,
+                access_m=old_layout.access_m,
+            )
+
+            for pid, p in sorted(old_layout.pits.items()):
+                lp = old_layout.loading_points.get(pid)
+                x, y, w, l = p.rect
+                pit = Pit(
+                    terrain, x, y, w, l,
+                    depth=p.depth,
+                    bench_height=p.bench_height,
+                    start_xy=lp,
+                    batter_angle_deg=p.batter_angle_deg,
+                    berm_width_m=p.berm_width_m,
+                    ramp=p.ramp,
+                )
+                layout.add_pit(pit, loading_point=lp, pit_id=pid)
+
+            for did, d in sorted(old_layout.dumps.items()):
+                tp = old_layout.tip_points.get(did)
+                x, y, w, l = d.rect
+                dump = Dump(
+                    terrain, x, y, w, l,
+                    lift_height=d.lift_height,
+                    tip_xy=tp,
+                    kind=d.kind,
+                    waste_class=d.waste_class,
+                    repose_deg=d.repose_deg,
+                )
+                layout.add_dump(dump, tip_point=tp, dump_id=did)
+
+            for plid, pl in sorted(old_layout.plants.items()):
+                plant = ProcessingPlant(
+                    rect=pl.rect,
+                    throughput_tpd=pl.throughput_tpd,
+                    recovery=pl.recovery,
+                    route=pl.route,
+                    unit_cost_usd_t=pl.unit_cost_usd_t,
+                )
+                layout.add_plant(plant, plant_id=plid)
+
+            for tid, tsf in sorted(old_layout.tsfs.items()):
+                x, y, w, l = tsf.rect
+                new_tsf = TailingsFacility(
+                    terrain, x, y, w, l,
+                    dam_height_m=tsf.dam_height_m,
+                    min_freeboard_m=tsf.min_freeboard_m,
+                )
+                layout.add_tsf(new_tsf, tsf_id=tid)
+
+            for wpid, wp in sorted(old_layout.water_ponds.items()):
+                x, y, w, l = wp.rect
+                new_wp = WaterPond(
+                    terrain, x, y, w, l,
+                    kind=wp.kind,
+                    depth_m=wp.depth_m,
+                    min_freeboard_m=wp.min_freeboard_m,
+                )
+                layout.add_water_pond(new_wp, pond_id=wpid)
+
+            for cvid, cv in sorted(old_layout.conveyors.items()):
+                layout.add_conveyor(
+                    int(cv["stockpile_id"]), int(cv["plant_id"]), cv["points"],
+                    conveyor_id=cvid,
+                )
+            for ppid, pp in sorted(old_layout.pipelines.items()):
+                layout.add_pipeline(
+                    int(pp["plant_id"]), int(pp["tsf_id"]), pp["points"],
+                    pipeline_id=ppid,
+                )
+            for chid, ch in sorted(old_layout.channels.items()):
+                layout.add_channel(
+                    ch["kind"], ch["points"],
+                    source=ch.get("source"), dest=ch.get("dest"),
+                    capacity_m3_day=ch.get("capacity_m3_day", 15000.0),
+                    channel_id=chid,
+                )
+            for wppid, wpp in sorted(old_layout.water_pipes.items()):
+                layout.add_water_pipe(
+                    wpp["points"],
+                    source=wpp.get("source"), dest=wpp.get("dest"),
+                    capacity_m3_day=wpp.get("capacity_m3_day", 3000.0),
+                    pipe_id=wppid,
+                )
+            for pmid, pm in sorted(old_layout.pumps.items()):
+                layout.add_pump(
+                    pm["x"], pm["y"], pm["z"],
+                    node=pm.get("node"), pipe_id=pm.get("pipe_id"),
+                    capacity_m3_day=pm.get("capacity_m3_day", 3000.0),
+                    pump_id=pmid,
+                )
+            for dhid, dh in sorted(old_layout.drillholes.items()):
+                layout.add_drillhole(
+                    dh.x, dh.y, dh.collar_z, dh.depth_m,
+                    dh.intervals, hole_id=dhid,
+                    primary_element=dh.primary_element,
+                    unit=dh.unit,
+                )
+
+            layout._next_pit_id = old_layout._next_pit_id
+            layout._next_dump_id = old_layout._next_dump_id
+            layout._next_plant_id = old_layout._next_plant_id
+            layout._next_tsf_id = old_layout._next_tsf_id
+            layout._next_water_pond_id = old_layout._next_water_pond_id
+            layout._next_conveyor_id = old_layout._next_conveyor_id
+            layout._next_pipeline_id = old_layout._next_pipeline_id
+            layout._next_channel_id = old_layout._next_channel_id
+            layout._next_water_pipe_id = old_layout._next_water_pipe_id
+            layout._next_pump_id = old_layout._next_pump_id
+            layout._next_drillhole_id = old_layout._next_drillhole_id
+
+            # 3. Fresh MineSim at t = 0.0 s preserving settings, budget, fleet size & upgrades
+            sim = MineSim.from_layout(self.cfg, terrain, layout)
+            sim.cutoff_grade_gt = float(old_sim.cutoff_grade_gt)
+            sim.auto_blast = bool(old_sim.auto_blast)
+            sim.dewatering_on = bool(old_sim.dewatering_on)
+            sim.zero_discharge = bool(old_sim.zero_discharge)
+            sim.ard_treatment_on = bool(old_sim.ard_treatment_on)
+            sim.rainfall_mm_day = float(old_sim.rainfall_mm_day)
+            sim.evaporation_mm_day = float(old_sim.evaporation_mm_day)
+            sim.investor_budget_usd = float(old_sim.investor_budget_usd)
+
+            sim._rebuild_excavator_pool(int(old_sim.excavator_count))
+            sim.apply_bucket_upgrade_level(int(old_sim.bucket_upgrade_level))
+            sim.equipment_capex_usd = float(old_sim.equipment_capex_usd)
+
+            n_trucks = sum(1 for tr in old_sim.trucks if not tr.retire)
+            if n_trucks == 0 and old_sim.trucks:
+                n_trucks = len(old_sim.trucks)
+
+            if old_sim.active_pit_id is not None and old_sim.active_dump_id is not None:
+                sim.assign_excavator(
+                    old_sim.active_pit_id,
+                    old_sim.active_dump_id,
+                    stockpile_id=old_sim.active_stockpile_id,
+                    paf_dump_id=old_sim.active_paf_dump_id,
+                    spawn_trucks=False,
+                )
+                for _ in range(n_trucks):
+                    sim.add_truck()
+
+            if layout.plants:
+                sim.ensure_plant_process()
+            if layout.tsfs or layout.pits or layout.water_ponds or layout.dumps:
+                sim.ensure_water_process()
+
+            sim.cashflow_history = []
+            sim.record_cashflow_point(force=True)
+            terrain.pop_dirty()
+            terrain.pop_blasted_dirty()
+
+            self.sim = sim
+            self.running = False
+            self.pending = None
+            self.scenario += 1
+            return {
+                "pits": len(layout.pits),
+                "dumps": len(layout.dumps),
+                "plants": len(layout.plants),
+                "tsfs": len(layout.tsfs),
+                "water_ponds": len(layout.water_ponds),
+                "excavators": int(sim.excavator_count),
+                "trucks": sim.active_trucks,
+            }
 
     def set_speed(self, speed: float) -> float:
         with self.lock:

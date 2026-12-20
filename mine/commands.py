@@ -125,6 +125,12 @@ def reset(world: World) -> str:
     return "Scenario reset."
 
 
+def restart(world: World) -> str:
+    from . import tools as mine_tools
+
+    return mine_tools.restart_simulation(world)["message"]
+
+
 def advance(world: World, amount: float, unit: str = "min") -> str:
     mult = {
         "s": 1, "sec": 1, "secs": 1,
@@ -492,6 +498,8 @@ def run_command(world: World, text: str) -> str:
             return set_depth(world, _num(args[0]))
         if cmd == "reset":
             return reset(world)
+        if cmd in ("restart", "rewind"):
+            return restart(world)
         if cmd == "status":
             return status(world)
     except (ValueError, IndexError):

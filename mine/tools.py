@@ -2662,8 +2662,35 @@ def control_camera(
     return {"ok": True, "message": f"Focused camera on {desc} ({z_key} zoom)."}
 
 
+def restart_simulation(world: World) -> dict:
+    """Rewind simulation time to Day 1 (t = 0) keeping all built mine infrastructure, roads, ponds,
+    drillholes, and fleet intact while resetting the pit, dumps, plant, TSF, and water ledgers."""
+    info = world.restart_simulation()
+    return {
+        "ok": True,
+        "message": (
+            f"Simulation restarted at Day 1 00:00 (paused) — kept all infrastructure "
+            f"({info['pits']} pit, {info['dumps']} dumps/piles, {info['plants']} plant, "
+            f"{info['tsfs']} TSF, {info['water_ponds']} ponds, {info['excavators']} EX, {info['trucks']} trucks); "
+            f"pit is unexcavated with topsoil intact."
+        ),
+        **info,
+    }
+
+
+def reset_mine(world: World) -> dict:
+    """Clear everything and reset to bare untouched ground at Day 1 00:00."""
+    world.reset()
+    return {
+        "ok": True,
+        "message": "Blank slate reset complete — bare ground at Day 1 00:00.",
+    }
+
+
 # --- tool registry & JSON-schema specs for the Anthropic agent (Task 5) -----
 TOOLS: dict[str, Callable] = {
+    "restart_simulation": restart_simulation,
+    "reset_mine": reset_mine,
     "propose_pit": propose_pit,
     "propose_dump": propose_dump,
     "propose_stockpile": propose_stockpile,
@@ -3390,6 +3417,21 @@ TOOL_SPECS: list[dict] = [
             },
             "required": [],
         },
+    },
+    {
+        "name": "restart_simulation",
+        "description": (
+            "Rewind simulation time back to Day 1 00:00 (paused) while keeping every built mine "
+            "component (pit footprint, dumps, stockpiles, plant, TSF, roads, conveyors, pipelines, "
+            "water ponds/channels/pipes/pumps, drillholes, and fleet). Resets the pit to unexcavated "
+            "with topsoil intact so the user can tweak components and re-simulate cleanly."
+        ),
+        "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "reset_mine",
+        "description": "Clear all built components and reset to a blank slate (bare ground at Day 1 00:00).",
+        "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
         "name": "message_developer",

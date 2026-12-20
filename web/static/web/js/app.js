@@ -3278,7 +3278,7 @@ function updateHud(state) {
 
   S.running = Boolean(state.running);
   const btn = $('btn-play');
-  btn.textContent = state.running ? 'Pause' : 'Start';
+  btn.textContent = state.running ? '⏸ Pause' : '▶ Start';
   btn.classList.toggle('running', state.running);
   const sel = $('sel-speed');
   if (document.activeElement !== sel && [...sel.options].some((o) => Number(o.value) === state.speed)) {
@@ -3493,8 +3493,17 @@ function highlightSequenceButton(btnId) {
   el.focus();
 }
 
-$('btn-play').addEventListener('click', () => {
-  const starting = $('btn-play').textContent === 'Start';
+function setPlayButtonState(isRunning) {
+  S.running = Boolean(isRunning);
+  const btn = $('btn-play');
+  if (btn) {
+    btn.textContent = S.running ? '⏸ Pause' : '▶ Start';
+    btn.classList.toggle('running', S.running);
+  }
+}
+
+$('btn-play').addEventListener('click', async () => {
+  const starting = !S.running;
   if (starting && !S.assigned) {
     setTool('assign');
     log('No excavator/trucks assigned yet. Click Assign in the Assign & Cutoff panel (all built destinations are pre-selected), then click Start.');
@@ -3515,7 +3524,31 @@ $('btn-play').addEventListener('click', () => {
       return;
     }
   }
-  command(starting ? 'start' : 'pause');
+  // Flip Start <-> Pause immediately for crisp visual feedback, then sync with server
+  setPlayButtonState(starting);
+  const r = await command(starting ? 'start' : 'pause');
+  if (r && r.ok === false) {
+    setPlayButtonState(!starting);
+  }
+});
+$('btn-restart-sim')?.addEventListener('click', async () => {
+  setPlayButtonState(false);
+  await callTool('restart_simulation', {});
+});
+$('btn-reset-blank')?.addEventListener('click', async () => {
+  const hasBuilt = Boolean(
+    (S.lastLayout?.pits?.length || 0) +
+    (S.lastLayout?.dumps?.length || 0) +
+    (S.lastLayout?.plants?.length || 0) +
+    (S.lastLayout?.tsfs?.length || 0) > 0
+  );
+  if (hasBuilt && !window.confirm(
+    'Clear all built mine components and start over from a blank slate?\n\nTip: Click "Restart Sim" instead if you want to keep your built mine and only rewind time to Day 1.'
+  )) {
+    return;
+  }
+  setPlayButtonState(false);
+  await command('reset');
 });
 $('sel-speed').addEventListener('change', (e) => command(`speed ${e.target.value}`));
 let skipBusy = false;

@@ -476,9 +476,11 @@ async function main() {
       await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot()?.readiness?.overburden_ready === true`, 'Overburden released');
     }
 
-    // Step 3: Start Hauling -> runs cleanly with 0 kg explosives on Bench 1!
+    // Step 3: Start Hauling -> verify Start button flips immediately to Pause, runs cleanly with 0 kg explosives!
     await clickEl('#btn-play');
     await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot()?.running === true`, 'Simulation started');
+    const playTxtRunning = await cdp.evalJS(`document.getElementById('btn-play')?.textContent || ''`);
+    assert(playTxtRunning.includes('Pause'), `Expected Start button to change to Pause when running, got "${playTxtRunning}"`);
     for (let k = 0; k < 5; k++) {
       await sleep(550);
       const liveS = await audit3D(`bench1-live-${k}`);
@@ -486,6 +488,9 @@ async function main() {
     }
     await snap('02-bench1-hauling.png');
     await clickEl('#btn-play'); // Pause before skipping
+    await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot()?.running === false`, 'Simulation paused');
+    const playTxtPaused = await cdp.evalJS(`document.getElementById('btn-play')?.textContent || ''`);
+    assert(playTxtPaused.includes('Start'), `Expected Pause button to change back to Start when paused, got "${playTxtPaused}"`);
 
     // --------------------------------------------------------- STAGE 4: Skip to Day 3 Deep Pit & Audit 3D Ramps
     console.log('[Audit 4] Skip +2 days to deep pit & audit wall ramps, dump crests, HUD clock & balances');
@@ -533,8 +538,24 @@ async function main() {
     assert(inspCheck.rows >= 3, `Map inspector missing telemetry rows (got ${inspCheck.rows})`);
     await snap('04-inspector.png');
 
+    // --------------------------------------------------------- STAGE 6: Restart Sim (Keep Mine, Rewind to Day 1)
+    console.log('[Audit 6] Click Restart Sim and verify Day 1 rewind keeps all infrastructure unexcavated');
+    await clickEl('#btn-restart-sim');
+    await waitFor(
+      `document.getElementById('clock').textContent.includes('Day 1 00:00:00') && window.__PITCRAFT_AUDIT__?.snapshot()?.stats?.tonnes_dug === 0`,
+      'Restart Sim rewound cleanly to Day 1 00:00:00',
+      15000
+    );
+    await sleep(400);
+    const rewound = await audit3D('after-restart-sim');
+    assert(rewound.pits.length === 1 && !rewound.pits[0].topsoil_stripped, 'Expected Pit 1 preserved with topsoil intact after Restart Sim');
+    assert(rewound.excavators.length >= 2 && rewound.trucks.length >= 6, 'Expected fleet preserved after Restart Sim');
+    assert(!rewound.running, 'Expected simulation paused after Restart Sim');
+    const playAfterRestart = await cdp.evalJS(`document.getElementById('btn-play')?.textContent || ''`);
+    assert(playAfterRestart.includes('Start'), `Expected Start button after Restart Sim, got "${playAfterRestart}"`);
+
     assert(errors.length === 0, `Browser errors detected:\n${errors.join('\n')}`);
-    console.log('\n✅ MODELER JOURNEY & 3D VISUAL PHYSICS AUDIT PASSED ALL 5 STAGES!');
+    console.log('\n✅ MODELER JOURNEY & 3D VISUAL PHYSICS AUDIT PASSED ALL 6 STAGES!');
     console.log(`   Day 3: dug=${Math.round(day3Snap.stats.tonnes_dug).toLocaleString()} t | ramp_drop=${day3Snap.pits[0].wall_ramp_drop_m} m | EX/Trucks above grade=100% | errors=0`);
   } finally {
     cdp.close();
