@@ -75,7 +75,9 @@ const S = {
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null, excavators: new Map(),
-  conveyorBelts: [], pitLakeGroup: null, lastStats: null, pinnedInspect: null,
+  conveyorBelts: [], dozers: [], loaders: [],
+  dozerPhases: new Map(), loaderPhases: new Map(),
+  pitLakeGroup: null, lastStats: null, pinnedInspect: null,
   simTime: 0, passTime: 30, running: false, assigned: false,
   sub: {
     open: false,
@@ -521,6 +523,7 @@ function buildLayout(layout) {
   S.orePadRects = dumps.filter((d) => d.kind === 'ore').map((d) => d.rect);
   S.pafPadRects = dumps.filter((d) => d.waste_class === 'paf').map((d) => d.rect);
   S.topsoilPadRects = dumps.filter((d) => d.kind === 'topsoil').map((d) => d.rect);
+  S.dozers = [];
   const wasteCount = dumps.filter((d) => d.kind === 'waste' && d.waste_class !== 'paf').length;
   const pafCount = dumps.filter((d) => d.waste_class === 'paf').length;
   const topsoilCount = dumps.filter((d) => d.kind === 'topsoil').length;
@@ -557,6 +560,62 @@ function buildLayout(layout) {
     const dumpLabel = label(text, 'label label-facility');
     dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, heightAt(dx + dw / 2, dy) + 2));
     g.add(dumpLabel);
+
+    // Tipping zone safety berm, fresh muckpile & tracked spreading dozer on dumps/stockpiles
+    if (!isTopsoil && (dump.tip_point || dump.tonnes > 0)) {
+      const cx = dx + dw / 2;
+      const cy = dy + dl / 2;
+      const tipX = dump.tip_point ? Number(dump.tip_point[0]) : dx;
+      const tipY = dump.tip_point ? Number(dump.tip_point[1]) : cy;
+      // Entry point just inside the dump edge nearest the truck tip point
+      const edgeX = Math.max(dx + 6, Math.min(dx + dw - 6, tipX));
+      const edgeY = Math.max(dy + 6, Math.min(dy + dl - 6, tipY));
+      let ux = cx - edgeX;
+      let uy = cy - edgeY;
+      const uLen = Math.hypot(ux, uy);
+      if (uLen > 0.1) { ux /= uLen; uy /= uLen; }
+      else { ux = 1; uy = 0; }
+      const lx = -uy, ly = ux; // lateral spread axis
+      const pushDist = Math.min(28, Math.max(12, Math.min(dw, dl) * 0.42));
+      const tipZ = heightAt(edgeX, edgeY);
+      const loadMat = isOre ? ORE_LOAD : (isPaf ? PAF_LOAD : WASTE_LOAD);
+
+      // Tipping safety berm & marker bollards at the truck dump apron
+      const bermYaw = Math.atan2(-uy, ux);
+      const berm = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 1.3, 12.0),
+        new THREE.MeshLambertMaterial({ color: 0xf59e0b })
+      );
+      berm.position.copy(toV(edgeX - ux * 2.2, edgeY - uy * 2.2, tipZ + 0.65));
+      berm.rotation.y = bermYaw;
+      g.add(berm);
+
+      // Freshly tipped muckpile mound waiting to be spread by the dozer
+      const moundScale = dump.tonnes > 0 ? 1.0 : 0.45;
+      const mound = new THREE.Mesh(
+        new THREE.ConeGeometry(4.2 * moundScale, 2.2 * moundScale, 10),
+        loadMat
+      );
+      mound.position.copy(toV(edgeX + ux * 2.8, edgeY + uy * 2.8, tipZ + 0.9 * moundScale));
+      g.add(mound);
+
+      // Tracked spreading bulldozer riding on top of the active dump lift
+      const dozer = makeDozer(loadMat);
+      g.add(dozer.obj);
+      const st = S.dozerPhases.get(dump.id) || { phase: (dump.id * 0.31) % 1, slot: 0 };
+      S.dozerPhases.set(dump.id, st);
+      S.dozers.push({
+        id: dump.id,
+        obj: dozer.obj,
+        bladePivot: dozer.bladePivot,
+        wedge: dozer.wedge,
+        mound,
+        edgeX, edgeY, ux, uy, lx, ly, pushDist,
+        active: dump.tonnes > 0 || Boolean(dump.tip_point),
+        hasMaterial: dump.tonnes > 0,
+        state: st,
+      });
+    }
   }
 
   // Render processing plants with route-specific 3D industrial silhouettes.
@@ -678,11 +737,14 @@ function buildLayout(layout) {
     g.add(tsfLabel);
   }
 
-  // Render Ore Conveyors (elevated steel truss gallery + troughed belt + ore lumps).
+  // Render Ore Conveyors (elevated steel truss gallery + troughed belt + ore lumps + reclaim hopper + wheel loader).
   S.conveyorBelts = [];
+  S.loaders = [];
   const trussMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
   const beltMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
   const oreRibbonMat = new THREE.MeshLambertMaterial({ color: 0xeab308 });
+  const hopperSteelMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+  const grizzlyMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
   for (const cv of layout.conveyors || []) {
     const pts = cv.points || [];
     if (pts.length < 2) continue;
@@ -729,6 +791,64 @@ function buildLayout(layout) {
       }
       S.conveyorBelts.push({ p1, p2, lumps });
     }
+    // ROM Reclaim Hopper & Articulated Front-End Wheel Loader at conveyor tail (stockpile side)
+    const [hx, hy] = pts[0];
+    const hz = heightAt(hx, hy);
+    const hopGrp = new THREE.Group();
+    hopGrp.position.copy(toV(hx, hy, hz));
+    // 4 steel support columns + flared steel feed bin + grizzly grate
+    for (const [cxOff, czOff] of [[-2.7, -2.7], [2.7, -2.7], [-2.7, 2.7], [2.7, 2.7]]) {
+      hopGrp.add(box(0.55, 3.2, 0.55, trussMat, cxOff, 1.6, czOff));
+    }
+    // Flared hopper walls
+    hopGrp.add(box(6.6, 2.8, 0.45, hopperSteelMat, 0, 4.3, -3.1));
+    hopGrp.add(box(6.6, 2.8, 0.45, hopperSteelMat, 0, 4.3, 3.1));
+    hopGrp.add(box(0.45, 2.8, 6.2, hopperSteelMat, -3.1, 4.3, 0));
+    hopGrp.add(box(0.45, 2.8, 6.2, hopperSteelMat, 3.1, 4.3, 0));
+    hopGrp.add(box(5.6, 1.4, 5.6, hopperSteelMat, 0, 2.5, 0));
+    // Grizzly bars across hopper opening
+    for (let gi = -2.4; gi <= 2.41; gi += 0.8) {
+      hopGrp.add(box(6.2, 0.16, 0.18, grizzlyMat, 0, 5.75, gi));
+    }
+    // Dynamic ore level inside the reclaim hopper (pulses up when loader dumps!)
+    const hopOre = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.8, 5.6), ORE_LOAD);
+    hopOre.position.set(0, 4.3, 0);
+    hopGrp.add(hopOre);
+    g.add(hopGrp);
+
+    // Direction from hopper into its linked Ore Stockpile
+    const spObj = dumps.find((d) => d.id === cv.stockpile_id) || dumps.find((d) => d.kind === 'ore');
+    let sx = pts[0][0] - pts[1][0];
+    let sy = pts[0][1] - pts[1][1];
+    if (spObj && Array.isArray(spObj.rect)) {
+      const [rx, ry, rw, rl] = spObj.rect;
+      sx = (rx + rw / 2) - hx;
+      sy = (ry + rl / 2) - hy;
+    }
+    const sLen = Math.hypot(sx, sy);
+    if (sLen > 0.1) { sx /= sLen; sy /= sLen; }
+    else { sx = 1; sy = 0; }
+
+    // Front-End Wheel Loader cycling between ore pile face and reclaim hopper
+    const fel = makeWheelLoader();
+    g.add(fel.obj);
+    const lSt = S.loaderPhases.get(cv.id) || { phase: 0 };
+    S.loaderPhases.set(cv.id, lSt);
+    S.loaders.push({
+      id: cv.id,
+      obj: fel.obj,
+      boomPivot: fel.boomPivot,
+      bucketPivot: fel.bucketPivot,
+      bucketLoad: fel.bucketLoad,
+      pourStream: fel.pourStream,
+      pourChunks: fel.pourChunks,
+      hopOre,
+      hx, hy, sx, sy,
+      hasOre: Number(cv.stockpile_t ?? (spObj ? spObj.tonnes : 0)) > 0,
+      running: String(cv.state || '') === 'running',
+      state: lSt,
+    });
+
     const midPt = pts[Math.floor(pts.length / 2)];
     const rateTxt = Number(cv.rate_tph ?? 0) > 0
       ? `${fmt(cv.rate_tph, 1)} t/h · ${fmt(cv.utilization_pct ?? 0, 0)}%`
@@ -1767,7 +1887,7 @@ function box(w, h, d, m, x, y, z) {
 }
 
 function makeTruck(id) {
-  // Built facing +X (the sim's heading 0 = east). About a 90 t rigid hauler.
+  // Built facing +X (the sim's heading 0 = east). About a 90 t rigid hauler with hydraulic tipping bed.
   const g = new THREE.Group();
   g.add(box(9.5, 1.0, 4.6, DARK, 0, 1.6, 0));
   for (const [x, z] of [[3.2, 2.4], [3.2, -2.4], [-2.8, 2.4], [-2.8, -2.4]]) {
@@ -1776,18 +1896,154 @@ function makeTruck(id) {
     w.position.set(x, 1.4, z);
     g.add(w);
   }
-  g.add(box(6.6, 2.4, 5.4, YELLOW, -1.3, 3.3, 0));
+  // Cab & hood (fixed on chassis)
   g.add(box(2.4, 2.2, 5.2, YELLOW, 3.4, 3.0, 0));
   g.add(box(1.6, 1.4, 1.8, GREY, 3.6, 4.6, 1.5));
-  const load = box(6.0, 1.6, 4.8, WASTE_LOAD, -1.3, 4.6, 0);
+
+  // Hinged dump bed pivoted at rear tailgate hinge (-4.2, 2.1, 0)
+  const bedPivot = new THREE.Group();
+  bedPivot.position.set(-4.2, 2.1, 0);
+  bedPivot.add(box(6.6, 2.4, 5.4, YELLOW, 2.9, 1.2, 0));
+  // Canopy visor over cab
+  bedPivot.add(box(1.8, 0.3, 5.2, YELLOW, 6.2, 2.45, 0));
+  const load = box(6.0, 1.6, 4.8, WASTE_LOAD, 2.9, 2.5, 0);
   load.visible = false;
-  g.add(load);
+  bedPivot.add(load);
+  g.add(bedPivot);
+
+  // Twin hydraulic lift cylinders beneath the dump bed
+  const cylMat = mat(0xd1d5db);
+  const cyls = [];
+  for (const cz of [-1.4, 1.4]) {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 1.0, 8), cylMat);
+    c.position.set(0.2, 2.1, cz);
+    c.visible = false;
+    g.add(c);
+    cyls.push(c);
+  }
+
+  // Falling rock stream pouring off rear tailgate while dumping
+  const dumpStream = new THREE.Group();
+  dumpStream.position.set(-4.6, 2.2, 0);
+  dumpStream.visible = false;
+  const streamChunks = [];
+  for (let i = 0; i < 6; i++) {
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.65, 0.75), WASTE_LOAD);
+    ch.position.set(-0.3 - (i % 3) * 0.45, -i * 0.35, ((i % 2) - 0.5) * 2.2);
+    dumpStream.add(ch);
+    streamChunks.push(ch);
+  }
+  g.add(dumpStream);
+
   g.userData.load = load;
+  g.userData.bedPivot = bedPivot;
+  g.userData.cyls = cyls;
+  g.userData.dumpStream = dumpStream;
+  g.userData.streamChunks = streamChunks;
+  g.userData.bedAngle = 0;
+  g.userData.dumpPhase = 0;
+
   const tag = label(`T${id}`);
   tag.position.set(0, 8, 0);
   g.add(tag);
   scene.add(g);
   return { obj: g, target: null };
+}
+
+function makeDozer(loadMat) {
+  // Large mining crawler dozer (CAT D11 class) facing +X, spreading dumped lifts
+  const g = new THREE.Group();
+  const trackMat = mat(0x1f2937);
+  const steelMat = mat(0x475569);
+  // Twin steel crawler tracks
+  for (const tz of [-1.8, 1.8]) {
+    g.add(box(5.4, 1.1, 0.9, trackMat, 0, 0.55, tz));
+    g.add(box(4.8, 0.45, 0.7, YELLOW, 0, 1.15, tz));
+  }
+  // Main chassis, hood, cab, exhaust stack, rear single-shank ripper
+  g.add(box(4.6, 1.4, 2.8, YELLOW, -0.1, 1.6, 0));
+  g.add(box(2.2, 1.5, 2.2, GREY, -0.7, 2.95, 0));
+  g.add(box(2.3, 0.25, 2.3, YELLOW, -0.7, 3.8, 0));
+  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.6, 8), trackMat);
+  stack.position.set(1.2, 3.0, 0.6);
+  g.add(stack);
+  g.add(box(0.8, 1.3, 0.45, steelMat, -2.8, 0.9, 0));
+
+  // Pivoting hydraulic push arms & curved SU-blade at front (+X)
+  const bladePivot = new THREE.Group();
+  bladePivot.position.set(0.8, 1.0, 0);
+  bladePivot.add(box(2.4, 0.3, 0.3, YELLOW, 1.2, 0.0, -2.1));
+  bladePivot.add(box(2.4, 0.3, 0.3, YELLOW, 1.2, 0.0, 2.1));
+  bladePivot.add(box(0.55, 2.1, 5.4, YELLOW, 2.6, 0.45, 0));
+  bladePivot.add(box(0.35, 0.35, 5.5, steelMat, 2.85, -0.45, 0));
+  // Dynamic material wedge pushed in front of the blade
+  const wedge = new THREE.Mesh(new THREE.ConeGeometry(2.1, 1.7, 8), loadMat || WASTE_LOAD);
+  wedge.scale.set(0.75, 1.0, 1.8);
+  wedge.position.set(3.7, 0.05, 0);
+  wedge.visible = false;
+  bladePivot.add(wedge);
+  g.add(bladePivot);
+
+  return { obj: g, bladePivot, wedge };
+}
+
+function makeWheelLoader() {
+  // Large mining front-end wheel loader (CAT 992 class) facing +X, feeding ore to reclaim hopper
+  const g = new THREE.Group();
+  const tyreMat = mat(0x1e242b);
+  const rimMat = mat(0xf2b632);
+  const steelMat = mat(0x475569);
+  // Chassis & 4 oversized mining tyres
+  g.add(box(7.2, 1.1, 3.0, YELLOW, -0.4, 1.7, 0));
+  for (const [wx, wz] of [[2.1, 1.9], [2.1, -1.9], [-2.5, 1.9], [-2.5, -1.9]]) {
+    const tyre = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 0.95, 16), tyreMat);
+    tyre.rotation.x = Math.PI / 2;
+    tyre.position.set(wx, 1.45, wz);
+    g.add(tyre);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 1.0, 12), rimMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(wx, 1.45, wz);
+    g.add(rim);
+  }
+  // Rear engine house, counterweight & operator cab
+  g.add(box(3.4, 2.0, 3.1, YELLOW, -2.3, 3.0, 0));
+  g.add(box(2.0, 1.7, 2.2, GREY, 0.3, 3.5, 0));
+  g.add(box(2.1, 0.25, 2.3, YELLOW, 0.3, 4.45, 0));
+
+  // Pivoting lift boom arms (+X)
+  const boomPivot = new THREE.Group();
+  boomPivot.position.set(1.2, 2.6, 0);
+  boomPivot.add(box(4.6, 0.48, 0.38, YELLOW, 2.3, 0, -1.25));
+  boomPivot.add(box(4.6, 0.48, 0.38, YELLOW, 2.3, 0, 1.25));
+  boomPivot.add(box(0.55, 0.55, 2.6, steelMat, 2.4, 0, 0));
+
+  // Articulated front rock bucket at tip of boom
+  const bucketPivot = new THREE.Group();
+  bucketPivot.position.set(4.6, 0, 0);
+  bucketPivot.add(box(2.2, 0.32, 4.2, steelMat, 1.1, -0.75, 0)); // floor
+  bucketPivot.add(box(0.32, 1.9, 4.2, steelMat, 0.1, 0.05, 0));  // backplate
+  bucketPivot.add(box(2.1, 1.6, 0.28, steelMat, 1.0, 0.0, -2.0));
+  bucketPivot.add(box(2.1, 1.6, 0.28, steelMat, 1.0, 0.0, 2.0));
+  const bucketLoad = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 3.6), ORE_LOAD);
+  bucketLoad.position.set(1.1, 0.05, 0);
+  bucketLoad.visible = false;
+  bucketPivot.add(bucketLoad);
+  boomPivot.add(bucketPivot);
+  g.add(boomPivot);
+
+  // Pouring ore chunks falling from bucket into reclaim hopper
+  const pourStream = new THREE.Group();
+  pourStream.visible = false;
+  const pourChunks = [];
+  for (let i = 0; i < 6; i++) {
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.55, 0.6), ORE_LOAD);
+    ch.position.set((i % 2 - 0.5) * 0.5, -i * 0.4, ((i % 3) - 1) * 1.0);
+    pourStream.add(ch);
+    pourChunks.push(ch);
+  }
+  g.add(pourStream);
+
+  return { obj: g, boomPivot, bucketPivot, bucketLoad, pourStream, pourChunks };
 }
 
 const EX_SHOULDER_R = 1.8;
@@ -1974,13 +2230,14 @@ function moveToward(entity, f, isTruck = false) {
   if (!t) return;
   const o = entity.obj;
   const goal = visualGoalForEntity(entity, isTruck);
+  const desiredHeading = (isTruck && t.state === 'dump') ? (t.heading + Math.PI) : t.heading;
   if (o.position.distanceTo(goal) > 40 || !o.userData.placed) {
     o.position.copy(goal);
-    o.rotation.y = t.heading;
+    o.rotation.y = desiredHeading;
     o.userData.placed = true;
   } else {
     o.position.lerp(goal, f);
-    o.rotation.y = angleLerp(o.rotation.y, t.heading, f);
+    o.rotation.y = angleLerp(o.rotation.y, desiredHeading, f);
   }
 }
 
@@ -4095,17 +4352,239 @@ function updateExcavatorAnimation(ex, dt, f) {
   }
 }
 
+function updateTruckDumpAnimation(tr, dt) {
+  const u = tr.obj.userData;
+  const t = tr.target;
+  if (!u.bedPivot || !t) return;
+  const isDumping = t.state === 'dump';
+  const targetAngle = isDumping ? 0.72 : 0.0;
+  const rate = Math.min(1, 1 - Math.exp(-dt * 4.5));
+  u.bedAngle += (targetAngle - u.bedAngle) * rate;
+  u.bedPivot.rotation.z = u.bedAngle;
+
+  // Extend telescopic hydraulic cylinders underneath the raised bed
+  const raised = u.bedAngle > 0.04;
+  for (const c of (u.cyls || [])) {
+    c.visible = raised;
+    if (raised) {
+      const h = 1.0 + u.bedAngle * 4.4;
+      c.scale.set(1, h, 1);
+      c.position.y = 1.9 + h * 0.45;
+      c.rotation.z = -u.bedAngle * 0.25;
+    }
+  }
+
+  // Cascade falling ore/waste/PAF chunks out the tailgate while bed is tipped
+  const pouring = isDumping && u.bedAngle > 0.35;
+  if (u.dumpStream) {
+    u.dumpStream.visible = pouring;
+    if (pouring) {
+      u.dumpPhase = (u.dumpPhase + dt * 2.2) % 1.0;
+      const matL = t.material === 'ore' ? ORE_LOAD : (t.material === 'paf' ? PAF_LOAD : WASTE_LOAD);
+      for (let i = 0; i < u.streamChunks.length; i++) {
+        const ch = u.streamChunks[i];
+        ch.material = matL;
+        const p = (u.dumpPhase + i / u.streamChunks.length) % 1.0;
+        ch.position.x = -0.25 - p * 1.8;
+        ch.position.y = -p * 2.3;
+      }
+      if (u.load) {
+        u.load.visible = true;
+        u.load.material = matL;
+        u.load.scale.y = Math.max(0.15, 1.0 - (u.bedAngle / 0.72) * 0.75);
+      }
+    } else if (u.load) {
+      u.load.scale.y = 1.0;
+    }
+  }
+}
+
+function updateDozersAnimation(dt) {
+  if (!S.dozers.length || !S.heights) return;
+  const smooth = (t) => t * t * (3 - 2 * t);
+  for (const dz of S.dozers) {
+    const active = S.running && dz.hasMaterial;
+    if (active) {
+      const prev = dz.state.phase;
+      dz.state.phase = (dz.state.phase + dt * 0.085) % 1.0;
+      if (dz.state.phase < prev) {
+        dz.state.slot = (dz.state.slot + 1) % 3;
+      }
+    }
+    const p = dz.state.phase;
+    const laneOffset = (dz.state.slot - 1) * 7.5; // spread across 3 parallel pass lanes
+    let along = 2.0;
+    let bladeLift = 0.25;
+    let wedgeVis = false;
+    let wedgeScale = 0.5;
+    if (active) {
+      if (p < 0.14) {
+        // Position behind tipped muckpile & lower blade
+        const k = smooth(p / 0.14);
+        along = 0.5 + k * 2.0;
+        bladeLift = 0.25 * (1 - k);
+        wedgeVis = k > 0.5;
+        wedgeScale = 0.4 + k * 0.4;
+      } else if (p < 0.58) {
+        // Push material forward across the dump lift
+        const k = smooth((p - 0.14) / 0.44);
+        along = 2.5 + k * dz.pushDist;
+        bladeLift = -0.05;
+        wedgeVis = true;
+        wedgeScale = 0.8 + Math.sin(k * Math.PI) * 0.45;
+      } else if (p < 0.70) {
+        // Crest spread & lift blade
+        const k = smooth((p - 0.58) / 0.12);
+        along = 2.5 + dz.pushDist + k * 1.5;
+        bladeLift = -0.05 + k * 0.45;
+        wedgeVis = k < 0.7;
+        wedgeScale = Math.max(0.15, 0.8 * (1 - k));
+      } else {
+        // Reverse back to tipping zone (keeping forward heading)
+        const k = smooth((p - 0.70) / 0.30);
+        along = (4.0 + dz.pushDist) * (1 - k) + 0.5 * k;
+        bladeLift = 0.35;
+        wedgeVis = false;
+      }
+    }
+    const wx = dz.edgeX + dz.ux * along + dz.lx * laneOffset;
+    const wy = dz.edgeY + dz.uy * along + dz.ly * laneOffset;
+    const wz = heightAt(wx, wy);
+    dz.obj.position.copy(toV(wx, wy, wz));
+    dz.obj.rotation.y = Math.atan2(-dz.uy, dz.ux);
+    dz.bladePivot.rotation.z = bladeLift;
+    dz.wedge.visible = wedgeVis;
+    if (wedgeVis) dz.wedge.scale.set(0.75 * wedgeScale, wedgeScale, 1.8 * Math.min(1.15, wedgeScale));
+    // Pulse tipping mound subtly as the dozer pushes it out
+    if (dz.mound && active) {
+      const ms = p < 0.58 ? (1.05 - 0.35 * smooth(Math.max(0, p - 0.14) / 0.44)) : (0.7 + 0.35 * smooth((p - 0.58) / 0.42));
+      dz.mound.scale.set(ms, ms, ms);
+    }
+  }
+}
+
+function updateLoadersAnimation(dt) {
+  if (!S.loaders.length || !S.heights) return;
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const activeGlobal = S.running && S.plantRunning;
+  for (const ld of S.loaders) {
+    const active = activeGlobal && ld.hasOre;
+    if (active) {
+      ld.state.phase = (ld.state.phase + dt * 0.11) % 1.0;
+    }
+    const p = ld.state.phase;
+    // Two stations along stockpile direction (sx, sy) from reclaim hopper (hx, hy):
+    // near hopper: d = 8.8 m facing hopper (-sx, -sy)
+    // ore pile face: d = 22.0 m facing ore pile (+sx, +sy)
+    const yawToPile = Math.atan2(-ld.sy, ld.sx);
+    const yawToHopper = Math.atan2(ld.sy, -ld.sx);
+    let dist = 10.0;
+    let yaw = yawToHopper;
+    let boomAngle = 0.05;
+    let bucketAngle = 0.1;
+    let loadVis = false;
+    let loadScale = 1.0;
+    let pouring = false;
+    let hopLevel = 0.55;
+
+    if (active) {
+      if (p < 0.28) {
+        // 1. Drive into ore stockpile face & scoop full bucket
+        const k = smooth(p / 0.28);
+        dist = lerp(13.5, 22.0, k);
+        yaw = yawToPile;
+        boomAngle = lerp(-0.35, -0.22, k);
+        bucketAngle = lerp(-0.15, 0.55, k);
+        loadVis = k > 0.35;
+        loadScale = Math.min(1, Math.max(0.2, (k - 0.3) / 0.7));
+        hopLevel = lerp(0.85, 0.45, k);
+      } else if (p < 0.54) {
+        // 2. Back out, pivot toward hopper & lift loaded boom high above grizzly grate
+        const k = smooth((p - 0.28) / 0.26);
+        dist = lerp(22.0, 8.6, k);
+        yaw = angleLerp(yawToPile, yawToHopper, Math.min(1, k * 1.35));
+        boomAngle = lerp(-0.22, 0.72, k);
+        bucketAngle = lerp(0.55, 0.15, k);
+        loadVis = true;
+        loadScale = 1.0;
+        hopLevel = lerp(0.45, 0.30, k);
+      } else if (p < 0.74) {
+        // 3. Tip bucket downward and pour ore into the reclaim hopper grizzly
+        const k = smooth((p - 0.54) / 0.20);
+        dist = 8.6;
+        yaw = yawToHopper;
+        boomAngle = 0.72;
+        bucketAngle = lerp(0.15, -1.15, k);
+        loadVis = k < 0.78;
+        loadScale = Math.max(0.05, 1.0 - k / 0.78);
+        pouring = k > 0.12 && k < 0.85;
+        hopLevel = lerp(0.30, 0.95, k);
+      } else {
+        // 4. Back away from hopper, turn back to pile & lower boom
+        const k = smooth((p - 0.74) / 0.26);
+        dist = lerp(8.6, 13.5, k);
+        yaw = angleLerp(yawToHopper, yawToPile, k);
+        boomAngle = lerp(0.72, -0.35, k);
+        bucketAngle = lerp(-1.15, -0.15, k);
+        loadVis = false;
+        hopLevel = lerp(0.95, 0.85, k);
+      }
+    } else {
+      // Standby parked neatly near the reclaim hopper
+      dist = 11.0;
+      yaw = yawToHopper;
+      boomAngle = -0.18;
+      bucketAngle = 0.15;
+      hopLevel = ld.hasOre ? 0.55 : 0.12;
+    }
+
+    const lx = ld.hx + ld.sx * dist;
+    const ly = ld.hy + ld.sy * dist;
+    const lz = heightAt(lx, ly);
+    ld.obj.position.copy(toV(lx, ly, lz));
+    ld.obj.rotation.y = yaw;
+    ld.boomPivot.rotation.z = boomAngle;
+    ld.bucketPivot.rotation.z = bucketAngle;
+    ld.bucketLoad.visible = loadVis;
+    if (loadVis) ld.bucketLoad.scale.set(1, loadScale, 1);
+
+    // Animate falling ore stream into hopper
+    ld.pourStream.visible = pouring;
+    if (pouring) {
+      ld.pourStream.position.set(5.4, 5.2, 0);
+      for (let i = 0; i < ld.pourChunks.length; i++) {
+        const ch = ld.pourChunks[i];
+        const drop = ((p * 12 + i / ld.pourChunks.length) % 1.0) * 2.2;
+        ch.position.y = -drop;
+      }
+    }
+
+    // Update visible ore fill inside the reclaim hopper
+    if (ld.hopOre) {
+      ld.hopOre.visible = ld.hasOre;
+      ld.hopOre.scale.y = Math.max(0.15, hopLevel);
+      ld.hopOre.position.y = 3.4 + hopLevel * 0.9;
+    }
+  }
+}
+
 let lastFrame = performance.now();
 function animate() {
   const now = performance.now();
   const dt = Math.min((now - lastFrame) / 1000, 0.1);
   lastFrame = now;
   const f = 1 - Math.exp(-dt * 8);
-  for (const tr of S.trucks.values()) moveToward(tr, f, true);
+  for (const tr of S.trucks.values()) {
+    moveToward(tr, f, true);
+    updateTruckDumpAnimation(tr, dt);
+  }
   for (const ex of S.excavators.values()) {
     moveToward(ex, f, false);
     updateExcavatorAnimation(ex, dt, f);
   }
+  updateDozersAnimation(dt);
+  updateLoadersAnimation(dt);
   if (S.conveyorBelts.length) {
     const beltSpeed = S.running && S.plantRunning ? 0.35 : 0.0;
     for (const belt of S.conveyorBelts) {
