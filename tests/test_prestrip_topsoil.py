@@ -227,3 +227,54 @@ def test_assign_excavator_aligns_pit_start_to_haul_road_not_topsoil_road():
     assert ex["x"] > 235.0  # right inside the EAST rim entrance, NOT the west side (155)
     assert w.sim.explosives_kg == pytest.approx(0.0)
     assert w.sim.mass_balance()["pit_volume_error_m3"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_progressive_simulated_topsoil_stripping_with_dozers_loader_and_trucks():
+    """Simulated topsoil stripping runs progressively at 1x default speed with dozers, loader,
+    and haul trucks while keeping exact 0.0 topsoil & pit volume balance at every instant."""
+    w = World(merged(load_config(), {"scenario": {"start": "bare"}}))
+    assert w.speed == pytest.approx(1.0)
+
+    assert tools.propose_pit(w, x=155.0, y=150.0, width=90.0, length=80.0, depth=20.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_topsoil_stockpile(w, x=50.0, y=155.0, width=70.0, length=60.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_dump(w, x=330.0, y=200.0, width=90.0, length=80.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_haul_road(w, [[150.0, 185.0], [125.0, 185.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_haul_road(w, [[250.0, 190.0], [325.0, 220.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.assign_excavator(w, pit_id=1, dump_id=2)["ok"]
+
+    # Start progressive simulated stripping -> NOT instant teleport!
+    r = tools.strip_topsoil(w, pit_id=1, simulated=True)
+    assert r["ok"] is True
+    assert r["simulated"] is True
+    assert w.running is True
+    assert w.layout.pits[1].topsoil_stripped is False
+    snap0 = w.sim.topsoil_ops_snapshot()
+    assert snap0 is not None and snap0["active"] is True
+    assert len(snap0["dozers"]) == 2
+    assert snap0["loader"] is not None
+    assert len(snap0["trucks"]) == 2
+
+    # Advance 25 minutes -> partial progressive stripping, 0 kg explosives, rock untouched, exact balance!
+    w.advance(25 * 60)
+    snap_mid = w.sim.topsoil_ops_snapshot()
+    assert snap_mid is not None and 0.05 < snap_mid["progress"] < 0.95
+    assert w.sim.dug_t == pytest.approx(0.0)
+    assert w.sim.explosives_kg == pytest.approx(0.0)
+    mb_mid = w.sim.mass_balance()
+    assert mb_mid["topsoil_balance_error_t"] == pytest.approx(0.0, abs=1e-6)
+    assert mb_mid["pit_volume_error_m3"] == pytest.approx(0.0, abs=1e-6)
+
+    # Advance 5 hours -> finishes cleanly and demobilizes topsoil crew
+    w.advance(5 * 3600)
+    assert w.layout.pits[1].topsoil_stripped is True
+    assert w.sim.topsoil_ops_snapshot() is None
+    assert w.sim.explosives_kg == pytest.approx(0.0)
+    assert w.layout.dumps[1].placed_tonnes == pytest.approx(90.0 * 80.0 * 0.5 * 1.6, rel=1e-4)
+    mb_end = w.sim.mass_balance()
+    assert mb_end["topsoil_balance_error_t"] == pytest.approx(0.0, abs=1e-6)
+    assert mb_end["pit_volume_error_m3"] == pytest.approx(0.0, abs=1e-6)

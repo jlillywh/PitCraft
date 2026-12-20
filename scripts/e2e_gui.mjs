@@ -490,6 +490,14 @@ async function main() {
 
     await waitFor(`document.getElementById('chk-seq-topsoil-fac').classList.contains('done')`, 'Mine Sequence step 2 done');
     await clickEl('#btn-strip-topsoil');
+    await sleep(300);
+    await clickEl('#btn-play'); // Pause live stripping before skipping ahead
+    await cdp.evalJS(`(() => {
+      const sel = document.getElementById('sel-skip');
+      sel.value = '6 h';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(`!document.getElementById('sel-skip').disabled && document.getElementById('sel-skip').value === ''`, 'Skip 6h topsoil strip', 25000);
     await waitFor(`document.getElementById('chk-seq-topsoil-strip').classList.contains('done')`, 'Mine Sequence step 3 done');
 
     // ------------------------------------------------------------------ 5. Waste Dump + Road -> Free-Dig OB

@@ -1959,12 +1959,30 @@ def strip_topsoil(
     world: World,
     pit_id: int | None = None,
     topsoil_id: int | None = None,
+    simulated: bool = False,
 ) -> dict:
-    """Strip organic topsoil from a pit (free-dig, $0 explosives) to a road-connected Topsoil Stockpile."""
+    """Strip organic topsoil from a pit (free-dig, $0 explosives) to a road-connected Topsoil Stockpile.
+
+    When ``simulated=True``, dispatches a live SimPy topsoil crew (bulldozers, wheel loader, and haul
+    trucks) and starts the simulation clock so stripping unfolds progressively in 3D.
+    """
     with world.lock:
         try:
             pid = _resolve_pit_id(world, pit_id)
             tid = None if topsoil_id is None else _to_int(topsoil_id, "topsoil_id")
+            if simulated:
+                res = world.sim.start_topsoil_stripping(pid, topsoil_id=tid)
+                world.running = True
+                return {
+                    "ok": True,
+                    "message": (
+                        f"Started topsoil stripping on pit {res['pit_id']} ({res['target_tonnes']:,.0f} t, "
+                        f"0 kg explosives): {res['dozers']} bulldozers, 1 wheel loader, and {res['trucks']} "
+                        f"haul trucks hauling {res['road_m']:,.0f} m to Topsoil Pile {res['topsoil_id']}. "
+                        f"Watch live at {world.speed:g}x or use Speed / Skip to fast-forward."
+                    ),
+                    **res,
+                }
             res = world.sim.strip_topsoil(pid, topsoil_id=tid)
         except ValueError as e:
             return {"ok": False, "message": str(e)}
@@ -3233,6 +3251,7 @@ TOOL_SPECS: list[dict] = [
             "properties": {
                 "pit_id": {"type": "integer", "description": "Optional pit ID (defaults to active or sole pit)."},
                 "topsoil_id": {"type": "integer", "description": "Optional Topsoil Stockpile ID (defaults to nearest connected)."},
+                "simulated": {"type": "boolean", "description": "If true, simulate progressive stripping with dozers, wheel loader, and trucks in real time."},
             },
             "required": [],
         },

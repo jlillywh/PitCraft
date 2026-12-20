@@ -17,6 +17,16 @@ topsoil_depth_m = 0.5    # organic topsoil thickness stripped before overburden 
 topsoil_density_t_m3 = 1.6 # in-situ organic topsoil bulk density
 topsoil_swell_factor = 1.25 # loose / bank swell factor for stockpiled topsoil
 
+[topsoil_crew]
+dozer_count = 2          # crawler dozers windrowing organic topsoil toward the loader
+truck_count = 2          # articulated/rigid topsoil haul trucks running to Topsoil Pile
+truck_payload_t = 40.0   # organic topsoil payload per haul load
+loader_bucket_t = 10.0   # front-end wheel loader bucket payload (4 passes per truck)
+loader_pass_time_s = 18.0 # wheel loader scoop-swing-dump cycle time
+dump_time_s = 35.0       # time to reverse and tip topsoil onto Topsoil Pile
+speed_loaded_kmh = 18.0  # loaded topsoil truck haul speed
+speed_empty_kmh = 28.0   # empty return speed
+
 [excavator]
 bucket_m3 = 12.0         # heaped bucket capacity (loose)
 fill_factor = 0.90       # fraction of heaped capacity actually filled
@@ -167,7 +177,7 @@ loading_offset_m = 5.0   # distance outside the pit/dump edge for the loading/ti
 start = "bare"           # "bare" (empty ground) or "demo" (Phase 1 starter mine)
 
 [simulation]
-default_speed = 20.0     # simulated seconds per real second
+default_speed = 1.0      # simulated seconds per real second (real-time 1x default; use Speed or Skip to fast-forward)
 max_speed = 3600.0
 max_step_s = 3600.0      # largest single simulation step the server will take
 

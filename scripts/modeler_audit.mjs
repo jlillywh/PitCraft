@@ -279,6 +279,9 @@ async function main() {
       for (const tr of s.trucks) {
         assert(tr.clearanceM >= -0.25, `[${label}] Truck T${tr.id} (${tr.state}) buried underground! wz=${tr.wz}, groundZ=${tr.groundZ}`);
       }
+      for (const eq of (s.topsoilCrew || [])) {
+        assert(eq.clearanceM >= -0.25, `[${label}] Topsoil ${eq.kind} #${eq.id} buried underground! wz=${eq.wz}, groundZ=${eq.groundZ}`);
+      }
 
       // 2. No overlapping trucks concurrently dumping on top of each other
       const dumpers = s.trucks.filter((t) => t.state === 'dump');
@@ -435,7 +438,7 @@ async function main() {
       await apiPost('/api/tool', { name: 'buy_equipment', args: { kind: 'excavator', count: 1 } });
       await apiPost('/api/tool', { name: 'buy_equipment', args: { kind: 'truck', count: 3 } });
       await apiPost('/api/command', { text: 'autoblast on' });
-      await apiPost('/api/command', { text: 'speed 20' });
+      await apiPost('/api/command', { text: 'speed 1' });
       // Reload browser view cleanly to pick up full state
       await cdp.send('Page.navigate', { url: `${baseUrl}/` });
       await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot()?.excavators?.length >= 2`, '2 excavators rendered', 15000);
@@ -451,7 +454,16 @@ async function main() {
     const dExLp = Math.hypot(ex1.wx - lp[0], ex1.wy - lp[1]);
     assert(dExLp <= 25, `EX1 (${ex1.wx},${ex1.wy}) far from East haul road entrance (${lp[0]},${lp[1]}), dist=${dExLp.toFixed(1)} m`);
 
-    // Test Safe Pre-Strip Startup Gate (only if topsoil is currently intact)
+    const skipSpec = async (spec) => {
+      await cdp.evalJS(`(() => {
+        const sel = document.getElementById('sel-skip');
+        sel.value = ${JSON.stringify(spec)};
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await waitFor(`!document.getElementById('sel-skip').disabled && document.getElementById('sel-skip').value === ''`, `Skip ${spec}`, 25000);
+    };
+
+    // Test Safe Pre-Strip Startup Gate + Progressive Topsoil Stripping Crew (2 Dozers + 1 Loader + 2 Trucks)
     if (!day1Snap.pits[0].topsoil_stripped) {
       // Attempt 1: Click Start with topsoil intact -> MUST block & keep 0 explosions!
       await clickEl('#btn-play');
@@ -460,9 +472,20 @@ async function main() {
       assert(!sGate1.running, 'Start should be blocked while pit topsoil is intact!');
       assert(sGate1.stats.explosives_kg === 0 && sGate1.blastActive === 0, 'Premature explosion occurred with topsoil intact!');
 
-      // Step 1: Strip Topsoil
+      // Step 1: Strip Topsoil -> launches simulated dozers, wheel loader & topsoil trucks at 1x speed!
       await clickEl('#btn-strip-topsoil');
-      await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot()?.readiness?.topsoil_stripped === true`, 'Topsoil stripped');
+      await waitFor(`(window.__PITCRAFT_AUDIT__?.snapshot()?.topsoilCrew?.length || 0) >= 5`, 'Topsoil stripping crew (2 dozers + 1 loader + 2 trucks) spawned', 10000);
+      await sleep(1600);
+      const tsLive = await audit3D('topsoil-crew-live');
+      assert(tsLive.running, 'Expected simulation running at 1x during progressive topsoil stripping');
+      assert(!tsLive.readiness.topsoil_stripped, 'Topsoil should strip progressively, not teleport instantaneously!');
+      assert(tsLive.stats.explosives_kg === 0, 'Zero explosives allowed during topsoil stripping');
+      await snap('02a-topsoil-crew-live.png');
+
+      // Pause & fast-forward +6 h so topsoil crew finishes cleanly
+      await clickEl('#btn-play');
+      await skipSpec('6 h');
+      await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot()?.readiness?.topsoil_stripped === true`, 'Topsoil stripping completed after skip');
 
       // Attempt 2: Click Start before Free-Dig OB -> MUST block & keep 0 explosions!
       await clickEl('#btn-play');
@@ -477,6 +500,7 @@ async function main() {
     }
 
     // Step 3: Start Hauling -> verify Start button flips immediately to Pause, runs cleanly with 0 kg explosives!
+    await apiPost('/api/command', { text: 'speed 20' });
     await clickEl('#btn-play');
     await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot()?.running === true`, 'Simulation started');
     const playTxtRunning = await cdp.evalJS(`document.getElementById('btn-play')?.textContent || ''`);
@@ -494,14 +518,6 @@ async function main() {
 
     // --------------------------------------------------------- STAGE 4: Skip to Day 3 Deep Pit & Audit 3D Ramps
     console.log('[Audit 4] Skip +2 days to deep pit & audit wall ramps, dump crests, HUD clock & balances');
-    const skipSpec = async (spec) => {
-      await cdp.evalJS(`(() => {
-        const sel = document.getElementById('sel-skip');
-        sel.value = ${JSON.stringify(spec)};
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-      })()`);
-      await waitFor(`!document.getElementById('sel-skip').disabled && document.getElementById('sel-skip').value === ''`, `Skip ${spec}`, 25000);
-    };
     await skipSpec('1 d');
     await waitFor(`document.getElementById('clock').textContent.includes('Day 2')`, 'HUD clock updated to Day 2');
     await skipSpec('1 d');

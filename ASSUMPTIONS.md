@@ -20,6 +20,17 @@ Keep the two in step.
 | material.topsoil_density_t_m3 | 1.6 t/m³ | Typical in-situ organic loam/topsoil bulk density (lighter than hard rock). |
 | material.topsoil_swell_factor | 1.25 | Loose / bank swell factor for stockpiled topsoil on a reclamation pad. |
 
+## Topsoil stripping crew (progressive earthworks)
+| Key | Value | Reason |
+|---|---|---|
+| topsoil_crew.dozer_count | 2 | Crawler bulldozers stripping and windrowing the 0.5 m organic horizon toward the loader along the active strip front. |
+| topsoil_crew.truck_count | 2 | Topsoil haul trucks cycling between the pit strip front and the road-connected Topsoil Pile. |
+| topsoil_crew.truck_payload_t | 40 t | Articulated haul truck class suited to soft organic soil haulage. |
+| topsoil_crew.loader_bucket_t | 10 t | Front-end wheel loader bucket payload (~4 passes per 40 t topsoil truck). |
+| topsoil_crew.loader_pass_time_s | 18 s | Fast scoop-and-load wheel-loader cycle in loose windrowed soil. |
+| topsoil_crew.dump_time_s | 35 s | Manoeuvre and tip time at the Topsoil Pile. |
+| topsoil_crew.speed_loaded_kmh / empty | 18 / 28 km/h | Soft-ground haul speeds for topsoil trucks. |
+
 ## Excavator (one ~200 t class hydraulic excavator)
 | Key | Value | Reason |
 |---|---|---|
@@ -202,7 +213,7 @@ Keep the two in step.
 ## Simulation
 | Key | Value | Reason |
 |---|---|---|
-| simulation.default_speed | 20× | Truck movement is easy to follow. |
+| simulation.default_speed | 1× | Real-time default so bulldozers, loaders, excavators, and trucks move naturally; use Speed or Skip… to jump ahead. |
 | simulation.max_speed | 3600× | One sim hour per real second. |
 | simulation.max_step_s | 3600 s | Bound on one server step so a request stays quick. |
 

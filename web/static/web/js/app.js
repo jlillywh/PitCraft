@@ -75,6 +75,7 @@ const S = {
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null, excavators: new Map(),
+  topsoilDozers: new Map(), topsoilLoader: null, topsoilTrucks: new Map(), wasTopsoilStripping: false,
   conveyorBelts: [], dumpRamps: [], pitWallRamps: new Map(), dozers: [], loaders: [],
   dozerPhases: new Map(), loaderPhases: new Map(),
   pitLakeGroup: null, lastStats: null, lastReadiness: null, pinnedInspect: null,
@@ -2153,7 +2154,7 @@ function updatePending(pending) {
 // ---------------------------------------------------------------- equipment
 const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
 const YELLOW = mat(0xf2b632), DARK = mat(0x2b2b2b), GREY = mat(0x7d7d7d);
-const WASTE_LOAD = mat(0x8a6a4a), ORE_LOAD = mat(0xf2c94c), PAF_LOAD = mat(0x9333ea);
+const WASTE_LOAD = mat(0x8a6a4a), ORE_LOAD = mat(0xf2c94c), PAF_LOAD = mat(0x9333ea), TOPSOIL_LOAD = mat(0x4b3621);
 
 function box(w, h, d, m, x, y, z) {
   const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -2161,7 +2162,7 @@ function box(w, h, d, m, x, y, z) {
   return b;
 }
 
-function makeTruck(id) {
+function makeTruck(id, labelPrefix = 'T') {
   // Built facing +X (the sim's heading 0 = east). About a 90 t rigid hauler with hydraulic tipping bed.
   const g = new THREE.Group();
   g.add(box(9.5, 1.0, 4.6, DARK, 0, 1.6, 0));
@@ -2218,7 +2219,7 @@ function makeTruck(id) {
   g.userData.bedAngle = 0;
   g.userData.dumpPhase = 0;
 
-  const tag = label(`T${id}`);
+  const tag = label(`${labelPrefix}${id}`);
   tag.position.set(0, 8, 0);
   g.add(tag);
   scene.add(g);
@@ -2262,7 +2263,7 @@ function makeDozer(loadMat) {
   return { obj: g, bladePivot, wedge };
 }
 
-function makeWheelLoader() {
+function makeWheelLoader(loadMat = ORE_LOAD) {
   // Large mining front-end wheel loader (CAT 992 class) facing +X, feeding ore to reclaim hopper
   const g = new THREE.Group();
   const tyreMat = mat(0x1e242b);
@@ -2299,19 +2300,19 @@ function makeWheelLoader() {
   bucketPivot.add(box(0.32, 1.9, 4.2, steelMat, 0.1, 0.05, 0));  // backplate
   bucketPivot.add(box(2.1, 1.6, 0.28, steelMat, 1.0, 0.0, -2.0));
   bucketPivot.add(box(2.1, 1.6, 0.28, steelMat, 1.0, 0.0, 2.0));
-  const bucketLoad = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 3.6), ORE_LOAD);
+  const bucketLoad = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 3.6), loadMat);
   bucketLoad.position.set(1.1, 0.05, 0);
   bucketLoad.visible = false;
   bucketPivot.add(bucketLoad);
   boomPivot.add(bucketPivot);
   g.add(boomPivot);
 
-  // Pouring ore chunks falling from bucket into reclaim hopper
+  // Pouring chunks falling from bucket
   const pourStream = new THREE.Group();
   pourStream.visible = false;
   const pourChunks = [];
   for (let i = 0; i < 6; i++) {
-    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.55, 0.6), ORE_LOAD);
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.55, 0.6), loadMat);
     ch.position.set((i % 2 - 0.5) * 0.5, -i * 0.4, ((i % 3) - 1) * 1.0);
     pourStream.add(ch);
     pourChunks.push(ch);
@@ -2425,10 +2426,98 @@ function removeExcavator() {
   S.excavator = null;
 }
 
+function clearTopsoilCrew() {
+  for (const d of S.topsoilDozers.values()) { d.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(d.obj); }
+  S.topsoilDozers.clear();
+  if (S.topsoilLoader) {
+    S.topsoilLoader.obj.traverse((o) => { if (o.element) o.element.remove(); });
+    scene.remove(S.topsoilLoader.obj);
+    S.topsoilLoader = null;
+  }
+  for (const t of S.topsoilTrucks.values()) { t.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(t.obj); }
+  S.topsoilTrucks.clear();
+}
+
 function clearEquipment() {
   for (const t of S.trucks.values()) { t.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(t.obj); }
   S.trucks.clear();
   removeExcavator();
+  clearTopsoilCrew();
+  S.wasTopsoilStripping = false;
+}
+
+function updateTopsoilCrewTargets(ops) {
+  if (!ops || !ops.active) {
+    const finishedNow = S.wasTopsoilStripping && Boolean(S.lastReadiness?.topsoil_stripped);
+    clearTopsoilCrew();
+    S.wasTopsoilStripping = false;
+    if (finishedNow) {
+      highlightSequenceButton('btn-strip-ob');
+      log('Topsoil stripping complete! All organic soil saved to Topsoil Pile (0 kg explosives). Next (Step 2/3): Click "Free-Dig OB" to release Bench 1 overburden.');
+    }
+    return;
+  }
+  S.wasTopsoilStripping = true;
+
+  // 1. Topsoil bulldozers pushing organic soil toward the loader
+  const seenDz = new Set();
+  for (const dz of (ops.dozers || [])) {
+    seenDz.add(dz.id);
+    if (!S.topsoilDozers.has(dz.id)) {
+      const m = makeDozer(TOPSOIL_LOAD);
+      const tag = label(`TS-DZ${dz.id}`);
+      tag.position.set(0, 6.0, 0);
+      m.obj.add(tag);
+      scene.add(m.obj);
+      S.topsoilDozers.set(dz.id, { ...m, target: dz });
+    } else {
+      S.topsoilDozers.get(dz.id).target = dz;
+    }
+  }
+  for (const [id, d] of S.topsoilDozers) {
+    if (!seenDz.has(id)) {
+      d.obj.traverse((o) => { if (o.element) o.element.remove(); });
+      scene.remove(d.obj);
+      S.topsoilDozers.delete(id);
+    }
+  }
+
+  // 2. Topsoil front-end wheel loader loading topsoil trucks
+  if (ops.loader) {
+    if (!S.topsoilLoader) {
+      const ld = makeWheelLoader(TOPSOIL_LOAD);
+      const tag = label('TS-LD1');
+      tag.position.set(0, 6.8, 0);
+      ld.obj.add(tag);
+      scene.add(ld.obj);
+      S.topsoilLoader = { ...ld, target: ops.loader, phase: 0 };
+    } else {
+      S.topsoilLoader.target = ops.loader;
+    }
+  }
+
+  // 3. Topsoil haul trucks hauling dark organic soil to Topsoil Pile
+  const seenTr = new Set();
+  for (const t of (ops.trucks || [])) {
+    seenTr.add(t.id);
+    if (!S.topsoilTrucks.has(t.id)) {
+      const tr = makeTruck(t.id, 'TS-T');
+      tr.obj.scale.setScalar(0.86);
+      S.topsoilTrucks.set(t.id, tr);
+    }
+    const tr = S.topsoilTrucks.get(t.id);
+    tr.target = t;
+    tr.obj.userData.load.visible = t.payload_t > 0;
+    tr.obj.userData.load.material = TOPSOIL_LOAD;
+    tr.obj.userData.load.scale.y = Math.max(0.15, Math.min(t.payload_t / 40, 1.0));
+  }
+  for (const [id, tr] of S.topsoilTrucks) {
+    if (!seenTr.has(id)) {
+      tr.obj.traverse((o) => { if (o.element) o.element.remove(); });
+      scene.remove(tr.obj);
+      S.topsoilTrucks.delete(id);
+    }
+  }
 }
 
 function setTargets(state) {
@@ -2469,6 +2558,7 @@ function setTargets(state) {
     }
   }
   S.excavator = S.excavators.get(1) || null;
+  updateTopsoilCrewTargets(state.topsoil_ops);
 }
 
 function angleLerp(a, b, f) {
@@ -3089,6 +3179,15 @@ function updateHud(state) {
   $('chk-seq-drill')?.classList.toggle('done', Boolean(rd.drilled_ready));
   $('chk-seq-topsoil-fac')?.classList.toggle('done', Boolean(rd.has_pit && rd.has_topsoil_pile && rd.topsoil_connected));
   $('chk-seq-topsoil-strip')?.classList.toggle('done', Boolean(rd.topsoil_stripped));
+  if ($('chk-seq-topsoil-strip')) {
+    const tsOps = state.topsoil_ops;
+    if (tsOps && tsOps.active && !rd.topsoil_stripped) {
+      const pct = Math.round(Number(tsOps.progress || 0) * 100);
+      $('chk-seq-topsoil-strip').textContent = `3. Stripping topsoil (${pct}% · ${fmt(tsOps.stripped_t)}/${fmt(tsOps.target_t)} t)…`;
+    } else {
+      $('chk-seq-topsoil-strip').textContent = '3. Strip topsoil (0.5 m, free-dig)';
+    }
+  }
   $('chk-seq-ob')?.classList.toggle('done', Boolean(rd.has_waste_dump && rd.waste_connected && rd.overburden_ready));
   $('chk-seq-assign')?.classList.toggle('done', Boolean(rd.assigned));
   $('chk-seq-process')?.classList.toggle('done', Boolean(rd.has_plant && rd.conveyor_connected && rd.pipeline_connected));
@@ -3513,12 +3612,12 @@ $('btn-play').addEventListener('click', async () => {
     const rd = S.lastReadiness || {};
     const pitDug = Number(S.lastStats?.pit_removed_bank_m3 ?? 0);
     const blastedNow = Number(S.lastStats?.blasted_in_place_m3 ?? 0);
-    if (rd.has_pit && !rd.topsoil_stripped && pitDug <= 0) {
+    if (rd.has_pit && !rd.topsoil_stripped && !rd.topsoil_stripping && pitDug <= 0) {
       highlightSequenceButton('btn-strip-topsoil');
-      log('Safe startup (Step 1/3): Pit topsoil is still intact. Click "Strip Topsoil" in the top Operations bar (0 kg explosives — saves organic soil to Topsoil Pile), then "Free-Dig OB" before starting haulage.');
+      log('Safe startup (Step 1/3): Pit topsoil is still intact. Click "Strip Topsoil" in the top Operations bar (bulldozers, loader & trucks strip 0.5 m topsoil with 0 kg explosives), then "Free-Dig OB".');
       return;
     }
-    if (rd.has_pit && !rd.overburden_ready && blastedNow <= 0 && pitDug <= 0) {
+    if (rd.has_pit && !rd.topsoil_stripping && !rd.overburden_ready && blastedNow <= 0 && pitDug <= 0) {
       highlightSequenceButton('btn-strip-ob');
       log('Safe startup (Step 2/3): Release Bench 1 unconsolidated overburden first. Click "Free-Dig OB" in the top Operations bar (0 kg explosives — mechanical free-dig, no blasting under trucks), then click Start.');
       return;
@@ -3673,10 +3772,9 @@ $('btn-blast').addEventListener('click', () => {
   }
 });
 $('btn-strip-topsoil')?.addEventListener('click', async () => {
-  const r = await callTool('strip_topsoil', {});
+  const r = await callTool('strip_topsoil', { simulated: true });
   if (r && r.ok !== false) {
-    highlightSequenceButton('btn-strip-ob');
-    log('Next (Step 2/3): Click "Free-Dig OB" to release Bench 1 overburden (0 kg explosives), then click Start.');
+    setPlayButtonState(true);
   }
 });
 $('btn-strip-ob')?.addEventListener('click', async () => {
@@ -5028,7 +5126,9 @@ function updateTruckDumpAnimation(tr, dt) {
     u.dumpStream.visible = pouring;
     if (pouring) {
       u.dumpPhase = (u.dumpPhase + dt * 2.2) % 1.0;
-      const matL = t.material === 'ore' ? ORE_LOAD : (t.material === 'paf' ? PAF_LOAD : WASTE_LOAD);
+      const matL = t.material === 'ore'
+        ? ORE_LOAD
+        : (t.material === 'paf' ? PAF_LOAD : (t.material === 'topsoil' ? TOPSOIL_LOAD : WASTE_LOAD));
       for (let i = 0; i < u.streamChunks.length; i++) {
         const ch = u.streamChunks[i];
         ch.material = matL;
@@ -5218,6 +5318,95 @@ function updateLoadersAnimation(dt) {
   }
 }
 
+function updateTopsoilCrewAnimation(dt, f) {
+  if (!S.heights) return;
+  const smooth = (t) => t * t * (3 - 2 * t);
+  // 1. Topsoil bulldozers pushing organic soil strips
+  for (const dz of S.topsoilDozers.values()) {
+    const t = dz.target;
+    if (!t) continue;
+    const goal = toV(t.x, t.y, t.z);
+    clampAboveGround(goal, 0.15);
+    if (dz.obj.position.distanceTo(goal) > 35 || !dz.obj.userData.placed) {
+      dz.obj.position.copy(goal);
+      dz.obj.rotation.y = t.heading;
+      dz.obj.userData.placed = true;
+    } else {
+      dz.obj.position.lerp(goal, f);
+      dz.obj.rotation.y = angleLerp(dz.obj.rotation.y, t.heading, f);
+    }
+    clampAboveGround(dz.obj.position, 0.15);
+    const pushing = Boolean(t.pushing) && S.running;
+    dz.bladePivot.rotation.z = pushing ? -0.06 : 0.32;
+    dz.wedge.visible = pushing;
+    dz.wedge.scale.set(0.75, pushing ? 1.05 : 0.4, 1.85);
+  }
+
+  // 2. Topsoil front-end wheel loader scooping & tipping into topsoil haul trucks
+  if (S.topsoilLoader && S.topsoilLoader.target) {
+    const ld = S.topsoilLoader;
+    const t = ld.target;
+    const goal = toV(t.x, t.y, t.z);
+    clampAboveGround(goal, 0.15);
+    if (ld.obj.position.distanceTo(goal) > 35 || !ld.obj.userData.placed) {
+      ld.obj.position.copy(goal);
+      ld.obj.rotation.y = t.heading;
+      ld.obj.userData.placed = true;
+    } else {
+      ld.obj.position.lerp(goal, f);
+      ld.obj.rotation.y = angleLerp(ld.obj.rotation.y, t.heading, f);
+    }
+    clampAboveGround(ld.obj.position, 0.15);
+    const loading = S.running && t.state === 'loading';
+    if (loading) ld.phase = (ld.phase + dt * 0.28) % 1.0;
+    const p = ld.phase;
+    let boomAngle = 0.08, bucketAngle = 0.15, showLoad = false, pouring = false;
+    if (loading) {
+      if (p < 0.28) {
+        const k = smooth(p / 0.28);
+        boomAngle = -0.30 + k * 0.05;
+        bucketAngle = 0.25 - k * 0.65;
+        showLoad = k > 0.55;
+      } else if (p < 0.58) {
+        const k = smooth((p - 0.28) / 0.30);
+        boomAngle = -0.25 + k * 0.90;
+        bucketAngle = -0.40 - k * 0.25;
+        showLoad = true;
+      } else if (p < 0.80) {
+        const k = smooth((p - 0.58) / 0.22);
+        boomAngle = 0.65;
+        bucketAngle = -0.65 + k * 1.45;
+        showLoad = k < 0.65;
+        pouring = true;
+      } else {
+        const k = smooth((p - 0.80) / 0.20);
+        boomAngle = 0.65 - k * 0.95;
+        bucketAngle = 0.80 - k * 0.55;
+      }
+    }
+    ld.boomPivot.rotation.z = boomAngle;
+    ld.bucketPivot.rotation.z = bucketAngle;
+    ld.bucketLoad.visible = showLoad;
+    ld.pourStream.visible = pouring;
+    if (pouring) {
+      const tip = new THREE.Vector3(1.5, -0.3, 0);
+      ld.bucketPivot.localToWorld(tip);
+      ld.obj.worldToLocal(tip);
+      ld.pourStream.position.copy(tip);
+      for (let i = 0; i < ld.pourChunks.length; i++) {
+        const cp = ((p - 0.58) * 6 + i / ld.pourChunks.length) % 1.0;
+        ld.pourChunks[i].position.y = -cp * 2.4;
+      }
+    }
+  }
+
+  // 3. Topsoil haul trucks driving Pit <-> Topsoil Pile
+  for (const tr of S.topsoilTrucks.values()) {
+    moveToward(tr, f, true);
+    updateTruckDumpAnimation(tr, dt);
+  }
+}
+
 let lastFrame = performance.now();
 function animate() {
   const now = performance.now();
@@ -5234,6 +5423,7 @@ function animate() {
   }
   updateDozersAnimation(dt);
   updateLoadersAnimation(dt);
+  updateTopsoilCrewAnimation(dt, f);
   if (S.conveyorBelts.length) {
     const beltSpeed = S.running && S.plantRunning ? 0.35 : 0.0;
     for (const belt of S.conveyorBelts) {
@@ -5305,6 +5495,25 @@ window.__PITCRAFT_AUDIT__ = {
       topsoil_stripped: Boolean(p.topsoil_stripped),
       wall_ramp_drop_m: Number(p.wall_ramp?.drop_m ?? 0),
     }));
+    const topsoilCrew = [];
+    for (const [id, d] of S.topsoilDozers.entries()) {
+      const p = d.obj.position;
+      const wx = p.x, wy = -p.z, wz = p.y + S.zRef;
+      const groundZ = gz(wx, wy);
+      topsoilCrew.push({ kind: 'dozer', id, wx: Number(wx.toFixed(2)), wy: Number(wy.toFixed(2)), wz: Number(wz.toFixed(2)), groundZ: Number(groundZ.toFixed(2)), clearanceM: Number((wz - groundZ).toFixed(2)) });
+    }
+    if (S.topsoilLoader) {
+      const p = S.topsoilLoader.obj.position;
+      const wx = p.x, wy = -p.z, wz = p.y + S.zRef;
+      const groundZ = gz(wx, wy);
+      topsoilCrew.push({ kind: 'loader', id: 1, wx: Number(wx.toFixed(2)), wy: Number(wy.toFixed(2)), wz: Number(wz.toFixed(2)), groundZ: Number(groundZ.toFixed(2)), clearanceM: Number((wz - groundZ).toFixed(2)) });
+    }
+    for (const [id, tr] of S.topsoilTrucks.entries()) {
+      const p = tr.obj.position;
+      const wx = p.x, wy = -p.z, wz = p.y + S.zRef;
+      const groundZ = gz(wx, wy);
+      topsoilCrew.push({ kind: 'truck', id, state: tr.target?.state || 'unknown', wx: Number(wx.toFixed(2)), wy: Number(wy.toFixed(2)), wz: Number(wz.toFixed(2)), groundZ: Number(groundZ.toFixed(2)), clearanceM: Number((wz - groundZ).toFixed(2)) });
+    }
     const s = S.lastStats || {};
     return {
       tool: S.tool,
@@ -5315,6 +5524,7 @@ window.__PITCRAFT_AUDIT__ = {
       pits,
       excavators,
       trucks,
+      topsoilCrew,
       dumpRamps,
       readiness: S.lastReadiness || {},
       stats: {

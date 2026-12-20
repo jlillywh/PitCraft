@@ -186,6 +186,10 @@ class Pit:
         self.blasted_bank_m3 = 0.0
         self.topsoil_stripped = False
         self.topsoil_stripped_m3 = 0.0
+        self.topsoil_in_progress = False
+        self.topsoil_order: np.ndarray | None = None
+        self.topsoil_ptr: int = 0
+        self.topsoil_thickness_m: float = 0.0
         self.free_dig_bank_m3 = 0.0
         self.overburden_free_dig_done = False
 
@@ -199,7 +203,7 @@ class Pit:
         self.order = _order_by_distance(self.terrain, self.cells, *start_xy)
         src_flat = (
             self.terrain.original.reshape(-1)
-            if getattr(self, "topsoil_stripped", False)
+            if (getattr(self, "topsoil_stripped", False) or getattr(self, "topsoil_stripped_m3", 0.0) > EPS)
             else self.terrain.flat
         )
         self.surface = src_flat[self.order].copy()  # pre-mining elevation, in dig order
@@ -276,8 +280,12 @@ class Pit:
         )
         return 0.0 if abs(rem) <= EPS else max(0.0, rem)
 
-    def strip_topsoil(self, thickness_m: float = 0.5) -> float:
-        """Strip organic topsoil layer from the pit footprint (free-dig, zero explosives)."""
+    def init_topsoil_strip(
+        self,
+        start_xy: tuple[float, float],
+        thickness_m: float = 0.5,
+    ) -> float:
+        """Prepare progressive strip-by-strip topsoil removal ordered from the topsoil road entrance."""
         if self.topsoil_stripped:
             raise ValueError("Topsoil has already been stripped from this pit")
         if self.removed_bank_m3 > EPS or self.blasted_bank_m3 > EPS:
@@ -285,14 +293,100 @@ class Pit:
         h = min(float(thickness_m), self.bench_thickness(0) * 0.5)
         if h <= EPS:
             return 0.0
-        area = self.terrain.cell_area
+        x0, y0, w, l = self.rect
+        rx, ry = float(start_xy[0]), float(start_xy[1])
+        j, i = np.divmod(self.cells, self.terrain.nx)
+        cx = (i + 0.5) * self.terrain.cell
+        cy = (j + 0.5) * self.terrain.cell
+        # Pick the pit edge closest to the topsoil haul road and advance in 8 m dozer push strips
+        sides = [
+            (abs(rx - x0), "west"),
+            (abs(rx - (x0 + w)), "east"),
+            (abs(ry - y0), "south"),
+            (abs(ry - (y0 + l)), "north"),
+        ]
+        sides.sort(key=lambda s: s[0])
+        side = sides[0][1]
+        if side == "west":
+            primary = np.floor((cx - x0) / 8.0)
+            secondary = np.abs(cy - ry)
+        elif side == "east":
+            primary = np.floor(((x0 + w) - cx) / 8.0)
+            secondary = np.abs(cy - ry)
+        elif side == "south":
+            primary = np.floor((cy - y0) / 8.0)
+            secondary = np.abs(cx - rx)
+        else:
+            primary = np.floor(((y0 + l) - cy) / 8.0)
+            secondary = np.abs(cx - rx)
+        idx_order = np.lexsort((secondary, primary))
+        self.topsoil_order = self.cells[idx_order].copy()
+        self.topsoil_ptr = 0
+        self.topsoil_thickness_m = h
+        self.topsoil_in_progress = True
+        return float(self.cells.size * self.terrain.cell_area * h)
+
+    def strip_topsoil_step(
+        self,
+        bank_m3: float,
+        thickness_m: float = 0.5,
+        start_xy: tuple[float, float] | None = None,
+    ) -> tuple[float, tuple[float, float] | None]:
+        """Strip one loader/truck increment of organic topsoil from the advancing strip front."""
+        if self.topsoil_stripped:
+            return 0.0, None
+        if self.topsoil_order is None:
+            px, py, pw, pl = self.rect
+            sx = start_xy or self.loading_point or (px, py + pl * 0.5)
+            self.init_topsoil_strip(sx, thickness_m)
+        h = self.topsoil_thickness_m
+        cell_vol = self.terrain.cell_area * h
+        if cell_vol <= EPS or self.topsoil_order is None:
+            return 0.0, None
+        rem = int(self.topsoil_order.size) - self.topsoil_ptr
+        if rem <= 0:
+            self.topsoil_stripped = True
+            self.topsoil_in_progress = False
+            return 0.0, None
+        n = min(rem, max(1, int(round(float(bank_m3) / cell_vol))))
         flat = self.terrain.flat
-        for idx in self.cells:
+        slice_cells = self.topsoil_order[self.topsoil_ptr : self.topsoil_ptr + n]
+        for idx in slice_cells:
             i_idx = int(idx)
             self.terrain.set_flat(i_idx, float(flat[i_idx]) - h)
-        vol = float(self.cells.size * area * h)
+        self.topsoil_ptr += n
+        got_m3 = float(n * cell_vol)
+        self.topsoil_stripped_m3 += got_m3
+        front_idx = int(self.topsoil_order[min(self.topsoil_ptr, int(self.topsoil_order.size) - 1)])
+        front_xy = self.terrain.cell_center(front_idx)
+        if self.topsoil_ptr >= int(self.topsoil_order.size):
+            self.topsoil_stripped = True
+            self.topsoil_in_progress = False
+        return got_m3, front_xy
+
+    def strip_topsoil(self, thickness_m: float = 0.5) -> float:
+        """Strip all remaining organic topsoil layer from the pit footprint (free-dig, zero explosives)."""
+        if self.topsoil_stripped:
+            raise ValueError("Topsoil has already been stripped from this pit")
+        if self.removed_bank_m3 > EPS or self.blasted_bank_m3 > EPS:
+            raise ValueError("Cannot strip topsoil after rock blasting or excavation has begun")
+        h = self.topsoil_thickness_m if self.topsoil_order is not None else min(float(thickness_m), self.bench_thickness(0) * 0.5)
+        if h <= EPS:
+            return 0.0
+        area = self.terrain.cell_area
+        flat = self.terrain.flat
+        if self.topsoil_order is not None:
+            rem_cells = self.topsoil_order[self.topsoil_ptr :]
+            self.topsoil_ptr = int(self.topsoil_order.size)
+        else:
+            rem_cells = self.cells
+        for idx in rem_cells:
+            i_idx = int(idx)
+            self.terrain.set_flat(i_idx, float(flat[i_idx]) - h)
+        vol = float(rem_cells.size * area * h)
         self.topsoil_stripped = True
-        self.topsoil_stripped_m3 = vol
+        self.topsoil_in_progress = False
+        self.topsoil_stripped_m3 += vol
         return vol
 
     def mark_overburden_free_dig(self) -> float:
