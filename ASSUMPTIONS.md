@@ -67,6 +67,7 @@ Keep the two in step.
 | Key | Value | Reason |
 |---|---|---|
 | ramp.grade | 0.10 (10%) | Standard maximum open-pit haul ramp gradient for rigid haul trucks. |
+| ramp.width_m | 12.0 m | Wide perimeter wall-hugging in-pit haul road providing safe clearance and a pit-side safety windrow berm for 90 t haul trucks. |
 | ramp.speed_loaded_kmh | 10 km/h | Uphill loaded speed climbing a 10% in-pit ramp. |
 | ramp.speed_empty_kmh | 20 km/h | Downhill empty speed (retarder-limited) descending a 10% in-pit ramp. |
 | *rule* ramp leg length | `max(horizontal distance, depth / grade)` | Connects rim loading point to the excavator without exceeding the maximum ramp grade. |

@@ -416,3 +416,42 @@ def test_multi_truck_ramp_pit_mass_balance_throughout_and_to_completion():
     assert sim.dug_t == pytest.approx(design_t, abs=1e-4)
     assert sim.dumped_t == pytest.approx(design_t, abs=1e-4)
     _assert_balance(sim)
+
+
+def test_pit_wall_ramp_geometry_descends_at_design_grade_along_walls():
+    world = _build_ramp_world(
+        pit_rect=(155.0, 150.0, 90.0, 80.0),
+        depth=20.0,
+        bench_height=5.0,
+        batter_angle_deg=70.0,
+        berm_width_m=4.0,
+        route_len=100.0,
+        trucks=2,
+        ramp=True,
+    )
+    sim = world.sim
+    # Dig into Bench 2 (10 m deep) so wall ramp spirals around at least 2 walls
+    while sim.pit.bench < 2 and not sim.pit.complete:
+        sim.run_for(1200.0)
+    layout = sim.layout()
+    wr = layout["pits"][0]["wall_ramp"]
+    assert wr is not None
+    assert wr["width_m"] == pytest.approx(12.0)
+    assert wr["drop_m"] >= 10.0 - 1e-3
+    pts = wr["points"]
+    assert len(pts) >= 10
+    # Monotonic descent from rim to floor
+    zs = [p[2] for p in pts]
+    assert zs[0] == pytest.approx(100.0, abs=0.1)
+    assert all(zs[i + 1] <= zs[i] + 1e-6 for i in range(len(zs) - 1))
+    # All points after the rim portal stay strictly inside the pit walls
+    for x, y, _ in pts[1:]:
+        assert 155.0 <= x <= 245.0
+        assert 150.0 <= y <= 230.0
+    # Total horizontal run of sloped wall portion matches drop / 0.10
+    foot_idx = wr["foot_index"]
+    wall_run = sum(
+        math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+        for i in range(1, foot_idx)
+    )
+    assert wall_run >= wr["drop_m"] / 0.10 - 15.0

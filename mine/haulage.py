@@ -1846,12 +1846,146 @@ class MineSim:
             z = self.terrain.height_at(x, y)
 
         grade_gt = (t.gold_g / t.payload_t) if t.payload_t > EPS else 0.0
-        return {
+        pose = {
             "id": t.id, "state": t.state, "x": round(x, 2), "y": round(y, 2),
             "z": round(z, 2), "heading": round(heading, 4),
             "payload_t": round(t.payload_t, 1), "material": t.material,
             "grade_gt": round(grade_gt, 2), "loads": t.loads, "retiring": t.retire,
             "excavator_slot": t.excavator_slot,
+            "in_pit": bool(t.in_pit),
+            "ramp_frac": round(frac, 4) if t.state in ("ramp_down", "ramp_up") else 0.0,
+        }
+        if t.state == "queue" and t.in_pit:
+            pose["queue_rank"] = self.load_queue.index(t) if t in self.load_queue else 0
+        return pose
+
+    def build_pit_wall_ramp(self, pit: Pit, pit_id: int) -> dict | None:
+        """Build a 10%-grade wide haul ramp spiraling down the pit walls from the rim
+        portal to the active bench floor and across a level working pad to the excavator."""
+        if not pit.ramp:
+            return None
+        lp = self.mine_layout.loading_points.get(pit_id)
+        px, py, pw, pl = pit.rect
+        if lp is not None:
+            rx, ry = float(lp[0]), float(lp[1])
+        else:
+            rx, ry = px + pw + 5.0, py + pl / 2.0
+        rz = float(self.terrain.height_at(rx, ry))
+
+        # Active bench floor elevation & excavator target on the current bench
+        ex_cell = pit.current_cell()
+        if ex_cell is not None:
+            ex_x, ex_y = self.terrain.cell_center(ex_cell)
+        else:
+            ex_x, ex_y = px + pw / 2.0, py + pl / 2.0
+        if pit.removed_bank_m3 > EPS:
+            # Use actual excavated floor elevation near the active bench
+            floor_z = float(pit.floor_elevation())
+            cur_min = float(self.terrain.flat[pit.cells].min())
+            floor_z = max(floor_z, cur_min)
+        else:
+            floor_z = rz
+        drop = max(0.0, rz - floor_z)
+
+        ramp_cfg = self.cfg.get("ramp", {})
+        grade = max(0.05, float(ramp_cfg.get("grade", 0.10)))
+        base_width = float(ramp_cfg.get("width_m", 12.0))
+        width_m = min(base_width, max(6.0, min(pw, pl) * 0.26))
+        half_w = width_m * 0.5
+        max_inset = max(half_w + 0.5, min(pw, pl) * 0.34)
+        setback_per_m = (pit.setback / pit.bench_height) if pit.bench_height > EPS else 0.0
+
+        def _inset_at(z_drop: float) -> float:
+            # Hug the stepped pit wall inward as depth increases while leaving an open bench floor
+            return min(max_inset, half_w + z_drop * setback_per_m * 0.48)
+
+        # Determine which pit wall (0=East, 1=South, 2=West, 3=North) the rim portal enters
+        side_dists = [
+            (abs(rx - (px + pw)), 0),
+            (abs(ry - py), 1),
+            (abs(rx - px), 2),
+            (abs(ry - (py + pl)), 3),
+        ]
+        side_dists.sort(key=lambda item: item[0])
+        start_side = side_dists[0][1]
+
+        def _wall_point(side: int, frac: float, inset: float) -> tuple[float, float]:
+            """Clockwise point along pit wall `side` (0=E N->S, 1=S E->W, 2=W S->N, 3=N W->E)."""
+            x0, x1 = px + inset, px + pw - inset
+            y0, y1 = py + inset, py + pl - inset
+            f = min(max(frac, 0.0), 1.0)
+            if side == 0:
+                return x1, y1 - f * (y1 - y0)
+            if side == 1:
+                return x1 - f * (x1 - x0), y0
+            if side == 2:
+                return x0, y0 + f * (y1 - y0)
+            return x0 + f * (x1 - x0), y1
+
+        def _side_len(side: int, inset: float) -> float:
+            return max(2.0, (pl - 2.0 * inset) if side in (0, 2) else (pw - 2.0 * inset))
+
+        # Initial fractional position along `start_side` matching the rim loading point
+        ins0 = _inset_at(0.0)
+        x0_i, x1_i = px + ins0, px + pw - ins0
+        y0_i, y1_i = py + ins0, py + pl - ins0
+        if start_side == 0:
+            f0 = (y1_i - min(max(ry, y0_i), y1_i)) / max(1.0, y1_i - y0_i)
+        elif start_side == 1:
+            f0 = (x1_i - min(max(rx, x0_i), x1_i)) / max(1.0, x1_i - x0_i)
+        elif start_side == 2:
+            f0 = (min(max(ry, y0_i), y1_i) - y0_i) / max(1.0, y1_i - y0_i)
+        else:
+            f0 = (min(max(rx, x0_i), x1_i) - x0_i) / max(1.0, x1_i - x0_i)
+        f0 = min(max(f0, 0.12), 0.88)
+
+        pts: list[list[float]] = [[round(rx, 2), round(ry, 2), round(rz, 2)]]
+        e0x, e0y = _wall_point(start_side, f0, ins0)
+        pts.append([round(e0x, 2), round(e0y, 2), round(rz, 2)])
+
+        if drop > 0.35:
+            need_run = drop / grade
+            s_cur = 0.0
+            side = start_side
+            frac = f0
+            step_m = 10.0
+            guard = 0
+            while s_cur < need_run - 1e-3 and guard < 120:
+                guard += 1
+                z_drop = drop * (s_cur / need_run)
+                ins = _inset_at(z_drop)
+                slen = _side_len(side, ins)
+                rem_on_side = (1.0 - frac) * slen
+                rem_total = need_run - s_cur
+                advance = min(step_m, rem_on_side, rem_total)
+                if advance <= 1e-4:
+                    side = (side + 1) % 4
+                    frac = 0.0
+                    continue
+                s_cur += advance
+                frac = min(1.0, frac + advance / slen)
+                z_drop_next = drop * min(1.0, s_cur / need_run)
+                ins_next = _inset_at(z_drop_next)
+                nx_p, ny_p = _wall_point(side, frac, ins_next)
+                nz_p = rz - z_drop_next
+                pts.append([round(nx_p, 2), round(ny_p, 2), round(nz_p, 2)])
+                if frac >= 1.0 - 1e-4:
+                    side = (side + 1) % 4
+                    frac = 0.0
+
+        foot_index = len(pts) - 1
+        # Level bench-floor access road from ramp foot across safe floor to excavator bay
+        last_x, last_y, last_z = pts[-1]
+        if math.hypot(ex_x - last_x, ex_y - last_y) > 2.0:
+            pts.append([round(ex_x, 2), round(ex_y, 2), round(last_z, 2)])
+
+        return {
+            "width_m": round(width_m, 1),
+            "grade": round(grade, 3),
+            "drop_m": round(drop, 2),
+            "floor_z": round(floor_z, 2),
+            "foot_index": foot_index,
+            "points": pts,
         }
 
     def excavator_poses(self) -> list[dict]:
@@ -2121,6 +2255,11 @@ class MineSim:
             cutoff_gt=self.cutoff_grade_gt,
             sim_time_s=float(self.env.now),
         )
+        for pit_dict in data.get("pits", []):
+            pid = int(pit_dict["id"])
+            pit_obj = self.mine_layout.pits.get(pid)
+            if pit_obj is not None:
+                pit_dict["wall_ramp"] = self.build_pit_wall_ramp(pit_obj, pid)
         # Kept for Phase 1 compatibility (e.g. test_http_endpoints).
         data["route"] = self.route.to_list() if self.route is not None else []
         return data

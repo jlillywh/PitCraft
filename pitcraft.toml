@@ -54,6 +54,7 @@ critical_fos = 1.10      # Factor of Safety below which pit wall collapse risk i
 
 [ramp]
 grade = 0.10             # maximum in-pit ramp gradient (rise / run)
+width_m = 12.0           # wide in-pit wall haul road width (2-way safe clearance + safety windrow berm)
 speed_loaded_kmh = 10.0  # uphill loaded speed on the in-pit ramp
 speed_empty_kmh = 20.0   # downhill empty speed on the in-pit ramp
 

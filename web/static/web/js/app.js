@@ -75,7 +75,7 @@ const S = {
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null, excavators: new Map(),
-  conveyorBelts: [], dumpRamps: [], dozers: [], loaders: [],
+  conveyorBelts: [], dumpRamps: [], pitWallRamps: new Map(), dozers: [], loaders: [],
   dozerPhases: new Map(), loaderPhases: new Map(),
   pitLakeGroup: null, lastStats: null, pinnedInspect: null,
   simTime: 0, passTime: 30, running: false, assigned: false,
@@ -492,6 +492,11 @@ function buildLayout(layout) {
     }
   }
   const pits = layout.pits || [];
+  S.pitWallRamps = new Map();
+  const pitRampRoadMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+  const pitRampCutMat = new THREE.MeshLambertMaterial({ color: 0x6b6052 });
+  const pitWindrowMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+  const benchPadMat = new THREE.MeshLambertMaterial({ color: 0x57534e });
   for (const pit of pits) {
     g.add(outline(pit.rect, 0xf2b632));
     const [px, py, pw, pl] = pit.rect;
@@ -504,6 +509,108 @@ function buildLayout(layout) {
         if (pw - 2 * inset > 2 && pl - 2 * inset > 2) {
           g.add(outline([px + inset, py + inset, pw - 2 * inset, pl - 2 * inset], 0xb88628, 0.35));
         }
+      }
+    }
+
+    // Engineered wide 10%-grade wall-hugging spiral haul ramp + pit-side safety windrow + bench working pad
+    const wr = pit.wall_ramp;
+    if (wr && Array.isArray(wr.points) && wr.points.length >= 2) {
+      const pts = wr.points;
+      const cumDist = [0];
+      for (let i = 1; i < pts.length; i++) {
+        const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        cumDist.push(cumDist[i - 1] + d);
+      }
+      const totalLen = cumDist[cumDist.length - 1];
+      const rampW = Number(wr.width_m || 12.0);
+      const floorZ = Number(wr.floor_z ?? pts[pts.length - 1][2]);
+      const footIdx = Math.min(pts.length - 1, Number(wr.foot_index ?? (pts.length - 1)));
+      const pitCx = px + pw * 0.5;
+      const pitCy = py + pl * 0.5;
+      S.pitWallRamps.set(pit.id, {
+        id: pit.id,
+        rect: pit.rect,
+        points: pts,
+        cumDist,
+        totalLen,
+        width_m: rampW,
+        drop_m: Number(wr.drop_m || 0),
+        floor_z: floorZ,
+        foot_index: footIdx,
+      });
+
+      if (Number(wr.drop_m || 0) > 0.35) {
+        // Render sloped wall-hugging haul road deck, solid cut-rock wall bench support & inner safety windrow
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [x1, y1, z1] = pts[i];
+          const [x2, y2, z2] = pts[i + 1];
+          const horiz = Math.hypot(x2 - x1, y2 - y1);
+          if (horiz < 0.25) continue;
+          const isWallSeg = i < footIdx;
+          const wSeg = isWallSeg ? rampW : Math.min(rampW, 10.5);
+          const p1 = toV(x1, y1, z1 + 0.18);
+          const p2 = toV(x2, y2, z2 + 0.18);
+          const seg = p2.clone().sub(p1);
+          const len3 = seg.length();
+          const mid = p1.clone().add(p2).multiplyScalar(0.5);
+          const yaw = Math.atan2(-seg.z, seg.x);
+          const pitch = Math.asin(Math.max(-0.5, Math.min(0.5, seg.y / len3)));
+
+          const rGrp = new THREE.Group();
+          rGrp.position.copy(mid);
+          rGrp.rotation.order = 'YXZ';
+          rGrp.rotation.y = yaw;
+          rGrp.rotation.z = pitch;
+          // Wide gravel running surface
+          rGrp.add(box(len3 + 0.9, 0.28, wSeg, pitRampRoadMat, 0, 0, 0));
+
+          if (isWallSeg && i >= 1) {
+            // Determine which side (+Z or -Z in local frame) faces the open pit center drop-off
+            const mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5;
+            const ux = (x2 - x1) / horiz, uy = (y2 - y1) / horiz;
+            // Local +Z corresponds to world (+uy, -ux) when rotated by yaw = atan2(uy, ux)
+            const leftDot = (-uy) * (pitCx - mx) + ux * (pitCy - my);
+            const windrowZ = leftDot >= 0 ? -(wSeg * 0.5 - 0.45) : (wSeg * 0.5 - 0.45);
+            rGrp.add(box(len3 + 0.6, 0.85, 0.85, pitWindrowMat, 0, 0.48, windrowZ));
+          }
+          g.add(rGrp);
+
+          // Solid cut-rock wall bench support underneath sloped wall segments so ramp is carved into pit walls
+          if (isWallSeg && i >= 1) {
+            const zMid = (z1 + z2) * 0.5;
+            const supH = Math.max(0.3, zMid - floorZ);
+            if (supH > 0.35) {
+              const sup = new THREE.Mesh(
+                new THREE.BoxGeometry(horiz + 1.2, supH, wSeg + 0.8),
+                pitRampCutMat
+              );
+              sup.position.copy(toV((x1 + x2) * 0.5, (y1 + y2) * 0.5, floorZ + supH * 0.5));
+              sup.rotation.y = yaw;
+              g.add(sup);
+            }
+          }
+        }
+
+        // Rounded corner turnout pads where ramp bends around pit walls
+        for (let i = 1; i < footIdx; i++) {
+          const [cx, cy, cz] = pts[i];
+          const pad = new THREE.Mesh(
+            new THREE.CylinderGeometry(rampW * 0.52, rampW * 0.55, 0.26, 14),
+            pitRampRoadMat
+          );
+          pad.position.copy(toV(cx, cy, cz + 0.16));
+          g.add(pad);
+        }
+
+        // Wide, flat graded working bench pad & truck turnaround bay around the excavator
+        const [exX, exY, exZ] = pts[pts.length - 1];
+        const padRad = Math.min(13.5, Math.max(8.5, Math.min(pw, pl) * 0.18));
+        const workPad = new THREE.Mesh(
+          new THREE.CylinderGeometry(padRad, padRad + 0.8, 0.3, 18),
+          benchPadMat
+        );
+        workPad.position.copy(toV(exX, exY, exZ + 0.14));
+        g.add(workPad);
       }
     }
     const name = `Pit ${pit.id}`;
@@ -2348,13 +2455,84 @@ function findNearestDumpRamp(x, y, maxDist = 28.0) {
   return best;
 }
 
+function sampleWallRamp(ramp, distFromStart, laneOffset = 0) {
+  const pts = ramp.points;
+  const cum = ramp.cumDist;
+  const total = ramp.totalLen;
+  if (!pts || pts.length < 2 || total <= 1e-6) return null;
+  const s = Math.max(0, Math.min(total, distFromStart));
+  let idx = 0;
+  while (idx < cum.length - 2 && cum[idx + 1] < s) idx++;
+  const segLen = Math.max(1e-6, cum[idx + 1] - cum[idx]);
+  const f = Math.max(0, Math.min(1, (s - cum[idx]) / segLen));
+  const [x1, y1, z1] = pts[idx];
+  const [x2, y2, z2] = pts[idx + 1];
+  const dx = x2 - x1, dy = y2 - y1;
+  const h = Math.max(1e-6, Math.hypot(dx, dy));
+  const ux = dx / h, uy = dy / h;
+  // Lateral perpendicular (-uy, ux) for separate uphill/downhill lanes on the 12 m wide ramp
+  const x = x1 + f * dx - uy * laneOffset;
+  const y = y1 + f * dy + ux * laneOffset;
+  const z = z1 + f * (z2 - z1);
+  const heading = Math.atan2(dy, dx);
+  return { x, y, z, heading };
+}
+
+function getActivePitWallRamp() {
+  if (!S.pitWallRamps || !S.pitWallRamps.size) return null;
+  for (const r of S.pitWallRamps.values()) {
+    if (r.drop_m > 0.35 && r.totalLen > 1.0) return r;
+  }
+  return null;
+}
+
 function visualGoalForEntity(entity, isTruck) {
   const t = entity.target;
   const goal = toV(t.x, t.y, t.z);
   let desiredHeading = t.heading;
 
+  // Keep excavators planted firmly on the flat active bench floor pad
+  if (!isTruck) {
+    const pitRamp = getActivePitWallRamp();
+    if (pitRamp && t.z < pitRamp.floor_z + 0.5) {
+      goal.y = (Math.max(t.z, pitRamp.floor_z) + 0.25) - S.zRef;
+    }
+    return { goal, heading: desiredHeading };
+  }
+
   if (isTruck) {
-    // 1. In-pit excavator loading & queue spacing
+    // 0. In-pit wide wall-hugging spiral ramp (ramp_down, ramp_up, and in-pit queue)
+    const pitRamp = getActivePitWallRamp();
+    if (pitRamp && (t.state === 'ramp_down' || t.state === 'ramp_up' || (t.state === 'queue' && t.in_pit))) {
+      const laneHalf = Math.min(2.4, pitRamp.width_m * 0.20);
+      if (t.state === 'ramp_down') {
+        const frac = Number(t.ramp_frac ?? 0);
+        const sp = sampleWallRamp(pitRamp, frac * pitRamp.totalLen, laneHalf);
+        if (sp) {
+          goal.copy(toV(sp.x, sp.y, sp.z + 0.35));
+          return { goal, heading: sp.heading };
+        }
+      } else if (t.state === 'ramp_up') {
+        const frac = Number(t.ramp_frac ?? 0);
+        const sp = sampleWallRamp(pitRamp, (1.0 - frac) * pitRamp.totalLen, -laneHalf);
+        if (sp) {
+          goal.copy(toV(sp.x, sp.y, sp.z + 0.35));
+          return { goal, heading: sp.heading + Math.PI };
+        }
+      } else if (t.state === 'queue' && t.in_pit) {
+        const rank = Number(t.queue_rank ?? 0);
+        const backDist = (rank + 1) * 14.5;
+        if (backDist < pitRamp.totalLen) {
+          const sp = sampleWallRamp(pitRamp, pitRamp.totalLen - backDist, laneHalf);
+          if (sp) {
+            goal.copy(toV(sp.x, sp.y, sp.z + 0.35));
+            return { goal, heading: sp.heading };
+          }
+        }
+      }
+    }
+
+    // 1. In-pit excavator loading & queue spacing on flat bench working pad
     if (S.excavators.size) {
       const slotId = Number(t.excavator_slot ?? 0) + 1;
       const exObj = S.excavators.get(slotId) || S.excavator;
@@ -2365,7 +2543,10 @@ function visualGoalForEntity(entity, isTruck) {
           const offset = 11.2;
           goal.x += offset * Math.cos(t.heading);
           goal.z -= offset * Math.sin(t.heading);
-        } else if (t.state === 'queue' && dEx > 6.0 && dEx < 60.0) {
+          if (pitRamp && t.in_pit) {
+            goal.y = (Math.max(t.z, pitRamp.floor_z) + 0.32) - S.zRef;
+          }
+        } else if (t.state === 'queue' && !t.in_pit && dEx > 6.0 && dEx < 60.0) {
           const ux = (t.x - ex.x) / dEx;
           const uy = (t.y - ex.y) / dEx;
           goal.x += 10.5 * ux;
