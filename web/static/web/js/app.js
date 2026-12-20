@@ -1693,6 +1693,9 @@ function buildLayout(layout) {
     }
   }
 
+  // Render miniature model-railroad site support infrastructure (dispatch shack, fuel bay, substation, roadside posts)
+  buildSiteSupportProps(g, layout, roads);
+
   // Enable crisp real-time PBR shadows on all solid built facilities while keeping water planes / road strips shadow-receiving
   g.traverse((o) => {
     if (!o.isMesh) return;
@@ -2664,6 +2667,230 @@ function makeTruck(id, labelPrefix = 'T') {
   return { obj: g, target: null };
 }
 
+function buildSiteSupportProps(g, layout, roads) {
+  if (!S.heights) return;
+  const maxX = S.nx * S.cell, maxY = S.ny * S.cell;
+  const rects = [
+    ...(layout.pits || []).map((o) => o.rect),
+    ...(layout.dumps || []).map((o) => o.rect),
+    ...(layout.plants || []).map((o) => o.rect),
+    ...(layout.tsfs || []).map((o) => o.rect),
+    ...(layout.water_ponds || []).map((o) => o.rect),
+  ].filter(Array.isArray);
+
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const l2 = dx * dx + dy * dy;
+    if (l2 < 1e-6) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  const placed = [];
+  function isClear(x, y, pad = 10, roadClear = 11.5) {
+    if (x < 18 || x > maxX - 18 || y < 18 || y > maxY - 18) return false;
+    for (const [rx, ry, rw, rl] of rects) {
+      if (x >= rx - pad && x <= rx + rw + pad && y >= ry - pad && y <= ry + rl + pad) return false;
+    }
+    for (const pts of roads) {
+      if (!pts || pts.length < 2) continue;
+      for (let i = 0; i < pts.length - 1; i++) {
+        if (distToSegment(x, y, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]) < roadClear) return false;
+      }
+    }
+    for (const [ox, oy] of placed) {
+      if (Math.hypot(x - ox, y - oy) < 22) return false;
+    }
+    return true;
+  }
+
+  function pickSpot(candidates, pad = 10, roadClear = 11.5) {
+    for (const [cx, cy] of candidates) {
+      if (isClear(cx, cy, pad, roadClear)) {
+        placed.push([cx, cy]);
+        return [cx, cy];
+      }
+    }
+    return null;
+  }
+
+  const whiteWall = mat(0xe2e8f0, 0.55, 0.12);
+  const blueTrim = mat(0x1d4ed8, 0.45, 0.25);
+  const concrete = mat(0x94a3b8, 0.90, 0.04);
+  const steelFrame = mat(0x475569, 0.45, 0.55);
+  const hazardRed = mat(0xdc2626, 0.40, 0.20);
+  const glassMat = mat(0x38bdf8, 0.15, 0.60);
+  const woodPole = mat(0x6b4c35, 0.90, 0.02);
+  const lampGlow = HEADLIGHT_MAT;
+
+  // 1. Dispatch Shack & Pit Entrance Floodlight Tower beside Pit 1
+  const pits = layout.pits || [];
+  if (pits.length) {
+    const [px, py, pw, pl] = pits[0].rect;
+    const lp = pits[0].loading_point || [px + pw + 5, py + pl * 0.5];
+    const spot = pickSpot([
+      [lp[0] + 12, lp[1] + 20],
+      [lp[0] + 12, lp[1] - 20],
+      [px + pw + 18, py + pl + 14],
+      [px + pw + 18, py - 14],
+      [px - 18, py + pl * 0.5],
+    ], 8, 10.5);
+    if (spot) {
+      const [sx, sy] = spot;
+      const sz = heightAt(sx, sy);
+      const shack = new THREE.Group();
+      shack.position.copy(toV(sx, sy, sz));
+      // Concrete pad + modular site office cabin + blue fascia + tinted windows + radio mast
+      shack.add(box(12.0, 0.4, 8.0, concrete, 0, 0.2, 0));
+      shack.add(box(9.6, 3.2, 4.6, whiteWall, -0.5, 2.0, 0));
+      shack.add(box(10.0, 0.45, 5.0, blueTrim, -0.5, 3.75, 0));
+      shack.add(box(5.6, 1.0, 4.7, glassMat, -0.2, 2.2, 0));
+      // Pit entrance 4-lamp floodlight tower
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 9.5, 8), steelFrame);
+      pole.position.set(4.6, 4.8, -2.4);
+      shack.add(pole);
+      shack.add(box(0.5, 0.6, 2.2, steelFrame, 4.6, 9.6, -2.4));
+      shack.add(box(0.25, 0.45, 1.9, lampGlow, 4.3, 9.55, -2.4));
+      const tag = label('Dispatch & Scale', 'label label-facility');
+      tag.position.set(0, 6.2, 0);
+      shack.add(tag);
+      g.add(shack);
+    }
+  }
+
+  // 2. Fuel Farm (Bunded Diesel Tanks) & Heavy-Equipment Maintenance Bay
+  if (pits.length || (layout.plants || []).length) {
+    const refRect = (layout.plants && layout.plants[0]?.rect) || pits[0].rect;
+    const [rx, ry, rw, rl] = refRect;
+    const spot = pickSpot([
+      [rx - 26, ry - 22],
+      [rx + rw + 26, ry - 22],
+      [rx - 26, ry + rl + 22],
+      [rx + rw + 26, ry + rl + 22],
+      [rx + rw * 0.5, ry - 28],
+    ], 11, 11.5);
+    if (spot) {
+      const [fx, fy] = spot;
+      const fz = heightAt(fx, fy);
+      const bay = new THREE.Group();
+      bay.position.copy(toV(fx, fy, fz));
+      // Concrete apron + open-front heavy workshop shelter
+      bay.add(box(20.0, 0.45, 14.0, concrete, 0, 0.22, 0));
+      bay.add(box(10.5, 6.5, 9.5, steelFrame, -4.2, 3.6, -1.2));
+      bay.add(box(11.2, 0.55, 10.2, blueTrim, -4.2, 7.05, -1.2));
+      // Concrete containment bund + twin horizontal cylindrical diesel tanks with red bands
+      bay.add(box(7.8, 1.0, 9.0, concrete, 5.2, 0.7, -1.0));
+      for (const tz of [-2.8, 0.8]) {
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 6.4, 14), whiteWall);
+        tank.rotation.z = Math.PI / 2;
+        tank.position.set(5.2, 2.35, tz);
+        bay.add(tank);
+        const stripe = new THREE.Mesh(new THREE.CylinderGeometry(1.33, 1.33, 0.9, 14), hazardRed);
+        stripe.rotation.z = Math.PI / 2;
+        stripe.position.set(5.2, 2.35, tz);
+        bay.add(stripe);
+      }
+      const tag = label('Fuel Farm & Workshop', 'label label-facility');
+      tag.position.set(0, 9.2, 0);
+      bay.add(tag);
+      g.add(bay);
+    }
+  }
+
+  // 3. Electrical Substation & Overhead Power Poles feeding Processing Plant 1
+  const plants = layout.plants || [];
+  if (plants.length) {
+    const [px, py, pw, plLen] = plants[0].rect;
+    const spot = pickSpot([
+      [px + pw * 0.5, py + plLen + 16],
+      [px + pw + 18, py + plLen * 0.5],
+      [px - 18, py + plLen * 0.5],
+      [px + pw * 0.5, py - 16],
+    ], 8, 9.5);
+    if (spot) {
+      const [ex, ey] = spot;
+      const ez = heightAt(ex, ey);
+      const sub = new THREE.Group();
+      sub.position.copy(toV(ex, ey, ez));
+      sub.add(box(13.0, 0.4, 9.0, concrete, 0, 0.2, 0));
+      // Twin step-down power transformers + ceramic insulator bushings + steel gantry
+      for (const tx of [-3.0, 2.6]) {
+        sub.add(box(3.4, 3.0, 2.6, steelFrame, tx, 1.9, 0));
+        for (const bx of [-0.9, 0, 0.9]) {
+          const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 1.4, 8), whiteWall);
+          ins.position.set(tx + bx, 4.1, 0);
+          sub.add(ins);
+        }
+      }
+      // 3 utility power poles stepping cleanly north/outward toward the diorama edge
+      const stepDirY = (ey + 45 < maxY - 12) ? 1 : -1;
+      const wirePtsA = [], wirePtsB = [];
+      for (let pi = 0; pi < 3; pi++) {
+        const ux = ex;
+        const uy = ey + stepDirY * (14 + pi * 24);
+        if (uy < 10 || uy > maxY - 10) break;
+        const uz = heightAt(ux, uy);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.30, 10.0, 8), woodPole);
+        pole.position.copy(toV(ux, uy, uz + 5.0));
+        g.add(pole);
+        const cross = box(3.6, 0.25, 0.25, woodPole, ux, (uz + 9.4) - S.zRef, -uy);
+        g.add(cross);
+        wirePtsA.push(toV(ux - 1.4, uy, uz + 9.5));
+        wirePtsB.push(toV(ux + 1.4, uy, uz + 9.5));
+      }
+      if (wirePtsA.length >= 2) {
+        const lineMat = new THREE.LineBasicMaterial({ color: 0x1e293b });
+        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(wirePtsA), lineMat));
+        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(wirePtsB), lineMat));
+      }
+      const tag = label('Substation', 'label label-facility');
+      tag.position.set(0, 6.2, 0);
+      sub.add(tag);
+      g.add(sub);
+    }
+  }
+
+  // 4. Roadside Reflective Safety Delineator Posts along outer haul road shoulders
+  const postMat = mat(0xf8fafc, 0.45, 0.10);
+  const reflMat = mat(0xf59e0b, 0.25, 0.20);
+  const postGeo = new THREE.CylinderGeometry(0.11, 0.13, 1.35, 6);
+  const reflGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.28, 6);
+  for (const pts of roads) {
+    if (!pts || pts.length < 2) continue;
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [x0, y0] = pts[k], [x1, y1] = pts[k + 1];
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      if (len < 24) continue;
+      const ux = (x1 - x0) / len, uy = (y1 - y0) / len;
+      const nx = -uy, ny = ux;
+      const nPosts = Math.min(8, Math.floor((len - 16) / 28) + 1);
+      for (let pi = 0; pi < nPosts; pi++) {
+        const frac = (pi + 1) / (nPosts + 1);
+        const mx = x0 + (x1 - x0) * frac;
+        const my = y0 + (y1 - y0) * frac;
+        for (const side of [-1, 1]) {
+          const px = mx + nx * side * 6.8;
+          const py = my + ny * side * 6.8;
+          if (px < 4 || px > maxX - 4 || py < 4 || py > maxY - 4) continue;
+          // Skip if inside any facility rectangle
+          let inside = false;
+          for (const [rx, ry, rw, rl] of rects) {
+            if (px >= rx - 2 && px <= rx + rw + 2 && py >= ry - 2 && py <= ry + rl + 2) { inside = true; break; }
+          }
+          if (inside) continue;
+          const pz = heightAt(px, py);
+          const pMesh = new THREE.Mesh(postGeo, postMat);
+          pMesh.position.copy(toV(px, py, pz + 0.68));
+          g.add(pMesh);
+          const rMesh = new THREE.Mesh(reflGeo, reflMat);
+          rMesh.position.copy(toV(px, py, pz + 1.15));
+          g.add(rMesh);
+        }
+      }
+    }
+  }
+}
+
 function makeWaterTruck() {
   // Mine haul-road dust-suppression water cart (WT1) facing +X with rear spray bar & translucent mist fan
   const g = new THREE.Group();
@@ -3079,13 +3306,16 @@ function setTargets(state) {
     seen.add(t.id);
     if (!S.trucks.has(t.id)) S.trucks.set(t.id, makeTruck(t.id));
     const tr = S.trucks.get(t.id);
+    const prevState = tr.target?.state;
     tr.target = t;
     tr.obj.userData.load.visible = t.payload_t > 0;
     tr.obj.userData.load.material = t.material === 'ore'
       ? ORE_LOAD
       : (t.material === 'paf' ? PAF_LOAD : WASTE_LOAD);
     tr.obj.userData.load.scale.y = Math.max(0.15, Math.min(t.payload_t / 90, 1.1));
-    if (!tr.obj.userData.placed) moveToward(tr, 1.0, true);
+    if (!tr.obj.userData.placed || (t.state === 'dump' && prevState !== 'dump')) {
+      moveToward(tr, 1.0, true);
+    }
   }
   for (const [id, tr] of S.trucks) {
     if (!seen.has(id)) {
@@ -3263,6 +3493,26 @@ function visualGoalForEntity(entity, isTruck) {
           const uy = (t.y - ex.y) / dEx;
           goal.x += 10.5 * ux;
           goal.z -= 10.5 * uy;
+        }
+      }
+    }
+
+    // 1b. Prevent dual-excavator simultaneous dispatches from driving bumper-inside-bumper on haul/return legs
+    if (t.state === 'haul' || t.state === 'return') {
+      const coMoving = [];
+      for (const [tid, trObj] of S.trucks) {
+        if (trObj.target && trObj.target.state === t.state &&
+            Math.hypot(trObj.target.x - t.x, trObj.target.y - t.y) < 10.0) {
+          coMoving.push(tid);
+        }
+      }
+      if (coMoving.length > 1) {
+        coMoving.sort((a, b) => a - b);
+        const rank = Math.max(0, coMoving.indexOf(t.id));
+        if (rank > 0) {
+          const gap = rank * 11.5;
+          goal.x -= gap * Math.cos(t.heading);
+          goal.z += gap * Math.sin(t.heading);
         }
       }
     }
