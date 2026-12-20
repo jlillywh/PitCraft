@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PitCraft</title>
-  <link rel="stylesheet" href="{% static 'web/css/app.css' %}">
+  <link rel="stylesheet" href="{% static 'web/css/app.css' %}?v={{ asset_v }}">
   <script type="importmap">
     {
       "imports": {
@@ -611,6 +611,6 @@
     <dl id="insp-rows"></dl>
   </div>
 
-  <script type="module" src="{% static 'web/js/app.js' %}"></script>
+  <script type="module" src="{% static 'web/js/app.js' %}?v={{ asset_v }}"></script>
 </body>
 </html>

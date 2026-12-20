@@ -1,5 +1,6 @@
 """HTTP endpoints. All mine logic lives in the mine package; these are thin."""
 import json
+from pathlib import Path
 
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import render
@@ -10,10 +11,21 @@ from mine import agent, inbox, save as save_mod, tools
 from mine.commands import run_command
 from mine.world import get_world
 
+_STATIC_DIR = Path(__file__).resolve().parent / "static" / "web"
+
+
+def _asset_version() -> str:
+    mtimes = []
+    for rel in ("css/app.css", "js/app.js"):
+        p = _STATIC_DIR / rel
+        if p.exists():
+            mtimes.append(str(int(p.stat().st_mtime)))
+    return "-".join(mtimes) or "1"
+
 
 @ensure_csrf_cookie
 def index(request):
-    return render(request, "web/index.html")
+    return render(request, "web/index.html", {"asset_v": _asset_version()})
 
 
 @require_GET
