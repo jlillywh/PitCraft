@@ -584,94 +584,130 @@ function buildLayout(layout) {
       const rampFillMat = new THREE.MeshLambertMaterial({ color: isOre ? 0xb59b5c : (isPaf ? 0x6b5b7b : 0x7c766d) });
       const bermMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
 
-      // Start ramp at surface road end and climb cleanly above the 37° sloped outer face onto the active top deck
-      const roadGap = Math.max(5.0, Math.min(13.0, Math.hypot(tipX - edgeX, tipY - edgeY) + 5.0));
+      // Start ramp at surface road end and climb smoothly onto the active lift ONLY once material has risen
+      const roadGap = Math.max(5.0, Math.min(11.0, Math.hypot(tipX - edgeX, tipY - edgeY) + 4.0));
       const startX = edgeX - ux * roadGap;
       const startY = edgeY - uy * roadGap;
       const roadZ = heightAt(startX, startY);
-      // Sample top lift elevation inside the sloped deck (past the 37° outer batter)
-      const sampleIn1 = Math.min(spanIn * 0.30, 18);
-      const sampleIn2 = Math.min(spanIn * 0.45, 28);
-      const topZ = Math.max(
-        roadZ,
-        heightAt(edgeX + ux * sampleIn1, edgeY + uy * sampleIn1),
-        heightAt(edgeX + ux * sampleIn2, edgeY + uy * sampleIn2),
-      );
-      const rise = Math.max(0, topZ - roadZ);
-      const insideRun = rise > 0.4
-        ? Math.min(spanIn * 0.42, Math.max(14, rise / Math.tan(37 * Math.PI / 180) + 3.0))
-        : 10;
-      const rampLen = roadGap + insideRun;
-      const topX = startX + ux * rampLen;
-      const topY = startY + uy * rampLen;
 
-      // Build ramp as 6 smooth segments following max(linear grade, terrain + 0.35 m) so it NEVER burrows inside a pile
-      const nSegs = 6;
-      const rampPts = [];
-      for (let si = 0; si <= nSegs; si++) {
-        const frac = si / nSegs;
-        const rx = startX + ux * (rampLen * frac);
-        const ry = startY + uy * (rampLen * frac);
-        const linZ = roadZ + rise * frac;
-        const terrZ = heightAt(rx, ry);
-        const rz = si === 0 ? roadZ : (si === nSegs ? topZ : Math.max(linZ, terrZ + 0.35));
-        rampPts.push({ x: rx, y: ry, z: rz });
-      }
-      for (let si = 0; si < nSegs; si++) {
-        const a = rampPts[si], b = rampPts[si + 1];
-        const pA = toV(a.x, a.y, a.z + 0.22);
-        const pB = toV(b.x, b.y, b.z + 0.22);
-        const seg = pB.clone().sub(pA);
-        const segLen = Math.max(0.5, seg.length());
-        const segMid = pA.clone().add(pB).multiplyScalar(0.5);
-        const pitch = Math.asin(Math.max(-0.62, Math.min(0.62, seg.y / segLen)));
-        const rGrp = new THREE.Group();
-        rGrp.position.copy(segMid);
-        rGrp.rotation.order = 'YXZ';
-        rGrp.rotation.y = rampYaw;
-        rGrp.rotation.z = pitch;
-        rGrp.add(box(segLen + 0.4, 0.45, 11.5, rampRoadMat, 0, 0, 0));
-        rGrp.add(box(segLen + 0.4, 0.9, 0.85, bermMat, 0, 0.52, -5.85));
-        rGrp.add(box(segLen + 0.4, 0.9, 0.85, bermMat, 0, 0.52, 5.85));
-        g.add(rGrp);
-
-        // Solid earthwork embankment fill down to natural ground
-        const midZ = (a.z + b.z) * 0.5;
-        const colH = Math.max(0.3, midZ - roadZ);
-        if (colH > 0.35) {
-          const fill = new THREE.Mesh(
-            new THREE.BoxGeometry((rampLen / nSegs) * 1.18, colH, 13.0 + colH * 0.7),
-            rampFillMat
-          );
-          fill.position.copy(toV((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, roadZ + colH * 0.5));
-          fill.rotation.y = rampYaw;
-          g.add(fill);
+      // Scan inward along (ux, uy) to find the nearest solid flat plateau of the active lift (never overhang!)
+      let topX = edgeX + ux * 10.0;
+      let topY = edgeY + uy * 10.0;
+      let topZ = heightAt(topX, topY);
+      let bestDist = 10.0;
+      const maxScan = Math.min(spanIn * 0.44, 30.0);
+      for (let d = 8.0; d <= maxScan; d += 2.0) {
+        const sx = edgeX + ux * d;
+        const sy = edgeY + uy * d;
+        const sz = heightAt(sx, sy);
+        if (sz > topZ + 0.25) {
+          topZ = sz;
+          bestDist = d;
         }
       }
+      // Pull the top landing back slightly onto the solid crest so the turnaround pad NEVER overhangs a drop-off
+      const deckIn = Math.max(8.0, bestDist - 2.0);
+      topX = edgeX + ux * deckIn;
+      topY = edgeY + uy * deckIn;
+      topZ = heightAt(topX, topY);
+      const rise = Math.max(0, topZ - roadZ);
+      const rampLen = Math.hypot(topX - startX, topY - startY);
 
-      // Flat turnaround & multi-bay tipping apron on top of the active lift
-      const padW = Math.min(spanLat - 8, 28);
-      const apronCenterX = topX + ux * 5.0;
-      const apronCenterY = topY + uy * 5.0;
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.35, padW), rampRoadMat);
-      apron.position.copy(toV(apronCenterX, apronCenterY, topZ + 0.12));
+      const rampPts = [];
+      if (rise > 0.6) {
+        // Build ONE smooth sloped earthwork wedge (ExtrudeGeometry) + clean continuous road surface (zero stairs!)
+        const nSegs = 8;
+        for (let si = 0; si <= nSegs; si++) {
+          const frac = si / nSegs;
+          const rx = startX + ux * (rampLen * frac);
+          const ry = startY + uy * (rampLen * frac);
+          const linZ = roadZ + rise * frac;
+          const terrZ = heightAt(rx, ry);
+          const rz = si === 0 ? roadZ : (si === nSegs ? topZ : Math.max(linZ, terrZ + 0.15));
+          rampPts.push({ x: rx, y: ry, z: rz });
+        }
+        // Smooth earthwork side-profile extruded across ramp width (12.6 m), tucked 0.12 m below road deck
+        const profile = new THREE.Shape();
+        profile.moveTo(0, 0);
+        for (let si = 0; si <= nSegs; si++) {
+          const lxPos = (si / nSegs) * rampLen;
+          const lyPos = Math.max(0, rampPts[si].z - roadZ);
+          profile.lineTo(lxPos, lyPos);
+        }
+        profile.lineTo(rampLen, 0);
+        profile.closePath();
+        const wedgeGeo = new THREE.ExtrudeGeometry(profile, { depth: 12.6, bevelEnabled: false });
+        wedgeGeo.translate(0, 0, -6.3);
+        const wedgeMesh = new THREE.Mesh(wedgeGeo, rampFillMat);
+        wedgeMesh.position.copy(toV(startX, startY, roadZ));
+        wedgeMesh.rotation.y = rampYaw;
+        g.add(wedgeMesh);
+
+        // Smooth contiguous road deck strips + yellow shoulder safety berms flush on top of the earthwork wedge
+        for (let si = 0; si < nSegs; si++) {
+          const a = rampPts[si], b = rampPts[si + 1];
+          const pA = toV(a.x, a.y, a.z + 0.22);
+          const pB = toV(b.x, b.y, b.z + 0.22);
+          const seg = pB.clone().sub(pA);
+          const segLen = Math.max(0.4, seg.length());
+          const segMid = pA.clone().add(pB).multiplyScalar(0.5);
+          const pitch = Math.asin(Math.max(-0.62, Math.min(0.62, seg.y / segLen)));
+          const rGrp = new THREE.Group();
+          rGrp.position.copy(segMid);
+          rGrp.rotation.order = 'YXZ';
+          rGrp.rotation.y = rampYaw;
+          rGrp.rotation.z = pitch;
+          rGrp.add(box(segLen + 0.25, 0.24, 10.6, rampRoadMat, 0, 0, 0));
+          rGrp.add(box(segLen + 0.25, 0.72, 0.75, bermMat, 0, 0.42, -5.55));
+          rGrp.add(box(segLen + 0.25, 0.72, 0.75, bermMat, 0, 0.42, 5.55));
+          g.add(rGrp);
+        }
+      } else {
+        // Ground-level entry apron when dump is empty / just starting Lift 1 (no floating ramp!)
+        topX = edgeX + ux * 6.0;
+        topY = edgeY + uy * 6.0;
+        topZ = heightAt(topX, topY);
+        const entryLen = Math.hypot(topX - startX, topY - startY);
+        const entryRoad = new THREE.Mesh(new THREE.BoxGeometry(entryLen, 0.22, 11.0), rampRoadMat);
+        entryRoad.position.copy(toV((startX + topX) * 0.5, (startY + topY) * 0.5, roadZ + 0.14));
+        entryRoad.rotation.y = rampYaw;
+        g.add(entryRoad);
+        rampPts.push({ x: startX, y: startY, z: roadZ }, { x: topX, y: topY, z: topZ });
+      }
+
+      // Seat the top tipping pad & yellow crest safety berm strictly on solid ground/deck (zero diving-board overhang!)
+      let padDepth = 8.0;
+      while (padDepth > 3.0) {
+        const testZ = heightAt(topX + ux * padDepth, topY + uy * padDepth);
+        if (Math.abs(testZ - topZ) <= 1.2) break;
+        padDepth -= 1.5;
+      }
+      const padW = Math.min(spanLat - 12, 22);
+      const apronCenterX = topX + ux * (padDepth * 0.5);
+      const apronCenterY = topY + uy * (padDepth * 0.5);
+      const apronZ = Math.min(topZ, heightAt(apronCenterX, apronCenterY));
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(padDepth + 1.0, 0.26, padW), rampRoadMat);
+      apron.position.copy(toV(apronCenterX, apronCenterY, apronZ + 0.16));
       apron.rotation.y = rampYaw;
       g.add(apron);
 
-      // Wide yellow crest safety berm along the advancing tipping edge
-      const crestX = topX + ux * 10.2;
-      const crestY = topY + uy * 10.2;
-      const berm = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.25, padW), bermMat);
-      berm.position.copy(toV(crestX, crestY, topZ + 0.65));
+      // Yellow crest safety berm right along the solid tipping edge
+      const crestX = topX + ux * (padDepth + 0.6);
+      const crestY = topY + uy * (padDepth + 0.6);
+      const crestZ = Math.min(apronZ, heightAt(crestX, crestY));
+      const berm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.05, padW), bermMat);
+      berm.position.copy(toV(crestX, crestY, crestZ + 0.55));
       berm.rotation.y = rampYaw;
       g.add(berm);
 
-      // Freshly tipped muckpile mound just past the crest berm ready for dozer spreading
-      const moundScale = dump.tonnes > 0 ? 1.0 : 0.45;
-      const moundX = crestX + ux * 3.8;
-      const moundY = crestY + uy * 3.8;
-      const mound = new THREE.Mesh(new THREE.ConeGeometry(4.0 * moundScale, 2.0 * moundScale, 10), loadMat);
-      mound.position.copy(toV(moundX, moundY, heightAt(moundX, moundY) + 0.8 * moundScale));
+      // Freshly tipped muckpile mound only visible once material is dumped
+      const moundScale = dump.tonnes > 0 ? 1.0 : 0.001;
+      const moundX = crestX + ux * 3.5;
+      const moundY = crestY + uy * 3.5;
+      const mound = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.9, 10), loadMat);
+      mound.visible = dump.tonnes > 0;
+      mound.scale.set(moundScale, moundScale, moundScale);
+      mound.position.copy(toV(moundX, moundY, heightAt(moundX, moundY) + 0.8));
       g.add(mound);
 
       // Record ramp & top-deck tipping bays for smooth truck climbing and non-overlapping bays
@@ -679,11 +715,11 @@ function buildLayout(layout) {
         id: dump.id,
         tipX, tipY,
         startX, startY, roadZ,
-        topX, topY, topZ,
+        topX, topY, topZ: apronZ,
         crestX, crestY,
         ux, uy, lx, ly,
         rampLen, rampYaw, rampPts,
-        maxLat: Math.max(6, padW * 0.36),
+        maxLat: Math.max(5.5, padW * 0.34),
       });
 
       // Tracked spreading bulldozer working on top of the lift past the crest berm
@@ -921,6 +957,7 @@ function buildLayout(layout) {
     const toeY = pts[0][1] + oy * 1.2;
     const toeZ = Math.min(hz, heightAt(toeX, toeY));
     const oreToe = new THREE.Mesh(new THREE.ConeGeometry(6.5, 4.8, 12), ORE_LOAD);
+    oreToe.visible = Number(cv.stockpile_t ?? (spObj ? spObj.tonnes : 0)) > 0;
     oreToe.position.copy(toV(toeX, toeY, toeZ + 2.2));
     g.add(oreToe);
 
