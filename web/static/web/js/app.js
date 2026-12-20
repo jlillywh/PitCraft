@@ -225,10 +225,11 @@ const S = {
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null, excavators: new Map(),
-  topsoilDozers: new Map(), topsoilLoader: null, topsoilTrucks: new Map(), topsoilWindrow: null, wasTopsoilStripping: false,
+  topsoilDozers: new Map(), topsoilLoader: null, topsoilTrucks: new Map(), topsoilWindrow: null, wasTopsoilStripping: false, topsoilOpsActive: false,
   conveyorBelts: [], dumpRamps: [], pitWallRamps: new Map(), dozers: [], loaders: [],
   plantAgitators: [], plantVapors: [], tsfSpigots: [], tsfPonds: [],
-  waterTruck: null, drillRig: null, animClock: 0,
+  flowPulses: [], pumpBeacons: [],
+  waterTruck: null, drillRig: null, animClock: 0, seqAutoCollapsed: false,
   dozerPhases: new Map(), loaderPhases: new Map(),
   pitLakeGroup: null, lastStats: null, lastReadiness: null, pinnedInspect: null,
   simTime: 0, passTime: 30, running: false, assigned: false,
@@ -555,9 +556,19 @@ function applyTerrainDiff(diff) {
     geo.computeVertexNormals();
   }
   geo.attributes.color.needsUpdate = true;
+  clampAllEquipmentAboveGround();
   if (blasted.length) {
     triggerBlastPlume(blasted);
   }
+}
+
+function clampAllEquipmentAboveGround() {
+  if (!S.heights) return;
+  for (const ex of S.excavators.values()) clampAboveGround(ex.obj.position, 0.22);
+  for (const tr of S.trucks.values()) clampAboveGround(tr.obj.position, 0.22);
+  for (const dz of S.topsoilDozers.values()) clampAboveGround(dz.obj.position, 0.16);
+  if (S.topsoilLoader) clampAboveGround(S.topsoilLoader.obj.position, 0.16);
+  for (const tr of S.topsoilTrucks.values()) clampAboveGround(tr.obj.position, 0.22);
 }
 
 // ---------------------------------------------------------------- blast VFX
@@ -610,16 +621,16 @@ function triggerBlastPlume(cellIndices) {
   ring.position.set(basePos.x, basePos.y + 0.9, basePos.z);
   group.add(ring);
 
-  // 3. Billowing dust & rock cloud puffs rising from the blast footprint
-  const puffPalette = [0xd6a76c, 0xc4955c, 0xb8966e, 0xa89279, 0x8f7e6b];
+  // 3. Layered translucent mineral dust & smoke puffs rising from the blast footprint
+  const puffPalette = [0xd6b07c, 0xc49d68, 0xb89a74, 0xa89279, 0x948370];
   const puffGeo = new THREE.SphereGeometry(1, 8, 8);
   const particles = [];
-  const puffCount = Math.min(44, Math.max(22, Math.round(span * 0.85)));
+  const puffCount = Math.min(34, Math.max(18, Math.round(span * 0.65)));
   for (let p = 0; p < puffCount; p++) {
     const mat = new THREE.MeshLambertMaterial({
       color: puffPalette[p % puffPalette.length],
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.44,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(puffGeo, mat);
@@ -1292,14 +1303,17 @@ function buildLayout(layout) {
     g.add(plLabel);
   }
 
-  // Render Tailings Storage Facilities (perimeter embankments + translucent supernatant pond + live slurry spigot).
+  // Render Tailings Storage Facilities (perimeter embankments + sandy tailings beach + scaled decant supernatant pond + live slurry spigot).
   const tsfs = layout.tsfs || [];
   S.tsfRects = tsfs.map((t) => t.rect);
   S.tsfSpigots = [];
   S.tsfPonds = [];
+  S.flowPulses = [];
+  S.pumpBeacons = [];
   const damMat = new THREE.MeshStandardMaterial({ color: 0x827665, map: TEX.terrain, roughness: 0.94, metalness: 0.02 });
-  const pondMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.16, metalness: 0.18, transparent: true, opacity: 0.76, side: THREE.DoubleSide });
-  const slurryFoamMat = new THREE.MeshBasicMaterial({ color: 0xe2d9c8, transparent: true, opacity: 0.65, depthWrite: false });
+  const beachMat = new THREE.MeshStandardMaterial({ color: 0xb9aa90, map: TEX.terrain, roughness: 0.95, metalness: 0.01 });
+  const pondMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.16, metalness: 0.18, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+  const slurryFoamMat = new THREE.MeshBasicMaterial({ color: 0xe2d9c8, transparent: true, opacity: 0.68, depthWrite: false });
   for (const tsf of tsfs) {
     const fb = Number(tsf.freeboard_m ?? 10);
     const tsfOutlineCol = fb < 0.5 ? 0xef4444 : (fb < 2.0 ? 0xf59e0b : 0x38bdf8);
@@ -1308,6 +1322,8 @@ function buildLayout(layout) {
     const baseZ = tsf.base_elevation_m ?? S.original[0];
     const h = tsf.dam_height_m || 15;
     const wallT = 4;
+    const inW = Math.max(4, tw - wallT);
+    const inL = Math.max(4, tl - wallT);
     // South & North embankments
     for (const wy of [ty, ty + tl]) {
       const wall = new THREE.Mesh(new THREE.BoxGeometry(tw + wallT, h, wallT), damMat);
@@ -1320,13 +1336,31 @@ function buildLayout(layout) {
       wall.position.copy(toV(wx, ty + tl / 2, baseZ + h / 2));
       g.add(wall);
     }
-    if (tsf.pond_volume_m3 > 1) {
+    // Settled sandy tailings beach floor (sloping gently downward from East spigot toward West decant end)
+    const beachElev = Number(tsf.beach_elevation_m ?? baseZ);
+    if (Number(tsf.solids_t || 0) > 10 || beachElev > baseZ + 0.05) {
+      const beachMesh = new THREE.Mesh(new THREE.PlaneGeometry(inW, inL), beachMat);
+      beachMesh.rotation.x = -Math.PI / 2;
+      beachMesh.position.copy(toV(tx + tw / 2, ty + tl / 2, Math.max(baseZ + 0.12, beachElev + 0.08)));
+      g.add(beachMesh);
+    }
+    // Supernatant decant pond: smooth footprint & opacity scaled by real volume (>= 5 m3 prevents 0/1 m3 strobe!)
+    const pondVol = Number(tsf.pond_volume_m3 || 0);
+    if (pondVol >= 5.0) {
+      const fullRefM3 = Math.max(1500, inW * inL * 1.6);
+      const vFrac = Math.max(0, Math.min(1, pondVol / fullRefM3));
+      const pondW = inW * (0.28 + 0.72 * Math.sqrt(vFrac));
+      const pondL = inL * (0.45 + 0.55 * Math.sqrt(vFrac));
       const pMat = pondMat.clone();
-      const pond = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(1, tw - wallT), Math.max(1, tl - wallT)), pMat);
+      pMat.opacity = 0.42 + 0.38 * Math.min(1, vFrac * 2.2);
+      const pond = new THREE.Mesh(new THREE.PlaneGeometry(pondW, pondL), pMat);
       pond.rotation.x = -Math.PI / 2;
-      pond.position.copy(toV(tx + tw / 2, ty + tl / 2, tsf.pond_elevation_m + 0.15));
+      const pondZ = Math.max(baseZ + 0.18, (tsf.pond_elevation_m ?? baseZ + 0.2) + 0.15);
+      // Anchor decant pool toward West side opposite the East slurry discharge spigot
+      const pondCx = tx + wallT * 0.5 + pondW * 0.5 + 0.2;
+      pond.position.copy(toV(pondCx, ty + tl / 2, pondZ));
       g.add(pond);
-      S.tsfPonds.push({ mesh: pond, baseY: (tsf.pond_elevation_m + 0.15) - S.zRef });
+      S.tsfPonds.push({ mesh: pond, baseY: pondZ - S.zRef });
     }
     // Perimeter tailings slurry spigot nozzle + pulsing discharge plume on East embankment crest
     const spigX = tx + tw - 2.0, spigY = ty + tl * 0.5;
@@ -1337,7 +1371,7 @@ function buildLayout(layout) {
     g.add(nozzle);
     const fan = new THREE.Mesh(new THREE.ConeGeometry(2.6, 8.5, 10), slurryFoamMat.clone());
     fan.rotation.z = -Math.PI / 2.6;
-    fan.position.copy(toV(spigX - 4.5, spigY, Math.max(baseZ + 1.5, (tsf.pond_elevation_m || baseZ + 2) + 2.5)));
+    fan.position.copy(toV(spigX - 4.5, spigY, Math.max(baseZ + 2.0, (tsf.pond_elevation_m || baseZ + 2) + 2.8)));
     fan.visible = false;
     g.add(fan);
     S.tsfSpigots.push({ mesh: fan, phase: 0 });
@@ -1349,7 +1383,40 @@ function buildLayout(layout) {
     g.add(tsfLabel);
   }
 
-  // Render Ore Conveyors (elevated steel truss gallery + troughed belt + ore lumps + reclaim hopper + wheel loader).
+  // Helper: check if a 2D segment crosses or passes near any haul road (so conveyors build an 8.5 m truck overpass!)
+  const distPtSeg2D = (px, py, ax, ay, bx, by) => {
+    const vx = bx - ax, vy = by - ay;
+    const l2 = vx * vx + vy * vy;
+    const t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / l2));
+    return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+  };
+  const segsCross2D = (a1x, a1y, a2x, a2y, b1x, b1y, b2x, b2y) => {
+    const ccw = (p1x, p1y, p2x, p2y, p3x, p3y) => (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+    return (ccw(a1x, a1y, b1x, b1y, b2x, b2y) !== ccw(a2x, a2y, b1x, b1y, b2x, b2y)) &&
+           (ccw(a1x, a1y, a2x, a2y, b1x, b1y) !== ccw(a1x, a1y, a2x, a2y, b2x, b2y));
+  };
+  const ptNearAnyRoad = (px, py, pad = 7.5) => {
+    for (const rPts of roads) {
+      if (!rPts || rPts.length < 2) continue;
+      for (let ri = 0; ri < rPts.length - 1; ri++) {
+        if (distPtSeg2D(px, py, rPts[ri][0], rPts[ri][1], rPts[ri + 1][0], rPts[ri + 1][1]) < pad) return true;
+      }
+    }
+    return false;
+  };
+  const segCrossesAnyRoad = (x1, y1, x2, y2) => {
+    for (const rPts of roads) {
+      if (!rPts || rPts.length < 2) continue;
+      for (let ri = 0; ri < rPts.length - 1; ri++) {
+        const [rx1, ry1] = rPts[ri], [rx2, ry2] = rPts[ri + 1];
+        if (segsCross2D(x1, y1, x2, y2, rx1, ry1, rx2, ry2)) return true;
+        if (distPtSeg2D(0.5 * (x1 + x2), 0.5 * (y1 + y2), rx1, ry1, rx2, ry2) < 9.0) return true;
+      }
+    }
+    return false;
+  };
+
+  // Render Ore Conveyors (elevated steel truss gallery + road-overpass gantries + troughed belt + ore lumps + snug ROM hopper + wheel loader).
   S.conveyorBelts = [];
   S.loaders = [];
   const trussMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
@@ -1366,15 +1433,17 @@ function buildLayout(layout) {
     const oLen = Math.hypot(ox, oy);
     if (oLen > 0.1) { ox /= oLen; oy /= oLen; }
     else { ox = -1; oy = 0; }
-    // Place hopper cleanly on natural ground 14 m outside the stockpile toe and start conveyor gallery right at the hopper!
-    const hx = pts[0][0] + ox * 14.0;
-    const hy = pts[0][1] + oy * 14.0;
+    // Place hopper snug at natural ground 8.5 m outside stockpile toe so wheel loader bridges directly to the ore pile!
+    const hx = pts[0][0] + ox * 8.5;
+    const hy = pts[0][1] + oy * 8.5;
     const hz = heightAt(hx, hy);
     const drawPts = [[hx, hy], ...pts.slice(1)];
-    const elev = 3.2;
     for (let i = 0; i < drawPts.length - 1; i++) {
       const [x1, y1] = drawPts[i], [x2, y2] = drawPts[i + 1];
-      const z1 = (i === 0 ? hz + 2.3 : heightAt(x1, y1) + elev);
+      const hasRoadCross = segCrossesAnyRoad(x1, y1, x2, y2);
+      // Elevate to 8.5 m haul-truck overpass clearance whenever crossing a haul road!
+      const elev = hasRoadCross ? 8.5 : 3.6;
+      const z1 = (i === 0 ? Math.max(hz + 3.2, hasRoadCross ? hz + 7.2 : hz + 3.2) : heightAt(x1, y1) + elev);
       const z2 = heightAt(x2, y2) + elev;
       const p1 = toV(x1, y1, z1), p2 = toV(x2, y2, z2);
       const seg = p2.clone().sub(p1);
@@ -1388,38 +1457,40 @@ function buildLayout(layout) {
       grp.rotation.order = 'YXZ';
       grp.rotation.y = yaw;
       grp.rotation.z = pitch;
-      grp.add(box(len, 0.75, 2.2, trussMat, 0, -0.35, 0));
+      grp.add(box(len, 0.85, 2.3, trussMat, 0, -0.35, 0));
       grp.add(box(len, 0.28, 1.5, beltMat, 0, 0.12, 0));
       grp.add(box(len * 0.98, 0.28, 0.9, oreRibbonMat, 0, 0.34, 0));
       g.add(grp);
-      // Support trestle legs every ~18 m
+      // Support trestle legs every ~18 m, skipping any spot inside a haul-road corridor so trucks pass freely underneath
       const nLegs = Math.max(2, Math.ceil(len / 18) + 1);
       for (let li = 0; li < nLegs; li++) {
         const t = li / (nLegs - 1);
         const lx = x1 + (x2 - x1) * t;
         const ly = y1 + (y2 - y1) * t;
+        if (ptNearAnyRoad(lx, ly, 7.5)) continue;
         const lz = heightAt(lx, ly);
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.45, elev, 2.0), trussMat);
-        leg.position.copy(toV(lx, ly, lz + elev * 0.5));
+        const legH = Math.max(2.5, (z1 + (z2 - z1) * t) - lz);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.55, legH, 2.2), trussMat);
+        leg.position.copy(toV(lx, ly, lz + legH * 0.5));
         leg.rotation.y = yaw;
         g.add(leg);
       }
       // Animated ore lumps riding along the belt
-      const nLumps = Math.max(2, Math.min(12, Math.floor(len / 10)));
+      const nLumps = Math.max(3, Math.min(16, Math.floor(len / 8)));
       const lumps = [];
       for (let ki = 0; ki < nLumps; ki++) {
-        const lump = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.55, 0.95), ORE_LOAD);
+        const lump = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.55, 0.95), ORE_LOAD);
         g.add(lump);
         lumps.push({ mesh: lump, phase: ki / nLumps });
       }
       S.conveyorBelts.push({ p1, p2, lumps });
     }
-    // ROM Reclaim Hopper & Articulated Front-End Wheel Loader at natural ground level outside stockpile toe
+    // ROM Reclaim Hopper & Articulated Front-End Wheel Loader snug against stockpile toe
     const hopGrp = new THREE.Group();
     hopGrp.position.copy(toV(hx, hy, hz));
-    // Flat concrete/gravel reclaim pad apron at ground level
+    // Connected concrete/gravel reclaim pad apron bridging hopper to stockpile base
     const apronMat = new THREE.MeshLambertMaterial({ color: 0x525b66 });
-    hopGrp.add(box(12.0, 0.25, 12.0, apronMat, 0, 0.12, 0));
+    hopGrp.add(box(14.5, 0.25, 14.5, apronMat, 0, 0.12, 0));
     // 4 steel support columns + flared steel feed bin + grizzly grate
     for (const [cxOff, czOff] of [[-2.7, -2.7], [2.7, -2.7], [-2.7, 2.7], [2.7, 2.7]]) {
       hopGrp.add(box(0.55, 3.0, 0.55, trussMat, cxOff, 1.5, czOff));
@@ -1437,11 +1508,11 @@ function buildLayout(layout) {
     hopGrp.add(hopOre);
     g.add(hopGrp);
 
-    // Sloped ore toe talus pile right at ground level outside the stockpile base for the wheel loader to scoop from
-    const toeX = pts[0][0] + ox * 1.2;
-    const toeY = pts[0][1] + oy * 1.2;
+    // Sloped ore toe talus pile bridging right out of the stockpile slope for the wheel loader to scoop from
+    const toeX = pts[0][0] + ox * 0.4;
+    const toeY = pts[0][1] + oy * 0.4;
     const toeZ = Math.min(hz, heightAt(toeX, toeY));
-    const oreToe = new THREE.Mesh(new THREE.ConeGeometry(6.5, 4.8, 12), ORE_LOAD);
+    const oreToe = new THREE.Mesh(new THREE.ConeGeometry(7.2, 5.0, 12), ORE_LOAD);
     oreToe.visible = Number(cv.stockpile_t ?? (spObj ? spObj.tonnes : 0)) > 0;
     oreToe.position.copy(toV(toeX, toeY, toeZ + 2.2));
     g.add(oreToe);
@@ -1522,6 +1593,37 @@ function buildLayout(layout) {
         slp.rotation.y = yaw;
         g.add(slp);
       }
+      // Animated directional slurry (Plant->TSF) & reclaim water (TSF->Plant) flow pulses
+      const perpX = -Math.sin(yaw), perpZ = -Math.cos(yaw);
+      const nPulse = Math.max(2, Math.min(8, Math.floor(len / 12)));
+      for (let pi = 0; pi < nPulse; pi++) {
+        const sBead = new THREE.Mesh(
+          new THREE.SphereGeometry(0.56, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.85 })
+        );
+        g.add(sBead);
+        S.flowPulses.push({
+          mesh: sBead,
+          p1: p1.clone().add(new THREE.Vector3(-perpX * 0.75, 0.45, -perpZ * 0.75)),
+          p2: p2.clone().add(new THREE.Vector3(-perpX * 0.75, 0.45, -perpZ * 0.75)),
+          phase: pi / nPulse,
+          speed: 0.36,
+          requirePlant: true,
+        });
+        const rBead = new THREE.Mesh(
+          new THREE.SphereGeometry(0.50, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.85 })
+        );
+        g.add(rBead);
+        S.flowPulses.push({
+          mesh: rBead,
+          p1: p2.clone().add(new THREE.Vector3(perpX * 0.75, 0.45, perpZ * 0.75)),
+          p2: p1.clone().add(new THREE.Vector3(perpX * 0.75, 0.45, perpZ * 0.75)),
+          phase: pi / nPulse,
+          speed: 0.30,
+          requirePlant: true,
+        });
+      }
     }
     const midPt = pts[Math.floor(pts.length / 2)];
     const ppTag = label(`Slurry/Reclaim Pipe ${pp.id} (${Math.round(pp.length_m || 0)} m)`, 'label label-facility');
@@ -1529,8 +1631,11 @@ function buildLayout(layout) {
     g.add(ppTag);
   }
 
-  // Render Water Management Ponds (Contact Water, Sediment, Evaporation Ponds)
+  // Render Water Management Ponds (HDPE geomembrane liner, freeboard gauge bands, and true volume-scaled water surface)
   const linerWallMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+  const linerFloorMat = new THREE.MeshStandardMaterial({ color: 0x1a2433, roughness: 0.85, metalness: 0.08 });
+  const fbWarnMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  const fbCritMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
   for (const wp of layout.water_ponds || []) {
     const isEvap = wp.kind === 'evap_pond';
     const isSed = wp.kind === 'sediment_pond';
@@ -1540,6 +1645,8 @@ function buildLayout(layout) {
     const baseZ = wp.base_elevation_m ?? heightAt(wx + ww / 2, wy + wl / 2);
     const h = Math.max(2.0, wp.depth_m || 5);
     const wallT = 2.6;
+    const inW = Math.max(2, ww - wallT);
+    const inL = Math.max(2, wl - wallT);
     for (const ey of [wy, wy + wl]) {
       const wall = new THREE.Mesh(new THREE.BoxGeometry(ww + wallT, h, wallT), linerWallMat);
       wall.position.copy(toV(wx + ww / 2, ey, baseZ + h / 2));
@@ -1550,20 +1657,54 @@ function buildLayout(layout) {
       wall.position.copy(toV(ex, wy + wl / 2, baseZ + h / 2));
       g.add(wall);
     }
-    const waterMat = new THREE.MeshLambertMaterial({
-      color: col, transparent: true, opacity: wp.volume_m3 > 1 ? 0.78 : 0.22, side: THREE.DoubleSide,
-    });
-    const waterZ = wp.volume_m3 > 1 ? (wp.water_elevation_m ?? baseZ + 0.5) : baseZ + 0.2;
-    const surf = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(1, ww - wallT), Math.max(1, wl - wallT)), waterMat);
-    surf.rotation.x = -Math.PI / 2;
-    surf.position.copy(toV(wx + ww / 2, wy + wl / 2, waterZ + 0.1));
-    g.add(surf);
-    const wpTag = label(`${wp.label} ${wp.id} (${fmt(wp.volume_m3)} / ${fmt(wp.capacity_m3)} m³)`, 'label label-facility');
+    // Dark HDPE geomembrane basin floor so empty/low ponds visibly look dry/shallow (never falsely brimming cyan!)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(inW, inL), linerFloorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.copy(toV(wx + ww / 2, wy + wl / 2, baseZ + 0.08));
+    g.add(floor);
+    // Inner-wall freeboard depth reference bands (amber 80% warning, red max operating level)
+    const minFb = Math.min(h * 0.35, Number(wp.min_freeboard_m ?? 0.6));
+    const critZ = baseZ + Math.max(0.8, h - minFb);
+    const warnZ = baseZ + Math.max(0.5, (h - minFb) * 0.80);
+    const northInnerY = wy + wl - wallT * 0.52;
+    const warnBand = new THREE.Mesh(new THREE.BoxGeometry(inW * 0.98, 0.18, 0.14), fbWarnMat);
+    warnBand.position.copy(toV(wx + ww / 2, northInnerY, warnZ));
+    g.add(warnBand);
+    const critBand = new THREE.Mesh(new THREE.BoxGeometry(inW * 0.98, 0.18, 0.14), fbCritMat);
+    critBand.position.copy(toV(wx + ww / 2, northInnerY, critZ));
+    g.add(critBand);
+
+    // True volume-scaled water surface: invisible below 5 m3, central sump puddle at <12% fill, rising to walls with real depth
+    const vol = Number(wp.volume_m3 || 0);
+    const cap = Math.max(100, Number(wp.capacity_m3 || (inW * inL * Math.max(1, h - minFb))));
+    const fillFrac = Math.max(0, Math.min(1, vol / cap));
+    if (vol >= 5.0) {
+      const puddleScale = fillFrac < 0.12 ? (0.28 + (fillFrac / 0.12) * 0.72) : 1.0;
+      const waterMat = new THREE.MeshStandardMaterial({
+        color: col,
+        roughness: 0.16,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.38 + 0.46 * Math.min(1, fillFrac * 3.0),
+        side: THREE.DoubleSide,
+      });
+      const usableH = Math.max(0.5, h - minFb);
+      const waterZ = baseZ + 0.14 + usableH * fillFrac;
+      const surf = new THREE.Mesh(
+        new THREE.PlaneGeometry(inW * puddleScale, inL * puddleScale),
+        waterMat
+      );
+      surf.rotation.x = -Math.PI / 2;
+      surf.position.copy(toV(wx + ww / 2, wy + wl / 2, waterZ));
+      g.add(surf);
+    }
+    const pctFill = Math.round(fillFrac * 100);
+    const wpTag = label(`${wp.label} ${wp.id} (${pctFill}% · ${fmt(wp.volume_m3)} / ${fmt(wp.capacity_m3)} m³)`, 'label label-facility');
     wpTag.position.copy(toV(wx + ww / 2, wy + wl + 5, baseZ + h + 2.5));
     g.add(wpTag);
   }
 
-  // Render Diversion & Drainage Open Channels
+  // Render Diversion & Drainage Open Channels (with animated water-flow chevrons)
   const riprapMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
   const divWaterMat = new THREE.MeshLambertMaterial({ color: 0x7dd3fc });
   const drnWaterMat = new THREE.MeshLambertMaterial({ color: 0x0d9488 });
@@ -1589,6 +1730,24 @@ function buildLayout(layout) {
       grp.add(box(len, 0.5, 3.2, riprapMat, 0, -0.1, 0));
       grp.add(box(len * 0.99, 0.35, 1.9, isDiv ? divWaterMat : drnWaterMat, 0, 0.12, 0));
       g.add(grp);
+      // Animated surface flow ripples along channel
+      const nChPulse = Math.max(2, Math.min(8, Math.floor(len / 14)));
+      for (let pi = 0; pi < nChPulse; pi++) {
+        const rMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(1.8, 0.18, 1.25),
+          new THREE.MeshBasicMaterial({ color: isDiv ? 0xe0f2fe : 0x5eead4, transparent: true, opacity: 0.72 })
+        );
+        rMesh.rotation.y = yaw;
+        g.add(rMesh);
+        S.flowPulses.push({
+          mesh: rMesh,
+          p1: p1.clone().add(new THREE.Vector3(0, 0.36, 0)),
+          p2: p2.clone().add(new THREE.Vector3(0, 0.36, 0)),
+          phase: pi / nChPulse,
+          speed: 0.24,
+          requirePlant: false,
+        });
+      }
     }
     const midPt = pts[Math.floor(pts.length / 2)];
     const cTag = label(`${isDiv ? 'Diversion' : 'Drainage'} Ch. ${ch.id} (${Math.round(ch.length_m || 0)} m)`, 'label label-facility');
@@ -1596,7 +1755,7 @@ function buildLayout(layout) {
     g.add(cTag);
   }
 
-  // Render Pressurized HDPE Water Transfer Pipes
+  // Render Pressurized HDPE Water Transfer Pipes (with animated directional flow beads)
   const wPipeMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
   for (const wp of layout.water_pipes || []) {
     const pts = wp.points || [];
@@ -1621,6 +1780,23 @@ function buildLayout(layout) {
       cyl.rotation.z = Math.PI / 2;
       grp.add(cyl);
       g.add(grp);
+      // Animated pressurized flow beads along water transfer pipe
+      const nWPulse = Math.max(2, Math.min(9, Math.floor(len / 12)));
+      for (let pi = 0; pi < nWPulse; pi++) {
+        const wBead = new THREE.Mesh(
+          new THREE.SphereGeometry(0.62, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.90 })
+        );
+        g.add(wBead);
+        S.flowPulses.push({
+          mesh: wBead,
+          p1: p1.clone().add(new THREE.Vector3(0, 0.25, 0)),
+          p2: p2.clone().add(new THREE.Vector3(0, 0.25, 0)),
+          phase: pi / nWPulse,
+          speed: 0.34,
+          requirePlant: false,
+        });
+      }
     }
     const midPt = pts[Math.floor(pts.length / 2)];
     const pTag = label(`Water Pipe ${wp.id} (${Math.round(wp.length_m || 0)} m)`, 'label label-facility');
@@ -1628,7 +1804,7 @@ function buildLayout(layout) {
     g.add(pTag);
   }
 
-  // Render Centrifugal Pump Stations
+  // Render Centrifugal Pump Stations (with live pulsing emerald/amber running-status beacon)
   const pumpBaseMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
   const pumpBodyMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
   const pumpTopMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
@@ -1642,8 +1818,17 @@ function buildLayout(layout) {
     motor.rotation.z = Math.PI / 2;
     motor.position.set(1.2, 2.0, 0);
     pg.add(motor);
+    // Vertical mast + live pulsing status beacon so students immediately read pump activity
+    pg.add(box(0.22, 2.2, 0.22, pumpBaseMat, -1.6, 3.6, 0));
+    const bMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 0.8, roughness: 0.3,
+    });
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 10), bMat);
+    beacon.position.set(-1.6, 4.9, 0);
+    pg.add(beacon);
+    S.pumpBeacons.push({ mesh: beacon, mat: bMat });
     const pmTag = label(`Pump ${pm.id} (${fmt(pm.capacity_m3_day)} m³/d)`, 'label label-facility');
-    pmTag.position.set(0, 5.2, 0);
+    pmTag.position.set(0, 6.0, 0);
     pg.add(pmTag);
     g.add(pg);
   }
@@ -1673,7 +1858,13 @@ function buildLayout(layout) {
   S.drillRig = null;
   if (pits.length) {
     const pit0 = pits[0];
-    if (pit0.topsoil_stripped) {
+    // Never stage blast-hole drill rig during topsoil stripping or Bench 1 free-dig overburden!
+    const rockDrillingReady = Boolean(
+      pit0.topsoil_stripped &&
+      !S.topsoilOpsActive &&
+      (Number(pit0.bench ?? 0) >= 1 || Number(S.lastStats?.explosives_kg ?? 0) > 0 || Number(S.lastStats?.blasted_in_place_m3 ?? 0) > 0)
+    );
+    if (rockDrillingReady) {
       const [px, py, pw, pl] = pit0.rect;
       const lp = pit0.loading_point || [px + pw, py + pl * 0.5];
       // Stage drill rig on the bench corner opposite the haul entrance so it never blocks loading or trucks
@@ -3195,6 +3386,7 @@ function clearEquipment() {
 }
 
 function updateTopsoilCrewTargets(ops) {
+  S.topsoilOpsActive = Boolean(ops && ops.active);
   if (!ops || !ops.active) {
     const finishedNow = S.wasTopsoilStripping && Boolean(S.lastReadiness?.topsoil_stripped);
     clearTopsoilCrew();
@@ -3437,10 +3629,11 @@ function visualGoalForEntity(entity, isTruck) {
       const holdZ = S.heights ? heightAt(holdX, holdY) : S.zRef;
       goal.copy(toV(holdX, holdY, holdZ + 0.25));
       clampAboveGround(goal, 0.22);
+      entity.obj.userData.wasBlastHeld = true;
       return { goal, heading: Math.atan2(-uy, -ux) };
     }
 
-    // 0. In-pit wide wall-hugging spiral ramp (ramp_down, ramp_up, and in-pit queue)
+    // 0. In-pit wide wall-hugging spiral ramp (ramp_down, ramp_up, and in-pit queue — never cut through solid walls!)
     const pitRamp = getActivePitWallRamp();
     if (pitRamp && (t.state === 'ramp_down' || t.state === 'ramp_up' || (t.state === 'queue' && t.in_pit))) {
       const laneHalf = Math.min(2.4, pitRamp.width_m * 0.20);
@@ -3462,14 +3655,28 @@ function visualGoalForEntity(entity, isTruck) {
         }
       } else if (t.state === 'queue' && t.in_pit) {
         const rank = Number(t.queue_rank ?? 0);
-        const backDist = (rank + 1) * 14.5;
-        if (backDist < pitRamp.totalLen) {
+        const backDist = (rank + 1) * 15.5;
+        if (backDist <= pitRamp.totalLen - 6.0) {
           const sp = sampleWallRamp(pitRamp, pitRamp.totalLen - backDist, laneHalf);
           if (sp) {
             goal.copy(toV(sp.x, sp.y, sp.z + 0.35));
             clampAboveGround(goal, 0.22);
             return { goal, heading: sp.heading };
           }
+        } else if (lp && pit0) {
+          // Overflow queued trucks hold cleanly outside the pit rim along the portal approach (never cut diagonally through pit walls!)
+          const [px, py, pw, pl] = pit0.rect;
+          const ox = lp[0] - (px + pw * 0.5);
+          const oy = lp[1] - (py + pl * 0.5);
+          const od = Math.hypot(ox, oy) || 1.0;
+          const ux = ox / od, uy = oy / od;
+          const overflow = Math.max(0, backDist - pitRamp.totalLen);
+          const holdX = lp[0] + ux * (8.0 + overflow * 0.75);
+          const holdY = lp[1] + uy * (8.0 + overflow * 0.75);
+          const holdZ = S.heights ? heightAt(holdX, holdY) : S.zRef;
+          goal.copy(toV(holdX, holdY, holdZ + 0.25));
+          clampAboveGround(goal, 0.22);
+          return { goal, heading: Math.atan2(-uy, -ux) };
         }
       }
     }
@@ -3581,13 +3788,18 @@ function moveToward(entity, f, isTruck = false) {
   if (!t) return;
   const o = entity.obj;
   const { goal, heading: desiredHeading } = visualGoalForEntity(entity, isTruck);
-  if (o.position.distanceTo(goal) > 40 || !o.userData.placed) {
+  const dist = o.position.distanceTo(goal);
+  // Avoid jarring post-blast instant teleports across the pit wall; glide cleanly when returning from blast hold
+  const returningFromBlast = Boolean(isTruck && o.userData.wasBlastHeld && S.blastEffects.length === 0);
+  if ((!o.userData.placed || dist > 55) && !returningFromBlast) {
     o.position.copy(goal);
     o.rotation.y = desiredHeading;
     o.userData.placed = true;
   } else {
-    o.position.lerp(goal, f);
-    o.rotation.y = angleLerp(o.rotation.y, desiredHeading, f);
+    const stepF = returningFromBlast ? Math.min(0.28, f * 1.4) : f;
+    o.position.lerp(goal, stepF);
+    o.rotation.y = angleLerp(o.rotation.y, desiredHeading, stepF);
+    if (returningFromBlast && dist < 3.0) o.userData.wasBlastHeld = false;
   }
   clampAboveGround(o.position, 0.2);
 }
@@ -3990,6 +4202,28 @@ function updateHud(state) {
   $('chk-seq-ob')?.classList.toggle('done', Boolean(rd.has_waste_dump && rd.waste_connected && rd.overburden_ready));
   $('chk-seq-assign')?.classList.toggle('done', Boolean(rd.assigned));
   $('chk-seq-process')?.classList.toggle('done', Boolean(rd.has_plant && rd.conveyor_connected && rd.pipeline_connected));
+  const seqSteps = [
+    Boolean(rd.drilled_ready),
+    Boolean(rd.has_pit && rd.has_topsoil_pile && rd.topsoil_connected),
+    Boolean(rd.topsoil_stripped),
+    Boolean(rd.has_waste_dump && rd.waste_connected && rd.overburden_ready),
+    Boolean(rd.assigned),
+    Boolean(rd.has_plant && rd.conveyor_connected && rd.pipeline_connected),
+  ];
+  const seqDoneCount = seqSteps.filter(Boolean).length;
+  const seqAllDone = seqDoneCount === seqSteps.length;
+  const seqSec = $('sec-sequence');
+  if ($('s-seq-badge')) $('s-seq-badge').textContent = seqAllDone ? '✓ 6/6' : `${seqDoneCount}/6`;
+  if (seqSec) {
+    seqSec.classList.toggle('all-done', seqAllDone);
+    if (seqAllDone && !S.seqAutoCollapsed) {
+      seqSec.open = false;
+      S.seqAutoCollapsed = true;
+    } else if (!seqAllDone && S.seqAutoCollapsed) {
+      seqSec.open = true;
+      S.seqAutoCollapsed = false;
+    }
+  }
   const btnAuto = $('btn-autoroute-roads');
   if (btnAuto) {
     const needTopsoilRoad = Boolean(rd.has_pit && rd.has_topsoil_pile && !rd.topsoil_connected);
@@ -4207,8 +4441,52 @@ function updateHud(state) {
   btn.textContent = state.running ? '⏸ Pause' : '▶ Start';
   btn.classList.toggle('running', state.running);
   const sel = $('sel-speed');
-  if (document.activeElement !== sel && [...sel.options].some((o) => Number(o.value) === state.speed)) {
-    sel.value = String(state.speed);
+  if (sel && document.activeElement !== sel && typeof state.speed === 'number') {
+    const spdStr = String(state.speed);
+    const hasPreset = [...sel.options].some((o) => o.id !== 'opt-speed-custom' && Number(o.value) === state.speed);
+    let customOpt = $('opt-speed-custom');
+    if (hasPreset) {
+      if (customOpt) customOpt.remove();
+      sel.value = spdStr;
+    } else {
+      if (!customOpt) {
+        customOpt = document.createElement('option');
+        customOpt.id = 'opt-speed-custom';
+        sel.appendChild(customOpt);
+      }
+      customOpt.value = spdStr;
+      customOpt.textContent = `${state.speed}x`;
+      sel.value = spdStr;
+    }
+  }
+  // Populate pinned 3-Pillar Live Engineering Flow Summary (Material | Water | Cashflow)
+  if ($('fp-mat-main')) {
+    const dugT = Number(s.tonnes_dug ?? 0);
+    const dugTxt = dugT >= 1000 ? `${(dugT / 1000).toFixed(1)}k t` : `${fmt(dugT)} t`;
+    $('fp-mat-main').textContent = dugTxt;
+    const romDump = (S.lastLayout?.dumps || []).find((d) => d.kind === 'ore');
+    const romPct = romDump ? Math.round(Math.min(100, Number(romDump.fill_pct ?? 0) * 100)) : 0;
+    const metalTxt = Number(s.fe_recovered_t ?? 0) > 0
+      ? `${fmt(s.fe_recovered_t)} t Fe`
+      : (Number(s.cu_recovered_t ?? 0) > 0 && Number(s.gold_recovered_oz ?? 0) <= 0
+        ? `${fmt(s.cu_recovered_t, 1)} t Cu`
+        : `${fmt(s.gold_recovered_oz ?? 0, 0)} oz`);
+    $('fp-mat-sub').textContent = `ROM ${romPct}% · ${metalTxt}`;
+  }
+  if ($('fp-wat-main')) {
+    const totSiteW = Number(s.pit_water_m3 ?? 0) + Number(s.water_ponds_m3 ?? 0);
+    $('fp-wat-main').textContent = `${fmt(totSiteW)} m³`;
+    const fbTxt = typeof s.tsf_freeboard_m === 'number' && (S.lastLayout?.tsfs?.length || 0) > 0
+      ? `TSF FB ${s.tsf_freeboard_m.toFixed(1)}m`
+      : `Sump ${Number(s.pit_water_depth_m ?? 0).toFixed(1)}m`;
+    $('fp-wat-sub').textContent = fbTxt;
+  }
+  if ($('fp-fin-main')) {
+    const cash = Number(s.cash_balance_usd ?? 0);
+    const net = Number(s.net_cashflow_usd ?? 0);
+    const fmtM = (v) => (Math.abs(v) >= 1e6 ? `${v < 0 ? '-' : ''}$${(Math.abs(v) / 1e6).toFixed(2)}M` : `${v < 0 ? '-' : ''}$${Math.round(Math.abs(v) / 1000)}k`);
+    $('fp-fin-main').textContent = fmtM(cash);
+    $('fp-fin-sub').textContent = `Net ${net >= 0 ? '+' : ''}${fmtM(net)}`;
   }
   const chkAutoBlast = $('chk-autoblast');
   if (chkAutoBlast && !autoBlastPending && typeof s.auto_blast === 'boolean') {
@@ -6323,11 +6601,11 @@ function updateLivingMineDetails(dt) {
     }
   }
 
-  // 4. Rotary Blast-Hole Drill Rig (DR1) stepping across unblasted pit bench
+  // 4. Rotary Blast-Hole Drill Rig (DR1) stepping across unblasted pit bench (hidden during topsoil pre-strip or blast!)
   if (S.drillRig) {
     const dr = S.drillRig;
     const pitDone = Number(S.lastStats?.pit_progress ?? 0) >= 0.98;
-    const hideForBlast = S.blastEffects.length > 0 || pitDone;
+    const hideForBlast = S.blastEffects.length > 0 || pitDone || S.topsoilOpsActive;
     dr.obj.visible = !hideForBlast;
     if (!hideForBlast) {
       if (S.running) {
@@ -6380,6 +6658,23 @@ function updateLivingMineDetails(dt) {
   for (const pn of S.tsfPonds) {
     pn.mesh.position.y = pn.baseY + Math.sin(S.animClock * 2.2) * 0.08;
   }
+
+  // 6. Animated directional flow pulses along Slurry/Reclaim Pipes, Water Pipes & Channels + Pump Station status beacons
+  for (const fp of S.flowPulses) {
+    const active = S.running && (!fp.requirePlant || S.plantRunning);
+    fp.mesh.visible = active;
+    if (!active) continue;
+    fp.phase = (fp.phase + dt * fp.speed) % 1.0;
+    fp.mesh.position.lerpVectors(fp.p1, fp.p2, fp.phase);
+  }
+  for (const pb of S.pumpBeacons) {
+    const active = S.running;
+    pb.mat.color.setHex(active ? 0x34d399 : 0xf59e0b);
+    pb.mat.emissive.setHex(active ? 0x10b981 : 0xd97706);
+    pb.mat.emissiveIntensity = active
+      ? (0.55 + 1.25 * (0.5 + 0.5 * Math.sin(S.animClock * 8.0)))
+      : 0.25;
+  }
 }
 
 let lastFrame = performance.now();
@@ -6420,6 +6715,18 @@ function animate() {
 
 // Read-only 3D scene diagnostics for automated Modeler Journey & Visual Physics Audits
 window.__PITCRAFT_AUDIT__ = {
+  setCamera(tx, ty, tz, cx, cy, cz) {
+    const gz = (x, y) => (S.heights ? heightAt(x, y) : S.zRef);
+    const targetZ = Number.isFinite(tz) ? tz : gz(tx, ty);
+    const camZ = Number.isFinite(cz) ? cz : targetZ + 60;
+    controls.target.copy(toV(tx, ty, targetZ));
+    camera.position.copy(toV(cx, cy, camZ));
+    controls.update();
+    return {
+      target: [tx, ty, Number(targetZ.toFixed(2))],
+      camera: [cx, cy, Number(camZ.toFixed(2))],
+    };
+  },
   snapshot() {
     const gz = (x, y) => (S.heights ? heightAt(x, y) : S.zRef);
     const excavators = [];

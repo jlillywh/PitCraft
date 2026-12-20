@@ -198,6 +198,7 @@ Keep the two in step.
 |---|---|---|
 | feedback.dump_max_lifts | 3 lifts | Engineered height/lift limit governing each dump/stockpile's geometric design capacity (`design_capacity_m3`). |
 | feedback.stockpile_throttle_pct | 0.80 (80%) | ROM stockpile fill fraction that signals pit excavators to throttle ore loading before overflowing the pad. |
+| feedback.stockpile_resume_pct | 0.96 (96%) | Hysteresis threshold below which a 100%-halted stockpile/dump resumes excavation (prevents rapid HALT/THROTTLE flicker). |
 | feedback.stockpile_throttle_factor | 0.50 (50%) | Excavator loading rate multiplier while ROM ore stockpile is at or above `stockpile_throttle_pct`. |
 | feedback.pit_flood_depth_m | 1.0 m | Pit sump water depth above which the active bench floods (`bench_flooded`), halting pit excavation until dewatered. |
 | feedback.pit_resume_depth_m | 0.5 m | Sump water depth hysteresis threshold below which flooded-pit excavation safely resumes. |

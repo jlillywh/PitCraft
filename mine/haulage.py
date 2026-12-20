@@ -253,6 +253,7 @@ class MineSim:
         self.topsoil_stripped_m3 = 0.0
         self.topsoil_stripped_t = 0.0
         self.free_dig_bank_m3 = 0.0
+        self._pad_halted: dict[int, bool] = {}
 
         pl = cfg.get("plant", {})
         self.plant_step_s = float(pl.get("step_s", 300.0))
@@ -1216,22 +1217,22 @@ class MineSim:
         push_ux, push_uy = lane_info["push_dir"]
         lat_ux, lat_uy = -push_uy, push_ux  # perpendicular to push direction
 
-        # Position truck loading bay cleanly separated from the windrow so loader runs a realistic V-pattern
+        # Position truck loading bay cleanly separated from the windrow so loader runs a realistic zero-clip V-pattern
         rx, ry = chosen_route.start
-        spot_xy = (rx + push_ux * 1.0 - lat_ux * 2.5, ry + push_uy * 1.0 - lat_uy * 2.5)
+        spot_xy = (rx + push_ux * 1.0 - lat_ux * 3.8, ry + push_uy * 1.0 - lat_uy * 3.8)
         loader_home = (
-            0.5 * (windrow_xy[0] + spot_xy[0]) - push_ux * 1.5,
-            0.5 * (windrow_xy[1] + spot_xy[1]) + lat_uy * 3.0,
+            0.5 * (windrow_xy[0] + spot_xy[0]) - push_ux * 1.8,
+            0.5 * (windrow_xy[1] + spot_xy[1]) + lat_uy * 3.4,
         )
-        # Loader dump spot sits cleanly 5.6 m beside the truck's bed (zero cab overlap!)
+        # Loader dump spot sits cleanly 7.0 m beside the truck's bed (zero cab/bed overlap!)
         loader_dump_xy = (
-            spot_xy[0] + lat_ux * 5.8 - push_ux * 1.2,
-            spot_xy[1] + lat_uy * 5.8 - push_uy * 1.2,
+            spot_xy[0] + lat_ux * 7.0 - push_ux * 1.2,
+            spot_xy[1] + lat_uy * 7.0 - push_uy * 1.2,
         )
-        # Loader scoop spot stops 3.2 m in front of the windrow center, facing directly into the pile
+        # Loader scoop spot stops 4.5 m in front of the windrow center, facing directly into the pile
         loader_scoop_xy = (
-            windrow_xy[0] + push_ux * 3.5,
-            windrow_xy[1] + push_uy * 3.5,
+            windrow_xy[0] + push_ux * 4.5,
+            windrow_xy[1] + push_uy * 4.5,
         )
 
         tc = self.topsoil_crew_cfg
@@ -2132,8 +2133,32 @@ class MineSim:
                 return True
         return False
 
+    def _pad_is_halted(self, pad_id: int | None, pad: Dump | None) -> bool:
+        """Apply fill-level hysteresis (halt at 100%, resume below stockpile_resume_pct) to prevent HALT/THROTTLE flicker."""
+        if pad is None or pad_id is None:
+            return False
+        resume_pct = max(0.80, min(0.995, self._feedback_cfg("stockpile_resume_pct", 0.96)))
+        was_halted = bool(self._pad_halted.get(pad_id, False))
+        if pad.capacity_state() == "full":
+            self._pad_halted[pad_id] = True
+            return True
+        if was_halted:
+            if pad.fill_pct < resume_pct - 1e-6:
+                self._pad_halted[pad_id] = False
+                return False
+            return True
+        return False
+
+    def _dump_id_for(self, target: Dump | None) -> int | None:
+        if target is None:
+            return None
+        for did, d in self.mine_layout.dumps.items():
+            if d is target:
+                return did
+        return None
+
     def _dump_backpressure_reason(self, pit: Pit, waste_dump: Dump) -> str | None:
-        """Return a waiting state if the required destination dump/stockpile is 100% full."""
+        """Return a waiting state if the required destination dump/stockpile is full (with hysteresis)."""
         if pit.complete:
             return None
         # Check the active dig cell's material stream so ore waits only if ore stockpile is full, etc.
@@ -2158,9 +2183,11 @@ class MineSim:
             and self._resolve_ore_route() is not None
             and grade >= self.cutoff_grade_gt - EPS
         )
-        if is_ore and self.stockpile is not None and self.stockpile.capacity_state() == "full":
-            if self._stockpile_has_connected_plant():
-                return "waiting_stockpile_full"
+        if is_ore and self.stockpile is not None:
+            sp_id = self._dump_id_for(self.stockpile)
+            if self._pad_is_halted(sp_id, self.stockpile):
+                if self._stockpile_has_connected_plant():
+                    return "waiting_stockpile_full"
             return None
         if not is_ore:
             is_paf = (
@@ -2168,9 +2195,9 @@ class MineSim:
                 and self._resolve_paf_route() is not None
                 and self.block_model.is_paf_at(cx, cy, cz)
             )
-            if is_paf and self.paf_dump is not None and self.paf_dump.capacity_state() == "full":
+            if is_paf and self.paf_dump is not None and self._pad_is_halted(self._dump_id_for(self.paf_dump), self.paf_dump):
                 return "waiting_dump_full"
-            if not is_paf and waste_dump is not None and waste_dump.capacity_state() == "full":
+            if not is_paf and waste_dump is not None and self._pad_is_halted(self._dump_id_for(waste_dump), waste_dump):
                 return "waiting_dump_full"
         return None
 
@@ -2283,13 +2310,16 @@ class MineSim:
                     "fix": "Add Evaporation/Contact Pond + Pump Station to draw down TSF pond level.",
                 })
 
-        # 3. Phase 10.1 Dump & Ore Stockpile Capacity Backpressure
+        # 3. Phase 10.1 Dump & Ore Stockpile Capacity Backpressure (with clean hysteresis)
         thr = self._feedback_cfg("stockpile_throttle_pct", 0.80)
+        resume_pct = max(0.80, min(0.995, self._feedback_cfg("stockpile_resume_pct", 0.96)))
         for did, d in sorted(self.mine_layout.dumps.items()):
             if d.kind == "topsoil":
                 continue
-            st = d.capacity_state(thr)
-            pct = round(min(100.0, d.fill_pct * 100.0), 1)
+            halted = self._pad_is_halted(did, d)
+            st = "full" if halted else d.capacity_state(thr)
+            raw_pct = min(100.0, d.fill_pct * 100.0)
+            disp_pct = min(99.5, raw_pct) if st == "high" else raw_pct
             label = (
                 f"Ore Stockpile {did}" if d.kind == "ore"
                 else (f"PAF Dump {did}" if d.waste_class == "paf" else f"Waste Dump {did}")
@@ -2300,7 +2330,10 @@ class MineSim:
                     "severity": "halt",
                     "source": label,
                     "target": "Pit Excavators",
-                    "message": f"{label} is 100% full ({d.placed_tonnes:,.0f} t) — excavation of this stream is halted.",
+                    "message": (
+                        f"{label} full ({raw_pct:.1f}%, {d.placed_tonnes:,.0f} t) — "
+                        f"excavation held until reclaimed below {resume_pct * 100:.0f}%."
+                    ),
                     "fix": "Expand Processing Plant throughput or build another pad & haul road."
                     if d.kind == "ore" else "Build an additional dump pad & haul road.",
                 })
@@ -2311,9 +2344,9 @@ class MineSim:
                     "source": label,
                     "target": "Pit Excavators" if d.kind == "ore" else "Haulage",
                     "message": (
-                        f"{label} at {pct:.0f}% capacity — throttling pit excavators to 50% loading speed."
+                        f"{label} at {disp_pct:.1f}% capacity — throttling pit excavators to 50% loading speed."
                         if d.kind == "ore"
-                        else f"{label} at {pct:.0f}% capacity — approaching engineered lift limit."
+                        else f"{label} at {disp_pct:.1f}% capacity — approaching engineered lift limit."
                     ),
                     "fix": "Expand Plant (+2k t/d) or add a second Ore Stockpile."
                     if d.kind == "ore" else "Plan an additional waste dump pad.",
@@ -3027,7 +3060,7 @@ class MineSim:
                 r_x1, r_y1, hdg = route.point_at(0.0)
             elif tr.state == "queue":
                 queue_rank += 1
-                back_s = min(L * 0.55, queue_rank * 13.0)
+                back_s = min(L * 0.72, max(12.0, queue_rank * 16.0))
                 tx, ty, hdg = route.point_at(back_s)
                 hdg += math.pi
             elif tr.state == "haul":

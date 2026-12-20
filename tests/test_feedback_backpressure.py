@@ -80,3 +80,37 @@ def test_stockpile_throttle_and_plant_coupled_hard_backpressure():
     mb = w.sim.mass_balance()
     assert mb["error_t"] == pytest.approx(0.0, abs=1e-5)
     assert mb["pit_volume_error_m3"] == pytest.approx(0.0, abs=1e-5)
+
+
+def test_stockpile_backpressure_hysteresis_prevents_flicker():
+    cfg = merged(load_config(), {"scenario": {"start": "bare"}})
+    w = World(cfg)
+    assert tools.propose_pit(w, x=155.0, y=150.0, width=80.0, length=80.0, depth=20.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_dump(w, x=350.0, y=240.0, width=100.0, length=100.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_stockpile(w, x=350.0, y=80.0, width=40.0, length=40.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    sp = w.layout.dumps[2]
+
+    # Hit 100% -> halted
+    rem_m3 = sp.design_capacity_m3 + 5.0
+    rem_t = rem_m3 / w.sim.swell * w.sim.density
+    sp.place(rem_m3, tonnes=rem_t, gold_g=rem_t * 2.0)
+    assert w.sim._pad_is_halted(2, sp) is True
+
+    # Small reclaim to ~98% stays halted (hysteresis holds until below 96%)
+    small_t = rem_t * 0.02
+    sp.reclaim(small_t, w.sim.density, w.sim.swell)
+    assert sp.fill_pct > 0.96
+    assert w.sim._pad_is_halted(2, sp) is True
+    alerts_mid = w.sim.feedback_alerts()
+    assert any(a["severity"] == "halt" and "Ore Stockpile 2" in a["source"] for a in alerts_mid)
+
+    # Larger reclaim below 96% releases halt back into soft throttle (never "100% throttle")
+    more_t = rem_t * 0.06
+    sp.reclaim(more_t, w.sim.density, w.sim.swell)
+    assert sp.fill_pct < 0.96
+    assert w.sim._pad_is_halted(2, sp) is False
+    alerts_rel = w.sim.feedback_alerts()
+    assert any(a["severity"] == "throttle" and "100%" not in a["message"] for a in alerts_rel)

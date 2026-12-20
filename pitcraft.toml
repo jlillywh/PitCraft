@@ -168,6 +168,7 @@ repose_deg = 37.0        # natural angle of repose for loose waste dumps & ore s
 [feedback]
 dump_max_lifts = 3               # default max engineered lifts for a waste/ore/PAF dump or stockpile
 stockpile_throttle_pct = 0.80    # fill fraction at which ore stockpile throttles pit ore loading
+stockpile_resume_pct = 0.96      # hysteresis fill fraction below which a 100%-halted pad resumes loading
 stockpile_throttle_factor = 0.50 # excavator loading speed multiplier when ore stockpile >= throttle pct
 pit_flood_depth_m = 1.0          # pit sump water depth (m) that halts bench excavation (bench_flooded)
 pit_resume_depth_m = 0.5         # pit sump water depth (m) below which excavation resumes after dewatering

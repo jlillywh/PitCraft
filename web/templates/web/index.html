@@ -409,6 +409,23 @@
       <button class="btn-collapse" type="button" data-collapse="stats" aria-expanded="true" title="Collapse or expand Dashboard">▾</button>
     </div>
     <div class="panel-body">
+      <div id="flow-pillars" aria-label="Material, Water, and Cashflow Live Summary">
+        <div class="fp-card fp-mat" title="Material Flow: Mined tonnage, ROM stockpile fill, and metal poured">
+          <div class="fp-title">Material</div>
+          <div id="fp-mat-main" class="fp-main">0 t</div>
+          <div id="fp-mat-sub" class="fp-sub">ROM 0% · 0 oz</div>
+        </div>
+        <div class="fp-card fp-wat" title="Water Balance: Pit sump, containment ponds, and TSF freeboard">
+          <div class="fp-title">Water</div>
+          <div id="fp-wat-main" class="fp-main">0 m³</div>
+          <div id="fp-wat-sub" class="fp-sub">TSF FB –</div>
+        </div>
+        <div class="fp-card fp-fin" title="Cost &amp; Cashflow: Live cash balance and net revenue/cost">
+          <div class="fp-title">Cashflow</div>
+          <div id="fp-fin-main" class="fp-main">$25.0M</div>
+          <div id="fp-fin-sub" class="fp-sub">Net $0</div>
+        </div>
+      </div>
       <details open id="sec-cashflow" class="stats-sec">
         <summary><span>Budget &amp; Cashflow</span><strong id="s-cash-summary" class="cash-summary">$25,000,000</strong></summary>
         <div id="finance-box">
@@ -459,8 +476,8 @@
           </div>
         </div>
       </details>
-      <details open class="stats-sec">
-        <summary>Mine Sequence</summary>
+      <details open id="sec-sequence" class="stats-sec">
+        <summary><span>Mine Sequence</span><span id="s-seq-badge" class="seq-badge">0/6</span></summary>
         <div id="readiness-box">
           <ul id="readiness-list">
             <li id="chk-seq-drill">1. Drill ≥ 4 holes (3D ore model)</li>
