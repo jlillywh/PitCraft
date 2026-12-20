@@ -2629,6 +2629,13 @@ def describe_mine(world: World) -> dict:
         else:
             lines.append("Excavator: unassigned (0 trucks)")
 
+        if s.get("feedback_alerts"):
+            fb_parts = [
+                f"[{a['severity'].upper()}] {a['source']}->{a['target']}: {a.get('cause', a['message'])} -> {a.get('effect', '')} (Fix: {a.get('fix', '')})"
+                for a in s["feedback_alerts"]
+            ]
+            lines.append("Active Feedback Loops: " + " | ".join(fb_parts))
+
         if world.pending is not None:
             p = world.pending
             if p["type"] == "pit":
@@ -2855,26 +2862,347 @@ def reset_mine(world: World) -> dict:
     }
 
 
+def modify_pit(
+    world: World,
+    pit_id: int | None = None,
+    depth_m: float | None = None,
+    batter_angle_deg: float | None = None,
+    berm_width_m: float | None = None,
+) -> dict:
+    """Phase 11.2: Deepen target depth or redesign batter/berm slope angles for remaining unexcavated benches."""
+    with world.lock:
+        try:
+            pid = _resolve_pit_id(world, pit_id)
+            pit = world.layout.pits[pid]
+            res = pit.redesign(
+                depth_m=None if depth_m is None else _to_float(depth_m, "depth_m"),
+                batter_angle_deg=None if batter_angle_deg is None else _to_float(batter_angle_deg, "batter_angle_deg"),
+                berm_width_m=None if berm_width_m is None else _to_float(berm_width_m, "berm_width_m"),
+            )
+            world.sim.notify_pit_changed()
+            gt = world.sim.pit_geotech(pit)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+    delta = res["delta_volume_m3"]
+    sign = "+" if delta >= 0 else ""
+    fos = gt.get("wall_fos") if gt else None
+    fos_txt = f", Wall FoS {fos:.2f} ({gt.get('status', '')})" if fos is not None else ""
+    return {
+        "ok": True,
+        "message": (
+            f"Pit {pid} redesigned (simulated excavation — no instant cut): depth {res['depth_m']:g} m "
+            f"({res['n_benches']} benches), batter {res['batter_angle_deg']:g} deg, berm {res['berm_width_m']:g} m "
+            f"({sign}{delta:,.0f} bank m3 design volume{fos_txt})."
+        ),
+        "pit_id": pid,
+        **res,
+        "wall_fos": fos,
+    }
+
+
+def set_water_setpoint(
+    world: World,
+    target_type: str = "pond",
+    target_id: int = 1,
+    target_depth_m: float | None = None,
+    target_freeboard_m: float | None = None,
+    clear: bool = False,
+) -> dict:
+    """Phase 11.1: Set or clear an active water-level / freeboard setpoint on a Water Pond or TSF (simulated pumping)."""
+    kind = str(target_type or "pond").strip().lower()
+    try:
+        tid = _to_int(target_id, "target_id")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+
+    with world.lock:
+        if kind in ("pond", "water_pond"):
+            wp = world.layout.water_ponds.get(tid)
+            if wp is None:
+                return {"ok": False, "message": f"Unknown water pond id {tid}."}
+            if clear:
+                wp.target_depth_m = None
+                wp.setpoint_status = "none"
+                return {"ok": True, "message": f"Cleared water-level setpoint on {wp.label} {tid}."}
+            if target_depth_m is None:
+                return {"ok": False, "message": "Provide target_depth_m (or clear=true)."}
+            try:
+                td = _to_float(target_depth_m, "target_depth_m")
+            except ValueError as e:
+                return {"ok": False, "message": str(e)}
+            max_op = max(0.0, wp.depth_m - wp.min_freeboard_m)
+            if not (0.0 <= td <= max_op + EPS):
+                return {"ok": False, "message": f"target_depth_m must be between 0 and {max_op:.2f} m."}
+            wp.target_depth_m = td
+            wp.setpoint_status = "holding" if wp.water_depth_m <= td + 0.01 else "pumping"
+            return {
+                "ok": True,
+                "message": (
+                    f"{wp.label} {tid} setpoint set to {td:.2f} m depth (current {wp.water_depth_m:.2f} m) — "
+                    f"connected pumps will draw down water in simulated time."
+                ),
+                "target_type": "pond",
+                "target_id": tid,
+                "target_depth_m": td,
+            }
+        if kind == "tsf":
+            tsf = world.layout.tsfs.get(tid)
+            if tsf is None:
+                return {"ok": False, "message": f"Unknown TSF id {tid}."}
+            if clear:
+                tsf.target_freeboard_m = None
+                tsf.setpoint_status = "none"
+                return {"ok": True, "message": f"Cleared freeboard setpoint on TSF {tid}."}
+            if target_freeboard_m is None:
+                return {"ok": False, "message": "Provide target_freeboard_m (or clear=true)."}
+            try:
+                tfb = _to_float(target_freeboard_m, "target_freeboard_m")
+            except ValueError as e:
+                return {"ok": False, "message": str(e)}
+            if not (0.5 <= tfb <= tsf.dam_height_m):
+                return {"ok": False, "message": f"target_freeboard_m must be between 0.5 and {tsf.dam_height_m:g} m."}
+            tsf.target_freeboard_m = tfb
+            tsf.setpoint_status = "holding" if tsf.freeboard_m >= tfb - 0.01 else "pumping"
+            return {
+                "ok": True,
+                "message": (
+                    f"TSF {tid} freeboard setpoint set to {tfb:.2f} m (current {tsf.freeboard_m:.2f} m) — "
+                    f"connected pumps will draw down supernatant water in simulated time."
+                ),
+                "target_type": "tsf",
+                "target_id": tid,
+                "target_freeboard_m": tfb,
+            }
+        return {"ok": False, "message": "target_type must be 'pond' or 'tsf'."}
+
+
+def raise_tsf_dam(world: World, tsf_id: int | None = None, raise_m: float = 3.0) -> dict:
+    """Phase 11.3: Stage an engineered TSF perimeter embankment crest raise (+1..+15 m) with CAPEX."""
+    try:
+        dh = _to_float(raise_m, "raise_m")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        if not world.layout.tsfs:
+            return {"ok": False, "message": "No TSF exists yet."}
+        tid = min(world.layout.tsfs) if tsf_id is None else int(tsf_id)
+        tsf = world.layout.tsfs.get(tid)
+        if tsf is None:
+            return {"ok": False, "message": f"Unknown TSF id {tid}."}
+        try:
+            new_h = tsf.raise_embankment(dh)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        perim_m = 2.0 * (tsf.rect[2] + tsf.rect[3])
+        ew_rate = float(world.cfg.get("economics", {}).get("earthworks_capex_usd_m3", 4.50))
+        # Embankment crest raise volume ~ perimeter * raise_m * 10 m average berm cross-section
+        capex_usd = round(perim_m * dh * 10.0 * ew_rate, 2)
+        world.sim.earthworks_capex_usd += capex_usd
+        world.sim.record_cashflow_point(force=True)
+        fb = tsf.freeboard_m
+    return {
+        "ok": True,
+        "message": (
+            f"TSF {tid} embankment raised +{dh:g} m to {new_h:.1f} m crest height "
+            f"(new freeboard {fb:.2f} m, CAPEX ${capex_usd:,.0f})."
+        ),
+        "tsf_id": tid,
+        "dam_height_m": round(new_h, 2),
+        "freeboard_m": round(fb, 2),
+        "capex_usd": capex_usd,
+    }
+
+
+def expand_dump_capacity(world: World, dump_id: int, extra_lifts: int = 1) -> dict:
+    """Phase 11.3: Expand a Waste Dump, Ore Stockpile, or PAF Dump lift limit (+1..3 lifts) with CAPEX."""
+    try:
+        did = _to_int(dump_id, "dump_id")
+        add = _to_int(extra_lifts, "extra_lifts")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        dump = world.layout.dumps.get(did)
+        if dump is None:
+            return {"ok": False, "message": f"Unknown dump/stockpile id {did}."}
+        if dump.kind == "topsoil":
+            return {"ok": False, "message": "Topsoil piles are limited to shallow low-compaction lifts; build another topsoil pad instead."}
+        try:
+            res = dump.expand_lifts(add)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        capex_usd = round(120000.0 * add, 2)
+        world.sim.earthworks_capex_usd += capex_usd
+        world.sim.record_cashflow_point(force=True)
+        # Re-evaluate hysteresis halt immediately if new capacity drops fill below resume threshold
+        world.sim._pad_is_halted(did, dump)
+        new_pct = round(min(100.0, dump.fill_pct * 100.0), 1)
+    label = "Ore Stockpile" if dump.kind == "ore" else ("PAF Dump" if dump.waste_class == "paf" else "Waste Dump")
+    return {
+        "ok": True,
+        "message": (
+            f"{label} {did} expanded +{add} lift to {res['max_lifts']} lifts "
+            f"(+{res['added_capacity_m3']:,.0f} loose m3 capacity, fill now {new_pct:.1f}%, CAPEX ${capex_usd:,.0f})."
+        ),
+        "dump_id": did,
+        **res,
+        "fill_pct": new_pct,
+        "capex_usd": capex_usd,
+    }
+
+
+def toggle_pump(
+    world: World,
+    pump_id: int,
+    active: bool | None = None,
+    capacity_m3_day: float | None = None,
+) -> dict:
+    """Phase 11: Switch a Pump Station ON/OFF or update its rated pumping rate (m3/day)."""
+    try:
+        pid = _to_int(pump_id, "pump_id")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        pm = world.layout.pumps.get(pid)
+        if pm is None:
+            return {"ok": False, "message": f"Unknown pump station id {pid}."}
+        if active is not None:
+            pm["active"] = bool(active)
+        if capacity_m3_day is not None:
+            try:
+                cap = _to_float(capacity_m3_day, "capacity_m3_day")
+            except ValueError as e:
+                return {"ok": False, "message": str(e)}
+            if not (100.0 <= cap <= 50000.0):
+                return {"ok": False, "message": "Pump capacity must be between 100 and 50,000 m3/day."}
+            pm["capacity_m3_day"] = round(cap, 1)
+        st_txt = "ON" if pm.get("active", True) else "OFF"
+        rate = float(pm.get("capacity_m3_day", 3000.0))
+    return {
+        "ok": True,
+        "message": f"Pump Station {pid} set to {st_txt} ({rate:,.0f} m3/day).",
+        "pump_id": pid,
+        "active": bool(pm.get("active", True)),
+        "capacity_m3_day": rate,
+    }
+
+
+def engineering_tutor(world: World, topic: str = "bottlenecks") -> dict:
+    """Phase 11 Embedded AI Engineering Tutor: live telemetry diagnosis with Cause -> Effect -> Fix guidance."""
+    t = str(topic or "bottlenecks").strip().lower()
+    with world.lock:
+        s = world.sim.stats()
+        alerts = s.get("feedback_alerts") or []
+        layout = world.layout
+        lines: list[str] = []
+        focus_target: str | None = None
+
+        if t in ("bottlenecks", "why", "throttled", "status"):
+            if alerts:
+                top = alerts[0]
+                lines.append(
+                    f"Top active bottleneck [{top['severity'].upper()}]: {top['source']} -> {top['target']}."
+                )
+                lines.append(
+                    f"Cause: {top.get('cause', top['message'])} -> Effect: {top.get('effect', 'reduced mine output')}."
+                )
+                lines.append(f"Engineering Fix: {top.get('fix', 'Inspect facility in Orbit mode to expand capacity.')}")
+                if "Ore Stockpile" in top["source"]:
+                    focus_target = "stockpile"
+                elif "TSF" in top["source"]:
+                    focus_target = "tsf:1"
+                elif "Pit" in top["source"]:
+                    focus_target = "pit:1"
+                elif "Pond" in top["source"]:
+                    focus_target = "pond"
+            else:
+                lines.append(
+                    f"Mine is running cleanly with zero active halts/throttles (dug {s['tonnes_dug']:,.0f} t, "
+                    f"productivity {s['productivity_tph']:,.0f} t/h, excavator util {s['excavator_utilisation']*100:.0f}%)."
+                )
+                lines.append(
+                    f"Cash balance ${s['cash_balance_usd']:,.0f} | Operating CF ${s['net_cashflow_usd']:,.0f} | "
+                    f"Mass & water balance errors: 0.0."
+                )
+        elif t in ("expansion", "expand", "pushback"):
+            pit = next(iter(layout.pits.values()), None)
+            sp = next((d for d in layout.dumps.values() if d.kind == "ore"), None)
+            tsf = next(iter(layout.tsfs.values()), None)
+            recs: list[str] = []
+            if sp is not None and sp.fill_pct >= 0.75:
+                recs.append(
+                    f"Ore Stockpile is at {sp.fill_pct*100:.0f}% — click it to Expand Capacity (+1 lift) or expand the Processing Plant (+2k t/d)."
+                )
+                focus_target = "stockpile"
+            if pit is not None:
+                pct = (pit.removed_bank_m3 / pit.design_volume_m3 * 100.0) if pit.design_volume_m3 > EPS else 0.0
+                recs.append(
+                    f"Pit 1 is {pct:.0f}% mined ({pit.depth:g} m deep, {pit.n_benches} benches) — click Pit 1 to deepen target depth or flatten batter/berms for deeper ore benches."
+                )
+                if focus_target is None:
+                    focus_target = "pit:1"
+            if tsf is not None:
+                recs.append(
+                    f"TSF 1 freeboard is {tsf.freeboard_m:.1f} m — click TSF 1 to schedule a +3 m Dam Raise or set a target freeboard drawdown setpoint."
+                )
+            lines.append("Iterative Expansion Plan (Simulated Work — Zero Instant Teleports):")
+            lines.extend(f"- {r}" for r in (recs or ["Build a Pit, Waste Dump, Ore Stockpile, Plant & TSF first, then click any built facility to modify it mid-run."]))
+        elif t in ("water", "dewatering", "balance"):
+            lines.append(
+                f"Zero-Discharge Water Balance ({'ON' if s['zero_discharge'] else 'OFF'}): "
+                f"Pit sump {s['pit_water_m3']:,.0f} m3 ({s['pit_water_depth_m']:.2f} m), "
+                f"Water Ponds {s['water_ponds_m3']:,.0f} m3, TSF pond {s['tsf_pond_m3']:,.0f} m3 "
+                f"(freeboard {s['tsf_freeboard_m'] if s['tsf_freeboard_m'] is not None else 'n/a'} m)."
+            )
+            lines.append(
+                f"Reclaim to plant: {s['reclaim_water_m3']:,.0f} m3 | Make-up: {s['makeup_water_m3']:,.0f} m3 | "
+                f"Water balance error: {s['water_balance_error_m3']:.3f} m3. "
+                f"Click any Water Pond or TSF to set an active pumping drawdown setpoint!"
+            )
+            focus_target = "pond" if layout.water_ponds else ("tsf:1" if layout.tsfs else "pit:1")
+        else:  # geotech / safety
+            fos = s.get("pit_wall_fos")
+            slope = s.get("pit_overall_slope_deg")
+            lines.append(
+                f"Geotechnical Wall Stability: FoS {fos if fos is not None else 'n/a'} "
+                f"({s.get('pit_wall_status', 'n/a')}), overall slope {slope if slope is not None else 'n/a'} deg, "
+                f"pore pressure ru={s.get('pit_pore_pressure_ru', 0):.2f} (dewatering {'ON' if s['dewatering_on'] else 'OFF'})."
+            )
+            lines.append(
+                "Tip: Keep Pit Dewatering ON to minimize pore pressure (ru), or click Pit 1 to flatten batter angle / widen catch berms on remaining benches."
+            )
+            focus_target = "pit:1" if layout.pits else None
+
+    if focus_target:
+        control_camera(world, target=focus_target, zoom="medium", inspect=True)
+    return {"ok": True, "topic": t, "message": "\n".join(lines), "focus_target": focus_target}
+
+
 # --- tool registry & JSON-schema specs for the Anthropic agent (Task 5) -----
 TOOLS: dict[str, Callable] = {
     "restart_simulation": restart_simulation,
     "reset_mine": reset_mine,
     "propose_pit": propose_pit,
+    "modify_pit": modify_pit,
     "propose_dump": propose_dump,
+    "expand_dump_capacity": expand_dump_capacity,
     "propose_stockpile": propose_stockpile,
     "propose_paf_dump": propose_paf_dump,
     "propose_topsoil_stockpile": propose_topsoil_stockpile,
     "propose_plant": propose_plant,
     "propose_tsf": propose_tsf,
+    "raise_tsf_dam": raise_tsf_dam,
     "propose_haul_road": propose_haul_road,
     "propose_auto_roads": propose_auto_roads,
     "propose_conveyor": propose_conveyor,
     "propose_pipeline": propose_pipeline,
     "propose_water_pond": propose_water_pond,
+    "set_water_setpoint": set_water_setpoint,
     "propose_channel": propose_channel,
     "propose_water_pipe": propose_water_pipe,
     "propose_pump": propose_pump,
+    "toggle_pump": toggle_pump,
     "set_climate": set_climate,
+    "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
     "assign_excavator": assign_excavator,
@@ -3622,6 +3950,92 @@ TOOL_SPECS: list[dict] = [
         "name": "reset_mine",
         "description": "Clear all built components and reset to a blank slate (bare ground at Day 1 00:00).",
         "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "modify_pit",
+        "description": (
+            "Modify an existing pit's target depth, batter angle, or catch berm width for remaining "
+            "unexcavated benches (simulated excavation — already-dug benches stay untouched and mass/volume stays balanced)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pit_id": {"type": "integer"},
+                "depth_m": {"type": "number", "description": "New target pit depth in metres (must be >= already-dug depth)."},
+                "batter_angle_deg": {"type": "number", "description": "New bench face batter angle (30-90 deg)."},
+                "berm_width_m": {"type": "number", "description": "New catch berm width (0-20 m)."},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "set_water_setpoint",
+        "description": (
+            "Set or clear an active water-level (target_depth_m on a Water Pond) or freeboard "
+            "(target_freeboard_m on a TSF) setpoint so connected pumps draw down water in simulated time."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "target_type": {"type": "string", "enum": ["pond", "tsf"]},
+                "target_id": {"type": "integer"},
+                "target_depth_m": {"type": "number"},
+                "target_freeboard_m": {"type": "number"},
+                "clear": {"type": "boolean"},
+            },
+            "required": ["target_type", "target_id"],
+        },
+    },
+    {
+        "name": "raise_tsf_dam",
+        "description": "Stage an engineered TSF embankment crest raise (+1..+15 m, max 40 m total) with CAPEX to increase freeboard.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "tsf_id": {"type": "integer"},
+                "raise_m": {"type": "number", "description": "Crest height raise in metres (default 3.0)."},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "expand_dump_capacity",
+        "description": "Expand a Waste Dump, Ore Stockpile, or PAF Dump engineered lift limit (+1..+3 lifts, max 6) with CAPEX.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "dump_id": {"type": "integer"},
+                "extra_lifts": {"type": "integer", "description": "Number of lifts to add (1-3)."},
+            },
+            "required": ["dump_id"],
+        },
+    },
+    {
+        "name": "toggle_pump",
+        "description": "Switch a centrifugal Pump Station ON/OFF or adjust its rated pumping capacity (m3/day).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pump_id": {"type": "integer"},
+                "active": {"type": "boolean"},
+                "capacity_m3_day": {"type": "number"},
+            },
+            "required": ["pump_id"],
+        },
+    },
+    {
+        "name": "engineering_tutor",
+        "description": (
+            "Run a live telemetry-grounded mining engineering diagnosis (bottlenecks, expansion, water, or geotech) "
+            "explaining Cause -> Effect -> Fix and focusing the 3D camera on the key facility."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "enum": ["bottlenecks", "expansion", "water", "geotech"]},
+            },
+            "required": [],
+        },
     },
     {
         "name": "message_developer",

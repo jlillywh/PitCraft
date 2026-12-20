@@ -4002,6 +4002,9 @@ function describeComponent(hit) {
     rows.push(['Tailings Solids', `${fmt(it.solids_t ?? s.tsf_solids_t ?? 0)} t`]);
     rows.push(['Supernatant Pond', `${fmt(it.pond_m3 ?? s.tsf_pond_m3 ?? 0)} m³`]);
     rows.push(['Freeboard', `${fmt(it.freeboard_m ?? s.tsf_freeboard_m ?? 0, 2)} m`]);
+    if (it.target_freeboard_m != null) {
+      rows.push(['Setpoint FB', `${Number(it.target_freeboard_m).toFixed(2)} m (${it.setpoint_status || 'active'})`]);
+    }
     const evapMm = Number(s.evaporation_mm_day ?? 0);
     const rainMm = Number(s.rainfall_mm_day ?? 0);
     rows.push(['Climate Net', `Rain ${rainMm} / Evap ${evapMm} mm/d`]);
@@ -4011,6 +4014,9 @@ function describeComponent(hit) {
     rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m · Depth ${Number(it.depth_m ?? 4).toFixed(1)} m`]);
     rows.push(['Stored Volume', `${fmt(it.volume_m3 ?? 0)} / ${fmt(it.usable_capacity_m3 ?? 0)} m³ (${fmt(it.fill_pct ?? 0, 1)}%)`]);
     rows.push(['Water Depth / FB', `${Number(it.water_depth_m ?? 0).toFixed(2)} m · Freeboard ${Number(it.freeboard_m ?? 0).toFixed(2)} m`]);
+    if (it.target_depth_m != null) {
+      rows.push(['Setpoint Depth', `${Number(it.target_depth_m).toFixed(2)} m (${it.setpoint_status || 'active'})`]);
+    }
     rows.push(['Role', it.kind === 'evap_pond' ? 'Enhanced evaporation (1.35× pan rate)' : (it.kind === 'sediment_pond' ? 'TSS settling & mill reclaim' : 'Contact water storage & mill reclaim')]);
   } else if (hit.type === 'channel') {
     title = `${it.kind === 'diversion' ? 'Diversion Channel' : 'Drainage Channel'} ${it.id}`;
@@ -4065,12 +4071,156 @@ function describeComponent(hit) {
   return { title, rows };
 }
 
+let lastInspActionKey = '';
+
+function renderInspectorActions(hit, pinned) {
+  const box = $('insp-actions');
+  if (!box) return;
+  if (!hit || !pinned) {
+    box.hidden = true;
+    box.innerHTML = '';
+    lastInspActionKey = '';
+    return;
+  }
+  const key = `${hit.type}:${hit.id}`;
+  if (key === lastInspActionKey && box.contains(document.activeElement)) return;
+  if (key === lastInspActionKey && !box.hidden) return;
+  lastInspActionKey = key;
+
+  const it = hit.item;
+  if (hit.type === 'pit') {
+    const dep = Math.round(Number(it.depth ?? 25));
+    const bat = Math.round(Number(it.batter_angle_deg ?? 70));
+    const brm = Number(it.berm_width_m ?? 4);
+    box.innerHTML = `
+      <div class="insp-edit-title">Modify Pit Design (Simulated Excavation)</div>
+      <div class="insp-edit-grid">
+        <label>Depth (m)<input id="ed-pit-depth" type="number" min="5" max="100" step="5" value="${dep}"></label>
+        <label>Batter (°)<input id="ed-pit-batter" type="number" min="35" max="85" step="2" value="${bat}"></label>
+        <label>Berm (m)<input id="ed-pit-berm" type="number" min="0" max="15" step="1" value="${brm}"></label>
+      </div>
+      <button id="btn-ed-pit-apply" type="button" class="insp-edit-btn">Apply Pit Redesign</button>
+    `;
+    box.hidden = false;
+    $('btn-ed-pit-apply')?.addEventListener('click', async () => {
+      await callTool('modify_pit', {
+        pit_id: hit.id,
+        depth_m: Number($('ed-pit-depth').value),
+        batter_angle_deg: Number($('ed-pit-batter').value),
+        berm_width_m: Number($('ed-pit-berm').value),
+      });
+      lastInspActionKey = '';
+    });
+  } else if (hit.type === 'dump' && it.kind !== 'topsoil') {
+    const lifts = Number(it.max_lifts ?? 3);
+    box.innerHTML = `
+      <div class="insp-edit-title">Expand Pad Storage (Current: ${lifts} lifts)</div>
+      <div class="insp-edit-row">
+        <button id="btn-ed-dump-lift" type="button" class="insp-edit-btn">+1 Lift Capacity ($120k CAPEX)</button>
+      </div>
+    `;
+    box.hidden = false;
+    $('btn-ed-dump-lift')?.addEventListener('click', async () => {
+      await callTool('expand_dump_capacity', { dump_id: hit.id, extra_lifts: 1 });
+      lastInspActionKey = '';
+    });
+  } else if (hit.type === 'tsf') {
+    const curFb = Number(it.target_freeboard_m ?? Math.max(2.0, Number(it.freeboard_m ?? 4.0))).toFixed(1);
+    box.innerHTML = `
+      <div class="insp-edit-title">TSF Dam Raise &amp; Freeboard Setpoint</div>
+      <div class="insp-edit-row">
+        <button id="btn-ed-tsf-raise" type="button" class="insp-edit-btn">+3 m Dam Raise</button>
+      </div>
+      <div class="insp-edit-row">
+        <label>Target Freeboard (m)<input id="ed-tsf-fb" type="number" min="1" max="35" step="0.5" value="${curFb}"></label>
+        <button id="btn-ed-tsf-sp" type="button" class="insp-edit-btn">Set</button>
+        <button id="btn-ed-tsf-clr" type="button" class="insp-edit-btn secondary">Clear</button>
+      </div>
+    `;
+    box.hidden = false;
+    $('btn-ed-tsf-raise')?.addEventListener('click', async () => {
+      await callTool('raise_tsf_dam', { tsf_id: hit.id, raise_m: 3.0 });
+      lastInspActionKey = '';
+    });
+    $('btn-ed-tsf-sp')?.addEventListener('click', async () => {
+      await callTool('set_water_setpoint', { target_type: 'tsf', target_id: hit.id, target_freeboard_m: Number($('ed-tsf-fb').value) });
+      lastInspActionKey = '';
+    });
+    $('btn-ed-tsf-clr')?.addEventListener('click', async () => {
+      await callTool('set_water_setpoint', { target_type: 'tsf', target_id: hit.id, clear: true });
+      lastInspActionKey = '';
+    });
+  } else if (hit.type === 'water_pond') {
+    const curTd = Number(it.target_depth_m ?? Math.max(0.5, Number(it.water_depth_m ?? 1.0) - 0.5)).toFixed(1);
+    box.innerHTML = `
+      <div class="insp-edit-title">Active Pond Drawdown Setpoint (Simulated Pumping)</div>
+      <div class="insp-edit-row">
+        <label>Target Depth (m)<input id="ed-pond-td" type="number" min="0" max="20" step="0.2" value="${curTd}"></label>
+        <button id="btn-ed-pond-sp" type="button" class="insp-edit-btn">Set</button>
+        <button id="btn-ed-pond-clr" type="button" class="insp-edit-btn secondary">Clear</button>
+      </div>
+    `;
+    box.hidden = false;
+    $('btn-ed-pond-sp')?.addEventListener('click', async () => {
+      await callTool('set_water_setpoint', { target_type: 'pond', target_id: hit.id, target_depth_m: Number($('ed-pond-td').value) });
+      lastInspActionKey = '';
+    });
+    $('btn-ed-pond-clr')?.addEventListener('click', async () => {
+      await callTool('set_water_setpoint', { target_type: 'pond', target_id: hit.id, clear: true });
+      lastInspActionKey = '';
+    });
+  } else if (hit.type === 'plant') {
+    const tpd = Math.round(Number(it.throughput_tpd ?? 4000));
+    box.innerHTML = `
+      <div class="insp-edit-title">Plant Throughput &amp; Expansion</div>
+      <div class="insp-edit-row">
+        <label>Rate (t/day)<input id="ed-pl-tpd" type="number" min="200" max="50000" step="500" value="${tpd}"></label>
+        <button id="btn-ed-pl-rate" type="button" class="insp-edit-btn">Set</button>
+        <button id="btn-ed-pl-exp" type="button" class="insp-edit-btn">+2k t/d</button>
+      </div>
+    `;
+    box.hidden = false;
+    $('btn-ed-pl-rate')?.addEventListener('click', async () => {
+      await callTool('set_plant_rate', { plant_id: hit.id, throughput_tpd: Number($('ed-pl-tpd').value) });
+      lastInspActionKey = '';
+    });
+    $('btn-ed-pl-exp')?.addEventListener('click', async () => {
+      await callTool('buy_upgrade', { kind: 'plant_expand' });
+      lastInspActionKey = '';
+    });
+  } else if (hit.type === 'pump') {
+    const cap = Math.round(Number(it.capacity_m3_day ?? 3000));
+    const isOn = it.active !== false;
+    box.innerHTML = `
+      <div class="insp-edit-title">Pump Station Control (${isOn ? 'RUNNING' : 'OFF'})</div>
+      <div class="insp-edit-row">
+        <label>Flow (m³/day)<input id="ed-pm-cap" type="number" min="100" max="50000" step="500" value="${cap}"></label>
+        <button id="btn-ed-pm-apply" type="button" class="insp-edit-btn">Set</button>
+        <button id="btn-ed-pm-tog" type="button" class="insp-edit-btn secondary">${isOn ? 'Turn OFF' : 'Turn ON'}</button>
+      </div>
+    `;
+    box.hidden = false;
+    $('btn-ed-pm-apply')?.addEventListener('click', async () => {
+      await callTool('toggle_pump', { pump_id: hit.id, capacity_m3_day: Number($('ed-pm-cap').value) });
+      lastInspActionKey = '';
+    });
+    $('btn-ed-pm-tog')?.addEventListener('click', async () => {
+      await callTool('toggle_pump', { pump_id: hit.id, active: !isOn });
+      lastInspActionKey = '';
+    });
+  } else {
+    box.hidden = true;
+    box.innerHTML = '';
+  }
+}
+
 function renderInspector(hit, pinned = false) {
   const card = $('map-inspector');
   if (!card) return;
   if (!hit) {
     card.hidden = true;
     card.classList.remove('pinned');
+    renderInspectorActions(null, false);
     return;
   }
   const info = describeComponent(hit);
@@ -4083,6 +4233,7 @@ function renderInspector(hit, pinned = false) {
   }
   card.classList.toggle('pinned', pinned);
   card.hidden = false;
+  renderInspectorActions(hit, pinned);
 }
 
 function refreshPinnedInspector() {
@@ -4714,6 +4865,20 @@ $('cmd-form').addEventListener('submit', (e) => {
   if (text) say(text);
   $('cmd').value = '';
 });
+for (const chip of document.querySelectorAll('.tutor-chip')) {
+  chip.addEventListener('click', async () => {
+    const topic = chip.dataset.tutor || 'bottlenecks';
+    const labelTxt = chip.textContent?.trim() || topic;
+    log(`> [AI Tutor] ${labelTxt}`, 'you');
+    try {
+      const r = await post('/api/tool', { name: 'engineering_tutor', args: { topic } });
+      if (r && (r.reply || r.message)) log(r.reply || r.message, 'agent');
+      await pollNow();
+    } catch (e) {
+      log(`Tutor error: ${e.message}`);
+    }
+  });
+}
 function highlightSequenceButton(btnId) {
   const el = $(btnId);
   if (!el) return;

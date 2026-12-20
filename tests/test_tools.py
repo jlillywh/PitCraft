@@ -331,6 +331,12 @@ def test_tool_specs_match_callable_tools():
         "set_deposit",
         "set_display",
         "control_camera",
+        "modify_pit",
+        "set_water_setpoint",
+        "raise_tsf_dam",
+        "expand_dump_capacity",
+        "toggle_pump",
+        "engineering_tutor",
         "message_developer",
     }
     spec_names = [s["name"] for s in tools.TOOL_SPECS]

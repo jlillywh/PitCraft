@@ -76,6 +76,9 @@ class WaterPond:
         self.cells = cells
         self.base_elevation_m = float(terrain.flat[cells].mean())
         self.volume_m3 = 0.0
+        # Phase 11.1: Active operator water-level setpoint (simulated pumping drawdown)
+        self.target_depth_m: float | None = None
+        self.setpoint_status: str = "none"  # "none" | "holding" | "pumping" | "blocked"
 
     @property
     def spec(self) -> dict:
@@ -136,6 +139,8 @@ class WaterPond:
             "freeboard_m": round(self.freeboard_m, 2),
             "fill_pct": round(self.fill_pct, 1),
             "evap_factor": float(self.spec["evap_factor"]),
+            "target_depth_m": None if self.target_depth_m is None else round(self.target_depth_m, 2),
+            "setpoint_status": self.setpoint_status,
         }
 
 
@@ -169,6 +174,21 @@ class TailingsFacility:
         self.solids_t = 0.0
         self.beach_volume_m3 = 0.0
         self.pond_volume_m3 = 0.0
+        # Phase 11.1: Active operator freeboard setpoint & Phase 11.3 embankment raises
+        self.target_freeboard_m: float | None = None
+        self.setpoint_status: str = "none"  # "none" | "holding" | "pumping" | "blocked"
+        self.raises_count: int = 0
+
+    def raise_embankment(self, raise_m: float) -> float:
+        """Raise perimeter dam crest height by ``raise_m`` (1..15 m, max total 40 m)."""
+        dh = float(raise_m)
+        if not (1.0 <= dh <= 15.0):
+            raise ValueError("TSF embankment raise must be between 1 and 15 m.")
+        if self.dam_height_m + dh > 40.0 + EPS:
+            raise ValueError(f"TSF dam height cannot exceed 40 m (current {self.dam_height_m:.1f} m).")
+        self.dam_height_m += dh
+        self.raises_count += 1
+        return self.dam_height_m
 
     @property
     def area_m2(self) -> float:
@@ -232,6 +252,9 @@ class TailingsFacility:
             "pond_depth_m": round(self.pond_depth_m, 2),
             "pond_elevation_m": round(self.pond_elevation_m, 2),
             "freeboard_m": round(self.freeboard_m, 2),
+            "target_freeboard_m": None if self.target_freeboard_m is None else round(self.target_freeboard_m, 2),
+            "setpoint_status": self.setpoint_status,
+            "raises_count": int(self.raises_count),
         }
 
 

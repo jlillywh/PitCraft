@@ -756,7 +756,8 @@ class MineSim:
                 self.water.channel_flow_m3 += moved
                 ch["last_flow_m3_day"] = round(float(ch["last_flow_m3_day"]) + moved / dt_days, 1)
 
-        # 6. Pressurized Water Pipes & Pump Stations
+        # 6. Pressurized Water Pipes & Pump Stations (respects Phase 11.1 operator water-level setpoints!)
+        pumped_from_node: dict[str, float] = {}
         for pipe_id, wp in sorted(self.mine_layout.water_pipes.items()):
             src, dst = wp.get("source"), wp.get("dest")
             if not src or not dst:
@@ -773,15 +774,87 @@ class MineSim:
                 rate_m3_day = float(wp.get("capacity_m3_day", self.default_pump_m3_day)) * 0.35
             if rate_m3_day <= EPS:
                 continue
-            moved = self._water_node_transfer(src, dst, rate_m3_day * dt_days)
+            want_move = rate_m3_day * dt_days
+            # Respect operator water-level setpoint on source pond or TSF
+            sk, sid_s = src.split(":", 1) if ":" in src else ("", "")
+            sid_i = int(sid_s) if sid_s.isdigit() else -1
+            if sk == "pond" and sid_i in self.mine_layout.water_ponds:
+                src_p = self.mine_layout.water_ponds[sid_i]
+                if src_p.target_depth_m is not None:
+                    excess = max(0.0, (src_p.water_depth_m - src_p.target_depth_m) * src_p.area_m2)
+                    want_move = min(want_move, excess)
+            elif sk == "tsf" and sid_i in self.mine_layout.tsfs:
+                src_t = self.mine_layout.tsfs[sid_i]
+                if src_t.target_freeboard_m is not None:
+                    excess = max(0.0, min(src_t.pond_volume_m3, (src_t.target_freeboard_m - src_t.freeboard_m) * src_t.area_m2))
+                    want_move = min(want_move, excess)
+            if want_move <= EPS:
+                continue
+            moved = self._water_node_transfer(src, dst, want_move)
             if moved > EPS:
                 self.water.pump_transfer_m3 += moved
+                pumped_from_node[src] = pumped_from_node.get(src, 0.0) + moved
                 flow_day = moved / dt_days
                 wp["last_flow_m3_day"] = round(flow_day, 1)
                 if attached_pumps:
                     per_p = flow_day / len(attached_pumps)
                     for pm in attached_pumps:
                         pm["last_flow_m3_day"] = round(float(pm["last_flow_m3_day"]) + per_p, 1)
+
+        # 6b. Phase 11.1 Active Water-Level Setpoint Status & Permitted Discharge Drawdown
+        for pid_wp, wp_pond in sorted(self.mine_layout.water_ponds.items()):
+            if wp_pond.target_depth_m is None:
+                wp_pond.setpoint_status = "none"
+                continue
+            key = f"pond:{pid_wp}"
+            excess = max(0.0, (wp_pond.water_depth_m - wp_pond.target_depth_m) * wp_pond.area_m2)
+            moved_out = pumped_from_node.get(key, 0.0)
+            if excess > EPS and not self.zero_discharge:
+                p_pumps = [pm for pm in self.mine_layout.pumps.values() if pm.get("active", True) and pm.get("node") == key]
+                if p_pumps:
+                    cap_m3 = sum(float(pm.get("capacity_m3_day", self.default_pump_m3_day)) for pm in p_pumps) * dt_days
+                    dis = min(excess, cap_m3)
+                    if dis > EPS:
+                        wp_pond.volume_m3 -= dis
+                        self.water.river_discharge_m3 += dis
+                        moved_out += dis
+                        excess -= dis
+                        per_p = (dis / dt_days) / len(p_pumps)
+                        for pm in p_pumps:
+                            pm["last_flow_m3_day"] = round(float(pm["last_flow_m3_day"]) + per_p, 1)
+            if excess <= 1.0:
+                wp_pond.setpoint_status = "holding"
+            elif moved_out > EPS:
+                wp_pond.setpoint_status = "pumping"
+            else:
+                wp_pond.setpoint_status = "blocked"
+
+        for tid, tsf in sorted(self.mine_layout.tsfs.items()):
+            if tsf.target_freeboard_m is None:
+                tsf.setpoint_status = "none"
+                continue
+            key = f"tsf:{tid}"
+            excess = max(0.0, min(tsf.pond_volume_m3, (tsf.target_freeboard_m - tsf.freeboard_m) * tsf.area_m2))
+            moved_out = pumped_from_node.get(key, 0.0)
+            if excess > EPS and not self.zero_discharge:
+                t_pumps = [pm for pm in self.mine_layout.pumps.values() if pm.get("active", True) and pm.get("node") == key]
+                if t_pumps:
+                    cap_m3 = sum(float(pm.get("capacity_m3_day", self.default_pump_m3_day)) for pm in t_pumps) * dt_days
+                    dis = min(excess, cap_m3)
+                    if dis > EPS:
+                        tsf.pond_volume_m3 -= dis
+                        self.water.river_discharge_m3 += dis
+                        moved_out += dis
+                        excess -= dis
+                        per_p = (dis / dt_days) / len(t_pumps)
+                        for pm in t_pumps:
+                            pm["last_flow_m3_day"] = round(float(pm["last_flow_m3_day"]) + per_p, 1)
+            if excess <= 1.0:
+                tsf.setpoint_status = "holding"
+            elif moved_out > EPS:
+                tsf.setpoint_status = "pumping"
+            else:
+                tsf.setpoint_status = "blocked"
 
         # 7. Automatic pit sump dewatering (when dewatering is ON)
         if self.dewatering_on and self.water.pit_water_m3 > EPS:
@@ -1067,6 +1140,14 @@ class MineSim:
         if not self._blast_event.triggered:
             self._blast_event.succeed()
         self._blast_event = self.env.event()
+
+    def notify_pit_changed(self) -> None:
+        """Wake waiting/parked equipment after a mid-run Phase 11 pit redesign."""
+        self._notify_blast()
+        if self.pit is not None and not self.pit.complete:
+            for t in self.trucks:
+                if t.state == "parked" and not t.retire:
+                    self.env.process(self._truck_cycle(t))
 
     def _record_blast(self, volume_m3: float) -> tuple[float, float]:
         kg = volume_m3 * self.density * self.powder_factor
@@ -2274,6 +2355,26 @@ class MineSim:
             self._pit_flooded = False
         return self._pit_flooded
 
+    def pit_geotech(self, pit: Pit | None) -> dict | None:
+        if pit is None:
+            return None
+        pd = self.cfg.get("pit_design", {})
+        return evaluate_pit_stability(
+            depth_m=pit.depth,
+            bench_height_m=pit.bench_height,
+            batter_angle_deg=pit.batter_angle_deg,
+            berm_width_m=pit.berm_width_m,
+            density_t_m3=self.density,
+            overburden_depth_m=self.block_model.overburden_depth_m,
+            oxide_depth_m=self.block_model.oxide_depth_m,
+            transition_depth_m=self.block_model.transition_depth_m,
+            dewatering_on=self.dewatering_on,
+            pit_water_m3=getattr(self.water, "pit_water_m3", 0.0),
+            pit_area_m2=float(pit.rect[2] * pit.rect[3]),
+            min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
+            critical_fos=float(pd.get("critical_fos", 1.10)),
+        )
+
     def _pit_wall_stability_hold(self, pit: Pit | None) -> dict | None:
         """Return geotechnical dict if an engineered benched pit's wall FoS drops below critical_fos."""
         if pit is None or pit.batter_angle_deg >= 89.5:
@@ -2370,6 +2471,30 @@ class MineSim:
                     "effect": "Plant slurry throughput throttled to 50%",
                     "message": f"TSF {tid} freeboard low ({fb:.2f} m < {fb_thr:.1f} m) — plant slurry throughput throttled to 50%.",
                     "fix": "Add Evaporation/Contact Pond + Pump Station to draw down TSF pond level.",
+                })
+            if tsf.setpoint_status == "blocked" and tsf.target_freeboard_m is not None:
+                alerts.append({
+                    "id": f"tsf_setpoint_blocked_{tid}",
+                    "severity": "throttle",
+                    "source": f"TSF {tid} Setpoint",
+                    "target": "Water Conveyance",
+                    "cause": f"TSF {tid} freeboard {fb:.2f} m below target {tsf.target_freeboard_m:.1f} m",
+                    "effect": "Cannot draw down TSF — no active downstream pipe/pump or receiving storage",
+                    "message": f"TSF {tid} drawdown setpoint ({tsf.target_freeboard_m:.1f} m FB) blocked: no downstream Water Pipe + Pump or receiving pond capacity.",
+                    "fix": "Build a Water Pipe + Pump Station from TSF to an Evaporation/Contact Pond, or raise TSF dam.",
+                })
+
+        for wpid, wp_pond in sorted(self.mine_layout.water_ponds.items()):
+            if wp_pond.setpoint_status == "blocked" and wp_pond.target_depth_m is not None:
+                alerts.append({
+                    "id": f"pond_setpoint_blocked_{wpid}",
+                    "severity": "throttle",
+                    "source": f"{wp_pond.label} {wpid}",
+                    "target": "Water Conveyance",
+                    "cause": f"Pond depth {wp_pond.water_depth_m:.2f} m > target {wp_pond.target_depth_m:.2f} m",
+                    "effect": "Drawdown blocked — no active outgoing pipe/pump or downstream space",
+                    "message": f"{wp_pond.label} {wpid} cannot pump down to {wp_pond.target_depth_m:.2f} m (no outgoing pipe/pump or receiving capacity).",
+                    "fix": "Connect an outgoing Water Pipe + Pump Station to another Pond/TSF, or disable Zero-Discharge.",
                 })
 
         # 3. Phase 10.1 Dump & Ore Stockpile Capacity Backpressure (with clean hysteresis)

@@ -471,3 +471,93 @@ body.hide-dh-labels .label-ore { display: none !important; }
   background: rgba(52, 211, 153, 0.18);
   color: #6ee7b7;
 }
+
+/* Phase 11 Select-to-Edit Inspector Drawer & AI Tutor Prompt Chips */
+#insp-actions {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+}
+#insp-actions[hidden] { display: none; }
+.insp-edit-title {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  color: #7dd3fc;
+  font-weight: 700;
+}
+.insp-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.insp-edit-grid label,
+.insp-edit-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.insp-edit-grid input,
+.insp-edit-row input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 2px 5px;
+  font-size: 11px;
+}
+.insp-edit-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+}
+.insp-edit-row label { flex: 1; }
+.insp-edit-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #1d4e66;
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  cursor: pointer;
+}
+.insp-edit-btn:hover { background: #236280; }
+.insp-edit-btn.secondary {
+  background: rgba(51, 65, 85, 0.75);
+  border-color: #64748b;
+  color: #e2e8f0;
+}
+#tutor-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+  padding: 3px 2px 2px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.tutor-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #7dd3fc;
+  margin-right: 2px;
+}
+.tutor-chip {
+  padding: 2px 7px;
+  font-size: 10.5px;
+  border-radius: 999px;
+  background: rgba(14, 116, 144, 0.24);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+  cursor: pointer;
+}
+.tutor-chip:hover {
+  background: rgba(14, 116, 144, 0.48);
+  color: #fff;
+}

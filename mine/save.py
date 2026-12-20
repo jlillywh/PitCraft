@@ -116,6 +116,7 @@ def _serialize_world(world: World, name: str) -> dict:
                 "placed_cu_t": float(d.placed_cu_t),
                 "placed_fe_t": float(d.placed_fe_t),
                 "placed_paf_t": float(d.placed_paf_t),
+                "max_lifts": int(d.max_lifts),
                 "placed_domains": {k: float(v) for k, v in d.placed_domains.items()},
             }
             for did, d in sorted(layout.dumps.items())
@@ -157,6 +158,8 @@ def _serialize_world(world: World, name: str) -> dict:
                 "solids_t": float(tsf.solids_t),
                 "beach_volume_m3": float(tsf.beach_volume_m3),
                 "pond_volume_m3": float(tsf.pond_volume_m3),
+                "target_freeboard_m": tsf.target_freeboard_m,
+                "raises_count": int(tsf.raises_count),
             }
             for tid, tsf in sorted(layout.tsfs.items())
         ]
@@ -233,6 +236,7 @@ def _serialize_world(world: World, name: str) -> dict:
                         "min_freeboard_m": float(wp.min_freeboard_m),
                         "base_elevation_m": float(wp.base_elevation_m),
                         "volume_m3": float(wp.volume_m3),
+                        "target_depth_m": wp.target_depth_m,
                     }
                     for wpid, wp in sorted(layout.water_ponds.items())
                 ],
@@ -432,6 +436,8 @@ def _restore_world(world: World, data: dict) -> None:
             dump.placed_cu_t = float(dd.get("placed_cu_t", 0.0))
             dump.placed_fe_t = float(dd.get("placed_fe_t", 0.0))
             dump.placed_paf_t = float(dd.get("placed_paf_t", 0.0))
+            if "max_lifts" in dd:
+                dump.max_lifts = int(dd["max_lifts"])
             if "placed_domains" in dd:
                 dump.placed_domains = {k: float(v) for k, v in dd["placed_domains"].items()}
             layout.add_dump(dump, tip_point=tp, dump_id=int(dd["id"]))
@@ -471,6 +477,8 @@ def _restore_world(world: World, data: dict) -> None:
             tsf.solids_t = float(td_tsf["solids_t"])
             tsf.beach_volume_m3 = float(td_tsf["beach_volume_m3"])
             tsf.pond_volume_m3 = float(td_tsf["pond_volume_m3"])
+            tsf.target_freeboard_m = td_tsf.get("target_freeboard_m")
+            tsf.raises_count = int(td_tsf.get("raises_count", 0))
             layout.add_tsf(tsf, tsf_id=int(td_tsf["id"]))
 
         for wpd in ld.get("water_ponds", []):
@@ -483,6 +491,7 @@ def _restore_world(world: World, data: dict) -> None:
             )
             wp.base_elevation_m = float(wpd["base_elevation_m"])
             wp.volume_m3 = float(wpd["volume_m3"])
+            wp.target_depth_m = wpd.get("target_depth_m")
             layout.add_water_pond(wp, pond_id=int(wpd["id"]))
         for cvd in ld.get("conveyors", []):
             layout.add_conveyor(

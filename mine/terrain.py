@@ -444,6 +444,120 @@ class Pit:
             return
         self._build_benches(start_xy)
 
+    def redesign(
+        self,
+        *,
+        depth_m: float | None = None,
+        batter_angle_deg: float | None = None,
+        berm_width_m: float | None = None,
+    ) -> dict:
+        """Modify target depth, batter angle, or catch berm width for remaining unexcavated benches.
+
+        Already-excavated and active benches remain untouched in place so excavation progresses
+        realistically over simulated time with exact 0.0 m3 pit volume balance closure.
+        """
+        new_depth = float(self.depth if depth_m is None else depth_m)
+        new_batter = float(self.batter_angle_deg if batter_angle_deg is None else batter_angle_deg)
+        new_berm = float(self.berm_width_m if berm_width_m is None else berm_width_m)
+
+        if not (self.bench_height <= new_depth <= 100.0):
+            raise ValueError(f"Pit depth must be between {self.bench_height:g} and 100 m.")
+        if not (30.0 <= new_batter <= 90.0):
+            raise ValueError("Batter angle must be between 30 and 90 degrees.")
+        if not (0.0 <= new_berm <= 20.0):
+            raise ValueError("Berm width must be between 0 and 20 m.")
+
+        # Determine last frozen bench whose cells/thickness must remain immutable
+        if self.complete:
+            keep_end = self.n_benches - 1
+        else:
+            b = self.bench
+            cur_touched = bool(
+                np.any(self.bench_dug_done[b])
+                or np.any(self.bench_blasted[b] > EPS)
+                or (b == 0 and (self.topsoil_stripped or self.topsoil_stripped_m3 > EPS or self.topsoil_in_progress))
+            )
+            keep_end = b if cur_touched else (b - 1)
+
+        min_depth = self.bench_floor_offset(keep_end) if keep_end >= 0 else self.bench_height
+        if new_depth < min_depth - EPS:
+            raise ValueError(
+                f"Cannot reduce depth to {new_depth:g} m — active/excavated benches already reach {min_depth:g} m."
+            )
+        # If deepening past a partial frozen bench (rare non-multiple depth), keep frozen bench thickness immutable
+        if keep_end >= 0 and self.bench_thickness(keep_end) < self.bench_height - EPS and new_depth > self.depth + EPS:
+            raise ValueError(
+                f"Active bench {keep_end + 1} has partial thickness ({self.bench_thickness(keep_end):g} m); "
+                f"use bench multiples of {self.bench_height:g} m."
+            )
+
+        old_vol = self.design_volume_m3
+        old_setback = self.setback
+        new_setback = bench_setback(self.bench_height, new_batter, new_berm)
+        new_max_benches = max(1, int(math.ceil(new_depth / self.bench_height - EPS)))
+
+        x0, y0, w, l = self.rect
+        j, i = np.divmod(self.order, self.terrain.nx)
+        cx = (i + 0.5) * self.terrain.cell
+        cy = (j + 0.5) * self.terrain.cell
+        d_edge = np.minimum(
+            np.minimum(cx - x0, (x0 + w) - cx),
+            np.minimum(cy - y0, (y0 + l) - cy),
+        )
+
+        # Preserve frozen benches 0..keep_end identically
+        new_orders = list(self.bench_orders[: keep_end + 1])
+        new_surfaces = list(self.bench_surfaces[: keep_end + 1])
+        new_blasted = list(self.bench_blasted[: keep_end + 1])
+        new_dug = list(self.bench_dug_done[: keep_end + 1])
+        new_rem = list(self.bench_remaining_cells[: keep_end + 1])
+
+        base_inset = max(0, keep_end) * old_setback if keep_end >= 0 else 0.0
+        for k in range(keep_end + 1, new_max_benches):
+            step_n = k - max(0, keep_end) if keep_end >= 0 else k
+            inset = base_inset + step_n * new_setback
+            if inset <= EPS:
+                b_order = self.order
+                b_surface = self.surface
+            else:
+                mask = d_edge >= inset - EPS
+                if not np.any(mask):
+                    break
+                b_order = self.order[mask]
+                b_surface = self.surface[mask]
+            new_orders.append(b_order)
+            new_surfaces.append(b_surface)
+            new_blasted.append(np.zeros(b_order.size, dtype=np.float64))
+            new_dug.append(np.zeros(b_order.size, dtype=bool))
+            new_rem.append(int(b_order.size))
+
+        was_complete = self.complete
+        self.depth = new_depth
+        self.batter_angle_deg = new_batter
+        self.berm_width_m = new_berm
+        self.setback = new_setback
+        self._max_benches = new_max_benches
+        self.bench_orders = new_orders
+        self.bench_surfaces = new_surfaces
+        self.bench_blasted = new_blasted
+        self.bench_dug_done = new_dug
+        self.bench_remaining_cells = new_rem
+        self.n_benches = len(self.bench_orders)
+        if was_complete and self.n_benches > keep_end + 1:
+            self.bench = keep_end + 1
+            self.ptr = 0
+
+        new_vol = self.design_volume_m3
+        return {
+            "depth_m": self.depth,
+            "batter_angle_deg": self.batter_angle_deg,
+            "berm_width_m": self.berm_width_m,
+            "n_benches": self.n_benches,
+            "old_design_volume_m3": round(old_vol, 1),
+            "new_design_volume_m3": round(new_vol, 1),
+            "delta_volume_m3": round(new_vol - old_vol, 1),
+        }
+
     @property
     def design_volume_m3(self) -> float:
         area = self.terrain.cell_area
@@ -1144,6 +1258,29 @@ class Dump:
         if f >= float(throttle_pct) - 1e-6:
             return "high"
         return "normal"
+
+    def expand_lifts(self, extra_lifts: int = 1) -> dict:
+        """Increase engineered lift limit (Phase 11.3) up to max 6 lifts, bounded by 37-deg repose pyramid."""
+        add = int(extra_lifts)
+        if not (1 <= add <= 3):
+            raise ValueError("extra_lifts must be between 1 and 3.")
+        if self.max_lifts + add > 6:
+            raise ValueError(f"Dump max lifts cannot exceed 6 (currently {self.max_lifts}).")
+        old_cap = self.design_capacity_m3
+        self.max_lifts += add
+        new_cap = self.design_capacity_m3
+        if new_cap <= old_cap + 1.0:
+            self.max_lifts -= add
+            raise ValueError(
+                "Pad has already reached its 37-degree angle-of-repose geometric peak height — "
+                "build a new pad laterally to add more storage capacity."
+            )
+        return {
+            "max_lifts": self.max_lifts,
+            "old_capacity_m3": round(old_cap, 1),
+            "new_capacity_m3": round(new_cap, 1),
+            "added_capacity_m3": round(new_cap - old_cap, 1),
+        }
 
     def current_place_xy(self) -> tuple[float, float]:
         """World (x, y) of the active placement cell (clamped safely inside the pad)."""
