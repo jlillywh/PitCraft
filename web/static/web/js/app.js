@@ -31,6 +31,11 @@ const view = $('view');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.localClippingEnabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.04;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 view.appendChild(renderer.domElement);
 
 const labelRenderer = new CSS2DRenderer();
@@ -38,18 +43,163 @@ Object.assign(labelRenderer.domElement.style, { position: 'fixed', top: '0', lef
 view.appendChild(labelRenderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xa9c8e2);
-scene.fog = new THREE.Fog(0xa9c8e2, 700, 1800);
+scene.background = new THREE.Color(0xc2d8ea);
+scene.fog = new THREE.Fog(0xc6dbea, 950, 2600);
 
 const camera = new THREE.PerspectiveCamera(50, 1, 1, 6000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.maxPolarAngle = Math.PI / 2 - 0.03;
 controls.enableDamping = true;
 
-scene.add(new THREE.HemisphereLight(0xe6f2ff, 0x6b5a40, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 1.7);
-sun.position.set(-300, 450, 250);
+// Soft atmospheric sky dome gradient for museum-diorama depth
+(function addSkyDome() {
+  const c = document.createElement('canvas');
+  c.width = 16; c.height = 256;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, '#4f86be');
+  grad.addColorStop(0.38, '#87b8dd');
+  grad.addColorStop(0.52, '#d5e6f2');
+  grad.addColorStop(0.62, '#c5d6df');
+  grad.addColorStop(1.0, '#7e8a94');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 16, 256);
+  const skyTex = new THREE.CanvasTexture(c);
+  skyTex.colorSpace = THREE.SRGBColorSpace;
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(2800, 24, 16),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false })
+  );
+  sky.renderOrder = -10;
+  scene.add(sky);
+})();
+
+scene.add(new THREE.HemisphereLight(0xeef6ff, 0x6f5e47, 0.95));
+const sun = new THREE.DirectionalLight(0xfff5e4, 2.0);
+sun.position.set(-180, 420, 220);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.near = 60;
+sun.shadow.camera.far = 1400;
+sun.shadow.camera.left = -360;
+sun.shadow.camera.right = 360;
+sun.shadow.camera.top = 340;
+sun.shadow.camera.bottom = -340;
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.12;
 scene.add(sun);
+scene.add(sun.target);
+
+const fillLight = new THREE.DirectionalLight(0xbcd9f7, 0.45);
+fillLight.position.set(520, 220, -420);
+scene.add(fillLight);
+
+// Procedural PBR CanvasTextures (100% local, zero external network assets)
+function makeDioramaTextures() {
+  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+  // 1. Subtle granular earth/rock micro-texture (neutral white-grey so vertex colors shine cleanly)
+  const tc = mkCanvas(256, 256);
+  const tctx = tc.getContext('2d');
+  tctx.fillStyle = '#efefef';
+  tctx.fillRect(0, 0, 256, 256);
+  let seed = 4242;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let i = 0; i < 6500; i++) {
+    const v = Math.floor(215 + rnd() * 40);
+    tctx.fillStyle = `rgb(${v},${v},${v})`;
+    tctx.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2.2, 1 + rnd() * 2.2);
+  }
+  const terrainTex = new THREE.CanvasTexture(tc);
+  terrainTex.wrapS = terrainTex.wrapT = THREE.RepeatWrapping;
+  terrainTex.colorSpace = THREE.SRGBColorSpace;
+  terrainTex.anisotropy = maxAniso;
+
+  // 2. Compacted gravel haul road texture with dual haul-truck wheel ruts & shoulders
+  const rc = mkCanvas(256, 256);
+  const rctx = rc.getContext('2d');
+  rctx.fillStyle = '#736c62';
+  rctx.fillRect(0, 0, 256, 256);
+  // Subtle paler gravel shoulders along top/bottom (road edges in V)
+  rctx.fillStyle = 'rgba(182, 170, 152, 0.34)';
+  rctx.fillRect(0, 0, 256, 22);
+  rctx.fillRect(0, 234, 256, 22);
+  // Subtle darker dual wheel-track lanes
+  rctx.fillStyle = 'rgba(42, 39, 36, 0.24)';
+  rctx.fillRect(0, 56, 256, 36);
+  rctx.fillRect(0, 164, 256, 36);
+  // Faint compacted crown line down the middle
+  rctx.fillStyle = 'rgba(220, 210, 192, 0.16)';
+  rctx.fillRect(0, 124, 256, 8);
+  for (let i = 0; i < 3800; i++) {
+    const v = Math.floor(85 + rnd() * 65);
+    rctx.fillStyle = `rgba(${v},${v - 3},${v - 8},0.28)`;
+    rctx.fillRect(rnd() * 256, rnd() * 256, 1.5 + rnd() * 2.5, 1 + rnd() * 1.5);
+  }
+  const roadTex = new THREE.CanvasTexture(rc);
+  roadTex.wrapS = roadTex.wrapT = THREE.RepeatWrapping;
+  roadTex.colorSpace = THREE.SRGBColorSpace;
+  roadTex.anisotropy = maxAniso;
+
+  // 3. Corrugated industrial steel cladding texture for processing plant buildings
+  const sc = mkCanvas(128, 128);
+  const sctx = sc.getContext('2d');
+  sctx.fillStyle = '#d4dde6';
+  sctx.fillRect(0, 0, 128, 128);
+  for (let x = 0; x < 128; x += 8) {
+    sctx.fillStyle = 'rgba(255,255,255,0.22)';
+    sctx.fillRect(x, 0, 3, 128);
+    sctx.fillStyle = 'rgba(25,38,52,0.22)';
+    sctx.fillRect(x + 4, 0, 3, 128);
+  }
+  // Horizontal girts / panel seams
+  sctx.fillStyle = 'rgba(18,28,40,0.16)';
+  sctx.fillRect(0, 42, 128, 2);
+  sctx.fillRect(0, 86, 128, 2);
+  const steelTex = new THREE.CanvasTexture(sc);
+  steelTex.wrapS = steelTex.wrapT = THREE.RepeatWrapping;
+  steelTex.repeat.set(3, 2);
+  steelTex.colorSpace = THREE.SRGBColorSpace;
+  steelTex.anisotropy = maxAniso;
+
+  // 4. Museum geological strata cutaway texture for tabletop plinth walls
+  const gc = mkCanvas(256, 128);
+  const gctx = gc.getContext('2d');
+  const ggrad = gctx.createLinearGradient(0, 0, 0, 128);
+  ggrad.addColorStop(0.00, '#6e5235'); // topsoil / overburden
+  ggrad.addColorStop(0.10, '#8f6b47'); // weathered saprolite
+  ggrad.addColorStop(0.32, '#9e7d57'); // oxidized host rock
+  ggrad.addColorStop(0.52, '#7b7265'); // transition zone
+  ggrad.addColorStop(0.76, '#565960'); // fresh sulfide bedrock
+  ggrad.addColorStop(1.00, '#3e4249'); // deep basement
+  gctx.fillStyle = ggrad;
+  gctx.fillRect(0, 0, 256, 128);
+  // Subtle sedimentary / metamorphic bedding lines
+  for (let y = 6; y < 126; y += 5) {
+    const a = 0.05 + rnd() * 0.09;
+    gctx.fillStyle = rnd() > 0.5 ? `rgba(255,245,230,${a.toFixed(2)})` : `rgba(20,22,26,${a.toFixed(2)})`;
+    gctx.fillRect(0, y, 256, 1 + rnd() * 2);
+  }
+  const strataTex = new THREE.CanvasTexture(gc);
+  strataTex.wrapS = THREE.RepeatWrapping;
+  strataTex.wrapT = THREE.ClampToEdgeWrapping;
+  strataTex.colorSpace = THREE.SRGBColorSpace;
+  strataTex.anisotropy = maxAniso;
+
+  return { terrain: terrainTex, road: roadTex, steel: steelTex, strata: strataTex };
+}
+const TEX = makeDioramaTextures();
+
+function setShadows(obj, cast = true, receive = true) {
+  obj.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = cast;
+      o.receiveShadow = receive;
+    }
+  });
+  return obj;
+}
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -65,7 +215,7 @@ resize();
 const S = {
   scenario: null, zRef: 0, zMaxOrig: 0, nx: 0, ny: 0, cell: 1,
   heights: null, original: null, blasted: null, noise: null,
-  terrain: null, layout: null, layoutKey: '', lastLayout: null,
+  terrain: null, dioramaPlinth: null, layout: null, layoutKey: '', lastLayout: null,
   drillholesGroup: null, drillholesKey: '', showDrillholes: true,
   orePadRects: [], pafPadRects: [], topsoilPadRects: [], tsfRects: [],
   deposit: 'gold', gradeUnit: 'g/t', defaultRoute: 'cil', cutoffGrade: 0.8,
@@ -223,12 +373,15 @@ function buildTerrain(t) {
 
   const pos = new Float32Array(n * 3);
   const col = new Float32Array(n * 3);
+  const uv = new Float32Array(n * 2);
   for (let j = 0; j < S.ny; j++) {
     for (let i = 0; i < S.nx; i++) {
       const k = j * S.nx + i;
       pos[3 * k] = (i + 0.5) * S.cell;
       pos[3 * k + 1] = S.heights[k] - S.zRef;
       pos[3 * k + 2] = -(j + 0.5) * S.cell;
+      uv[2 * k] = (i * S.cell) / 22.0;
+      uv[2 * k + 1] = (j * S.cell) / 22.0;
       colourVertex(k, col);
     }
   }
@@ -243,12 +396,128 @@ function buildTerrain(t) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   geo.computeVertexNormals();
-  S.terrain = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  S.terrain = new THREE.Mesh(
+    geo,
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: TEX.terrain,
+      roughness: 0.93,
+      metalness: 0.02,
+    })
+  );
+  S.terrain.receiveShadow = true;
+  S.terrain.castShadow = true;
   scene.add(S.terrain);
+
+  // Center directional shadow frustum cleanly on the tabletop terrain
+  const wM = S.nx * S.cell;
+  const lM = S.ny * S.cell;
+  const cx = wM * 0.5, cz = -lM * 0.5;
+  sun.target.position.set(cx, 0, cz);
+  sun.position.set(cx - 280, 410, cz + 250);
+  const halfSpan = Math.max(wM, lM) * 0.65;
+  sun.shadow.camera.left = -halfSpan;
+  sun.shadow.camera.right = halfSpan;
+  sun.shadow.camera.top = halfSpan;
+  sun.shadow.camera.bottom = -halfSpan;
+  sun.shadow.camera.updateProjectionMatrix();
+
+  buildDioramaPlinth();
   applyTerrainSubsurfaceStyle();
+}
+
+function buildDioramaPlinth() {
+  if (S.dioramaPlinth) {
+    removeGroup(S.dioramaPlinth);
+    S.dioramaPlinth = null;
+  }
+  if (!S.heights || S.nx < 2 || S.ny < 2) return;
+  const g = new THREE.Group();
+  const yBase = -36.0;
+  const strataMat = new THREE.MeshStandardMaterial({
+    map: TEX.strata,
+    roughness: 0.94,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+
+  function addSideWall(samples, repeatU) {
+    const count = samples.length;
+    const pos = new Float32Array(count * 2 * 3);
+    const uv = new Float32Array(count * 2 * 2);
+    const idx = new Uint32Array((count - 1) * 6);
+    for (let s = 0; s < count; s++) {
+      const [x, y, zTop] = samples[s];
+      const u = (s / (count - 1)) * repeatU;
+      const top = toV(x, y, zTop);
+      const bot = new THREE.Vector3(top.x, yBase, top.z);
+      const v0 = s * 2;
+      pos[3 * v0] = top.x; pos[3 * v0 + 1] = top.y; pos[3 * v0 + 2] = top.z;
+      pos[3 * (v0 + 1)] = bot.x; pos[3 * (v0 + 1) + 1] = bot.y; pos[3 * (v0 + 1) + 2] = bot.z;
+      uv[2 * v0] = u; uv[2 * v0 + 1] = 1.0;
+      uv[2 * (v0 + 1)] = u; uv[2 * (v0 + 1) + 1] = 0.0;
+    }
+    let p = 0;
+    for (let s = 0; s < count - 1; s++) {
+      const a = s * 2, b = a + 1, c = a + 2, d = a + 3;
+      idx[p++] = a; idx[p++] = b; idx[p++] = c;
+      idx[p++] = b; idx[p++] = d; idx[p++] = c;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, strataMat);
+    m.receiveShadow = true;
+    g.add(m);
+  }
+
+  const x0 = 0.5 * S.cell, x1 = (S.nx - 0.5) * S.cell;
+  const y0 = 0.5 * S.cell, y1 = (S.ny - 0.5) * S.cell;
+  const stepX = Math.max(1, Math.floor(S.nx / 120));
+  const stepY = Math.max(1, Math.floor(S.ny / 120));
+
+  const south = [], north = [], west = [], east = [];
+  for (let i = 0; i < S.nx; i += stepX) {
+    south.push([(i + 0.5) * S.cell, y0, S.heights[i]]);
+    north.push([(i + 0.5) * S.cell, y1, S.heights[(S.ny - 1) * S.nx + i]]);
+  }
+  if ((S.nx - 1) % stepX !== 0) {
+    south.push([x1, y0, S.heights[S.nx - 1]]);
+    north.push([x1, y1, S.heights[(S.ny - 1) * S.nx + (S.nx - 1)]]);
+  }
+  for (let j = 0; j < S.ny; j += stepY) {
+    west.push([x0, (j + 0.5) * S.cell, S.heights[j * S.nx]]);
+    east.push([x1, (j + 0.5) * S.cell, S.heights[j * S.nx + (S.nx - 1)]]);
+  }
+  if ((S.ny - 1) % stepY !== 0) {
+    west.push([x0, y1, S.heights[(S.ny - 1) * S.nx]]);
+    east.push([x1, y1, S.heights[(S.ny - 1) * S.nx + (S.nx - 1)]]);
+  }
+  addSideWall(south, Math.max(2, (x1 - x0) / 80));
+  addSideWall(north.reverse(), Math.max(2, (x1 - x0) / 80));
+  addSideWall(west.reverse(), Math.max(2, (y1 - y0) / 80));
+  addSideWall(east, Math.max(2, (y1 - y0) / 80));
+
+  // Sleek dark architectural museum tabletop base plinth beneath geological block
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.65, metalness: 0.18 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x3b3026, roughness: 0.55, metalness: 0.12 });
+  const spanW = x1 - x0;
+  const spanL = y1 - y0;
+  const plinthBox = new THREE.Mesh(new THREE.BoxGeometry(spanW + 8, 5.5, spanL + 8), baseMat);
+  plinthBox.position.set((x0 + x1) * 0.5, yBase - 2.75, -(y0 + y1) * 0.5);
+  g.add(plinthBox);
+  const trimBand = new THREE.Mesh(new THREE.BoxGeometry(spanW + 10, 1.4, spanL + 10), trimMat);
+  trimBand.position.set((x0 + x1) * 0.5, yBase - 0.5, -(y0 + y1) * 0.5);
+  g.add(trimBand);
+
+  scene.add(g);
+  S.dioramaPlinth = g;
 }
 
 function applyTerrainDiff(diff) {
@@ -475,7 +744,12 @@ function dashedLine(pts, colour) {
 function buildLayout(layout) {
   removeGroup(S.layout);
   const g = new THREE.Group();
-  const roadMat = new THREE.MeshLambertMaterial({ color: 0x5f5a52 });
+  const roadJointMat = new THREE.MeshStandardMaterial({
+    color: 0xb7afa3,
+    map: TEX.road,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
   const width = 12;
   const roads = layout.roads || (layout.route && layout.route.length ? [layout.route] : []);
   for (const pts of roads) {
@@ -484,16 +758,22 @@ function buildLayout(layout) {
       const [x0, y0] = pts[k], [x1, y1] = pts[k + 1];
       const len = Math.hypot(x1 - x0, y1 - y0);
       if (len === 0) continue;
-      const seg = new THREE.Mesh(new THREE.PlaneGeometry(len, width), roadMat);
+      const geo = new THREE.PlaneGeometry(len, width);
+      const uvAttr = geo.attributes.uv;
+      const repX = Math.max(1, len / 18.0);
+      for (let ui = 0; ui < uvAttr.count; ui++) uvAttr.setX(ui, uvAttr.getX(ui) * repX);
+      const seg = new THREE.Mesh(geo, roadJointMat);
       seg.rotation.x = -Math.PI / 2;
       seg.rotation.z = Math.atan2(y1 - y0, x1 - x0);
-      seg.position.copy(toV((x0 + x1) / 2, (y0 + y1) / 2, heightAt((x0 + x1) / 2, (y0 + y1) / 2) + 0.12));
+      seg.position.copy(toV((x0 + x1) / 2, (y0 + y1) / 2, heightAt((x0 + x1) / 2, (y0 + y1) / 2) + 0.14));
+      seg.receiveShadow = true;
       g.add(seg);
     }
     for (const [x, y] of pts) {
-      const joint = new THREE.Mesh(new THREE.CircleGeometry(width / 2, 24), roadMat);
+      const joint = new THREE.Mesh(new THREE.CircleGeometry(width / 2, 24), roadJointMat);
       joint.rotation.x = -Math.PI / 2;
-      joint.position.copy(toV(x, y, heightAt(x, y) + 0.11));
+      joint.position.copy(toV(x, y, heightAt(x, y) + 0.12));
+      joint.receiveShadow = true;
       g.add(joint);
     }
   }
@@ -892,16 +1172,16 @@ function buildLayout(layout) {
     }
   }
 
-  // Render processing plants with route-specific 3D industrial silhouettes.
+  // Render processing plants with route-specific 3D industrial PBR silhouettes.
   const plants = layout.plants || [];
-  const padMat = new THREE.MeshLambertMaterial({ color: 0x6c757d });
-  const hallMat = new THREE.MeshLambertMaterial({ color: 0x3b6e8c });
-  const roofMat = new THREE.MeshLambertMaterial({ color: 0x9fb3c8 });
-  const tankMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
-  const leachMat = new THREE.MeshLambertMaterial({ color: 0x8b6b43 });
-  const linerMat = new THREE.MeshLambertMaterial({ color: 0x222831 });
-  const plsMat = new THREE.MeshLambertMaterial({ color: 0x06b6d4 });
-  const ironMat = new THREE.MeshLambertMaterial({ color: 0x8d4a3a });
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x767f87, roughness: 0.92, metalness: 0.04 });
+  const hallMat = new THREE.MeshStandardMaterial({ color: 0x3b7699, map: TEX.steel, roughness: 0.48, metalness: 0.35 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xb0c2d4, roughness: 0.42, metalness: 0.45 });
+  const tankMat = new THREE.MeshStandardMaterial({ color: 0xd6dfe8, roughness: 0.30, metalness: 0.62 });
+  const leachMat = new THREE.MeshStandardMaterial({ color: 0x8b6b43, roughness: 0.95, metalness: 0.02 });
+  const linerMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.72, metalness: 0.10 });
+  const plsMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.20, metalness: 0.15 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x994e3d, map: TEX.steel, roughness: 0.55, metalness: 0.32 });
   for (const pl of plants) {
     const rt = pl.route || 'cil';
     g.add(outline(pl.rect, rt === 'heap_leach' ? 0xf59e0b : (rt === 'beneficiation' ? 0xf97316 : 0x26c6da)));
@@ -977,8 +1257,8 @@ function buildLayout(layout) {
   // Render Tailings Storage Facilities (perimeter embankments + translucent supernatant pond).
   const tsfs = layout.tsfs || [];
   S.tsfRects = tsfs.map((t) => t.rect);
-  const damMat = new THREE.MeshLambertMaterial({ color: 0x7c7060 });
-  const pondMat = new THREE.MeshLambertMaterial({ color: 0x0284c7, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+  const damMat = new THREE.MeshStandardMaterial({ color: 0x827665, map: TEX.terrain, roughness: 0.94, metalness: 0.02 });
+  const pondMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.16, metalness: 0.18, transparent: true, opacity: 0.76, side: THREE.DoubleSide });
   for (const tsf of tsfs) {
     g.add(outline(tsf.rect, 0x38bdf8));
     const [tx, ty, tw, tl] = tsf.rect;
@@ -1310,6 +1590,15 @@ function buildLayout(layout) {
     g.add(pg);
   }
 
+  // Enable crisp real-time PBR shadows on all solid built facilities while keeping water planes / road strips shadow-receiving
+  g.traverse((o) => {
+    if (!o.isMesh) return;
+    o.receiveShadow = true;
+    const isFlatGround = o.geometry && (o.geometry.type === 'PlaneGeometry' || o.geometry.type === 'CircleGeometry');
+    const isTransparent = o.material && o.material.transparent;
+    if (!isFlatGround && !isTransparent) o.castShadow = true;
+  });
+
   scene.add(g);
   S.layout = g;
   if (S.terrain && (S.orePadRects.length || S.pafPadRects.length || S.topsoilPadRects.length)) {
@@ -1411,6 +1700,7 @@ const SUB_GRADE_STOPS = [
 function applyTerrainSubsurfaceStyle() {
   const open = S.sub.open;
   controls.maxPolarAngle = open ? (Math.PI - 0.05) : (Math.PI / 2 - 0.03);
+  if (S.dioramaPlinth) S.dioramaPlinth.visible = !open;
   if (!S.terrain) return;
   const mat = S.terrain.material;
   const op = open ? S.sub.groundOpacity : 1.0;
@@ -2171,13 +2461,15 @@ function updatePending(pending) {
 }
 
 // ---------------------------------------------------------------- equipment
-const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
-const YELLOW = mat(0xf2b632), DARK = mat(0x2b2b2b), GREY = mat(0x7d7d7d);
-const WASTE_LOAD = mat(0x8a6a4a), ORE_LOAD = mat(0xf2c94c), PAF_LOAD = mat(0x9333ea), TOPSOIL_LOAD = mat(0x4b3621);
+const mat = (c, roughness = 0.52, metalness = 0.18) => new THREE.MeshStandardMaterial({ color: c, roughness, metalness });
+const YELLOW = mat(0xf2b632, 0.36, 0.24), DARK = mat(0x282c32, 0.86, 0.12), GREY = mat(0x8894a0, 0.42, 0.35);
+const WASTE_LOAD = mat(0x8a6a4a, 0.95, 0.02), ORE_LOAD = mat(0xe8bd42, 0.78, 0.15), PAF_LOAD = mat(0x8b3fd9, 0.85, 0.08), TOPSOIL_LOAD = mat(0x4b3621, 0.96, 0.02);
 
 function box(w, h, d, m, x, y, z) {
   const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
   b.position.set(x, y, z);
+  b.castShadow = true;
+  b.receiveShadow = true;
   return b;
 }
 
@@ -2565,6 +2857,7 @@ function updateTopsoilCrewTargets(ops) {
     tr.obj.userData.load.visible = t.payload_t > 0;
     tr.obj.userData.load.material = TOPSOIL_LOAD;
     tr.obj.userData.load.scale.y = Math.max(0.15, Math.min(t.payload_t / 40, 1.0));
+    if (!tr.obj.userData.placed) moveToward(tr, 1.0, true);
   }
   for (const [id, tr] of S.topsoilTrucks) {
     if (!seenTr.has(id)) {
@@ -2587,6 +2880,7 @@ function setTargets(state) {
       ? ORE_LOAD
       : (t.material === 'paf' ? PAF_LOAD : WASTE_LOAD);
     tr.obj.userData.load.scale.y = Math.max(0.15, Math.min(t.payload_t / 90, 1.1));
+    if (!tr.obj.userData.placed) moveToward(tr, 1.0, true);
   }
   for (const [id, tr] of S.trucks) {
     if (!seen.has(id)) {
@@ -2603,7 +2897,9 @@ function setTargets(state) {
     const eid = Number(exData.id ?? 1);
     seenEx.add(eid);
     if (!S.excavators.has(eid)) S.excavators.set(eid, makeExcavator(eid));
-    S.excavators.get(eid).target = exData;
+    const exObj = S.excavators.get(eid);
+    exObj.target = exData;
+    if (!exObj.obj.userData.placed) moveToward(exObj, 1.0, false);
   }
   for (const [eid, ex] of S.excavators) {
     if (!seenEx.has(eid)) {
