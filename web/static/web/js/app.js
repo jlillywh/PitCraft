@@ -782,26 +782,28 @@ function buildLayout(layout) {
         rampPts.push({ x: startX, y: startY, z: roadZ }, { x: topX, y: topY, z: topZ });
       }
 
-      // Seat the top tipping pad & yellow crest safety berm strictly on solid ground/deck (zero diving-board overhang!)
-      let padDepth = 8.0;
-      while (padDepth > 3.0) {
-        const testZ = heightAt(topX + ux * padDepth, topY + uy * padDepth);
-        if (Math.abs(testZ - topZ) <= 1.2) break;
-        padDepth -= 1.5;
+      // Seat the top tipping pad & yellow crest safety berm strictly on solid deck (zero diving-board overhang!)
+      let solidDeck = 0.0;
+      for (let d = 0.5; d <= 8.5; d += 0.5) {
+        const tz = heightAt(topX + ux * d, topY + uy * d);
+        if (Math.abs(tz - topZ) <= 1.0) solidDeck = d;
+        else break;
       }
+      const padDepth = Math.max(1.5, solidDeck - 0.6);
       const padW = Math.min(spanLat - 12, 22);
       const apronCenterX = topX + ux * (padDepth * 0.5);
       const apronCenterY = topY + uy * (padDepth * 0.5);
-      const apronZ = Math.min(topZ, heightAt(apronCenterX, apronCenterY));
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(padDepth + 1.0, 0.26, padW), rampRoadMat);
+      const crestX = topX + ux * Math.max(0.5, solidDeck - 0.3);
+      const crestY = topY + uy * Math.max(0.5, solidDeck - 0.3);
+      const crestGroundZ = heightAt(crestX, crestY);
+      const apronZ = Math.min(topZ, heightAt(apronCenterX, apronCenterY), crestGroundZ + 0.8);
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(padDepth + 0.8, 0.26, padW), rampRoadMat);
       apron.position.copy(toV(apronCenterX, apronCenterY, apronZ + 0.16));
       apron.rotation.y = rampYaw;
       g.add(apron);
 
       // Yellow crest safety berm right along the solid tipping edge
-      const crestX = topX + ux * (padDepth + 0.6);
-      const crestY = topY + uy * (padDepth + 0.6);
-      const crestZ = Math.min(apronZ, heightAt(crestX, crestY));
+      const crestZ = Math.min(apronZ, crestGroundZ);
       const berm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.05, padW), bermMat);
       berm.position.copy(toV(crestX, crestY, crestZ + 0.55));
       berm.rotation.y = rampYaw;
@@ -4211,18 +4213,27 @@ function openMenuItem(item) {
   if (dd) dd.hidden = false;
 }
 
+let hoverOpenedItem = null;
+let hoverOpenedAt = 0;
+
 document.querySelectorAll('.menu-item').forEach((item) => {
   const trig = item.querySelector('.menu-trigger');
   if (!trig) return;
   trig.addEventListener('click', (e) => {
     e.stopPropagation();
     const wasOpen = item.classList.contains('open');
-    if (wasOpen) closeAllMenus();
-    else openMenuItem(item);
+    if (wasOpen && !(hoverOpenedItem === item && performance.now() - hoverOpenedAt < 400)) {
+      closeAllMenus();
+    } else {
+      hoverOpenedItem = null;
+      openMenuItem(item);
+    }
   });
   trig.addEventListener('mouseenter', () => {
     if (document.querySelector('.menu-item.open') && !item.classList.contains('open')) {
       openMenuItem(item);
+      hoverOpenedItem = item;
+      hoverOpenedAt = performance.now();
     }
   });
 });
@@ -5156,6 +5167,83 @@ function animate() {
   labelRenderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
+
+// Read-only 3D scene diagnostics for automated Modeler Journey & Visual Physics Audits
+window.__PITCRAFT_AUDIT__ = {
+  snapshot() {
+    const gz = (x, y) => (S.heights ? heightAt(x, y) : S.zRef);
+    const excavators = [];
+    for (const [id, ex] of S.excavators.entries()) {
+      const p = ex.obj.position;
+      const wx = p.x, wy = -p.z, wz = p.y + S.zRef;
+      const groundZ = gz(wx, wy);
+      excavators.push({
+        id,
+        state: ex.target?.state || 'unknown',
+        wx: Number(wx.toFixed(2)),
+        wy: Number(wy.toFixed(2)),
+        wz: Number(wz.toFixed(2)),
+        groundZ: Number(groundZ.toFixed(2)),
+        clearanceM: Number((wz - groundZ).toFixed(2)),
+      });
+    }
+    const trucks = [];
+    for (const [id, tr] of S.trucks.entries()) {
+      const p = tr.obj.position;
+      const wx = p.x, wy = -p.z, wz = p.y + S.zRef;
+      const groundZ = gz(wx, wy);
+      trucks.push({
+        id,
+        state: tr.target?.state || 'unknown',
+        in_pit: Boolean(tr.target?.in_pit),
+        wx: Number(wx.toFixed(2)),
+        wy: Number(wy.toFixed(2)),
+        wz: Number(wz.toFixed(2)),
+        groundZ: Number(groundZ.toFixed(2)),
+        clearanceM: Number((wz - groundZ).toFixed(2)),
+      });
+    }
+    const dumpRamps = (S.dumpRamps || []).map((r) => {
+      const crestGroundZ = gz(r.crestX, r.crestY);
+      return {
+        id: r.id,
+        crestX: Number(r.crestX.toFixed(2)),
+        crestY: Number(r.crestY.toFixed(2)),
+        topZ: Number(r.topZ.toFixed(2)),
+        crestGroundZ: Number(crestGroundZ.toFixed(2)),
+        overhangM: Number((r.topZ - crestGroundZ).toFixed(2)),
+      };
+    });
+    const pits = (S.lastLayout?.pits || []).map((p) => ({
+      id: p.id,
+      rect: p.rect,
+      loading_point: p.loading_point,
+      topsoil_stripped: Boolean(p.topsoil_stripped),
+      wall_ramp_drop_m: Number(p.wall_ramp?.drop_m ?? 0),
+    }));
+    const s = S.lastStats || {};
+    return {
+      tool: S.tool,
+      running: S.running,
+      simTime: S.simTime,
+      zRef: S.zRef,
+      blastActive: S.blastEffects.length,
+      pits,
+      excavators,
+      trucks,
+      dumpRamps,
+      readiness: S.lastReadiness || {},
+      stats: {
+        tonnes_dug: Number(s.tonnes_dug ?? 0),
+        explosives_kg: Number(s.explosives_kg ?? 0),
+        pit_progress: Number(s.pit_progress ?? 0),
+        pit_bench: Number(s.pit_bench ?? 0),
+        mass_balance_error_t: Number(s.mass_balance_error_t ?? 0),
+        water_balance_error_m3: Number(s.water_balance_error_m3 ?? 0),
+      },
+    };
+  },
+};
 
 log('Welcome to PitCraft. Pick a deposit preset, click Subsurface 3D to inspect the orebody in place, draw tools on the left, or ask the AI.');
 await loadFull();

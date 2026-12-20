@@ -39,6 +39,7 @@ assumptions are fine. Personal project.
 - Put real questions for the owner in `QUESTIONS.md`; they are answered in batches.
 - Every assumption goes in `pitcraft.toml` (value) and `ASSUMPTIONS.md` (value + one-line reason).
 - Write pytest tests for simulation and mass-balance logic. Tests passing is how a step counts as done.
+- After any UI (`web/`) or 3D visual/physics (`mine/terrain.py`, `mine/haulage.py`) change, run the real-modeler browser audit (`node scripts/modeler_audit.mjs --screenshots /tmp/pitcraft-audit`) and inspect the rendered screenshots to catch layout, menu, buried-equipment, blast-safety, or dump-ramp issues before declaring the change ready.
 - Small, working increments. Every phase ends with something to open in the browser and try.
 - Keep `ROADMAP.md` updated as phases progress.
 - Work from the phase plan in `docs/` (e.g. `docs/phase2-plan.md`): one task at a time, in order. After each task: run the tests, then commit with a short message naming the task. Don't start the next task with failing tests.
@@ -50,3 +51,4 @@ assumptions are fine. Personal project.
 - Set up: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
 - Run: `.venv/bin/python manage.py runserver` then open http://127.0.0.1:8000/
 - Test: `.venv/bin/python -m pytest`
+- Modeler UI & 3D Visual Audit: `node scripts/modeler_audit.mjs --screenshots /tmp/pitcraft-audit` (or full GUI E2E: `node scripts/e2e_gui.mjs`)
