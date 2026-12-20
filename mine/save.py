@@ -160,6 +160,8 @@ def _serialize_world(world: World, name: str) -> dict:
                 "pond_volume_m3": float(tsf.pond_volume_m3),
                 "target_freeboard_m": tsf.target_freeboard_m,
                 "raises_count": int(tsf.raises_count),
+                "base_dam_height_m": float(tsf.base_dam_height_m),
+                "raise_target_height_m": tsf.raise_target_height_m,
             }
             for tid, tsf in sorted(layout.tsfs.items())
         ]
@@ -479,6 +481,9 @@ def _restore_world(world: World, data: dict) -> None:
             tsf.pond_volume_m3 = float(td_tsf["pond_volume_m3"])
             tsf.target_freeboard_m = td_tsf.get("target_freeboard_m")
             tsf.raises_count = int(td_tsf.get("raises_count", 0))
+            if "base_dam_height_m" in td_tsf:
+                tsf.base_dam_height_m = float(td_tsf["base_dam_height_m"])
+            tsf.raise_target_height_m = td_tsf.get("raise_target_height_m")
             layout.add_tsf(tsf, tsf_id=int(td_tsf["id"]))
 
         for wpd in ld.get("water_ponds", []):

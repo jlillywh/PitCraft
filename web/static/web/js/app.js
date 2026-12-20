@@ -912,6 +912,30 @@ function buildLayout(layout) {
         g.add(workPad);
       }
     }
+    // Phase 11 3D visual cue: glowing cyan dashed Target Design Floor Outline showing planned deeper benches
+    if (pit.depth > 5) {
+      const nB = Math.max(1, Number(pit.benches || Math.ceil(pit.depth / 5)));
+      const curB = Number(pit.current_bench || 0);
+      if (nB > curB + 1) {
+        const batRad = (Math.max(30, Math.min(89, Number(pit.batter_angle_deg ?? 70))) * Math.PI) / 180;
+        const stepIn = (5.0 / Math.tan(batRad)) + Number(pit.berm_width_m ?? 4);
+        const totalIn = Math.min(Math.min(pw, pl) * 0.42, (nB - 1) * stepIn);
+        const fx = px + totalIn, fy = py + totalIn;
+        const fw = Math.max(8, pw - 2 * totalIn), fl = Math.max(8, pl - 2 * totalIn);
+        const rimZ = S.original ? S.original[Math.floor((py + pl * 0.5) / S.cell) * S.nx + Math.floor((px + pw * 0.5) / S.cell)] : S.zRef;
+        const floorZ = rimZ - pit.depth + 0.3;
+        const ptsF = [
+          toV(fx, fy, floorZ), toV(fx + fw, fy, floorZ),
+          toV(fx + fw, fy + fl, floorZ), toV(fx, fy + fl, floorZ), toV(fx, fy, floorZ),
+        ];
+        const flLine = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(ptsF),
+          new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 3.0, gapSize: 2.0, transparent: true, opacity: 0.78 })
+        );
+        flLine.computeLineDistances();
+        g.add(flLine);
+      }
+    }
     const name = `Pit ${pit.id}`;
     const batter = pit.batter_angle_deg != null ? `, ${Number(pit.batter_angle_deg)}° batter` : '';
     const berm = pit.berm_width_m != null ? `, ${Number(pit.berm_width_m)} m berm` : '';
@@ -947,6 +971,25 @@ function buildLayout(layout) {
         : (isOre ? 0xffd54f : (isPaf ? 0xc084fc : (isTopsoil ? 0x4ade80 : 0xffffff))));
     g.add(outline(dump.rect, outlineCol));
     const [dx, dy, dw, dl] = dump.rect;
+    // Phase 11 3D visual cue: expanded engineered lift envelope wireframe when max_lifts > 3
+    if (!isTopsoil && Number(dump.max_lifts || 3) > 3) {
+      const baseZ = heightAt(dx + dw * 0.5, dy + dl * 0.5);
+      const liftH = Number(dump.lift_height || 10);
+      const targetH = Math.min(Number(dump.max_lifts) * liftH, Math.min(dw, dl) * 0.36);
+      const inset = Math.min(Math.min(dw, dl) * 0.42, targetH / Math.tan((37 * Math.PI) / 180));
+      const ex = dx + inset, ey = dy + inset;
+      const ew = Math.max(6, dw - 2 * inset), el = Math.max(6, dl - 2 * inset);
+      const ez = baseZ + targetH;
+      const envPts = [
+        toV(ex, ey, ez), toV(ex + ew, ey, ez), toV(ex + ew, ey + el, ez), toV(ex, ey + el, ez), toV(ex, ey, ez),
+      ];
+      const envLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(envPts),
+        new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 3.5, gapSize: 2.0, transparent: true, opacity: 0.75 })
+      );
+      envLine.computeLineDistances();
+      g.add(envLine);
+    }
     let text;
     if (isOre) {
       const baseName = `Ore stockpile ${dump.id}`;
@@ -1324,17 +1367,59 @@ function buildLayout(layout) {
     const wallT = 4;
     const inW = Math.max(4, tw - wallT);
     const inL = Math.max(4, tl - wallT);
-    // South & North embankments
+    const baseH = Math.min(h, Number(tsf.base_dam_height_m ?? h));
+    const raisedH = Math.max(0, h - baseH);
+    const raiseCollarMat = new THREE.MeshStandardMaterial({ color: 0xafa088, map: TEX.terrain, roughness: 0.90, metalness: 0.04 });
+    // South & North embankments (base + distinct compacted-rockfill crest raise collar when raised!)
     for (const wy of [ty, ty + tl]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(tw + wallT, h, wallT), damMat);
-      wall.position.copy(toV(tx + tw / 2, wy, baseZ + h / 2));
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(tw + wallT, baseH, wallT), damMat);
+      wall.position.copy(toV(tx + tw / 2, wy, baseZ + baseH / 2));
       g.add(wall);
+      if (raisedH > 0.05) {
+        const collar = new THREE.Mesh(new THREE.BoxGeometry(tw + wallT * 0.95, raisedH, wallT * 0.92), raiseCollarMat);
+        collar.position.copy(toV(tx + tw / 2, wy, baseZ + baseH + raisedH / 2));
+        g.add(collar);
+      }
     }
     // West & East embankments
     for (const wx of [tx, tx + tw]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, tl), damMat);
-      wall.position.copy(toV(wx, ty + tl / 2, baseZ + h / 2));
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(wallT, baseH, tl), damMat);
+      wall.position.copy(toV(wx, ty + tl / 2, baseZ + baseH / 2));
       g.add(wall);
+      if (raisedH > 0.05) {
+        const collar = new THREE.Mesh(new THREE.BoxGeometry(wallT * 0.92, raisedH, tl), raiseCollarMat);
+        collar.position.copy(toV(wx, ty + tl / 2, baseZ + baseH + raisedH / 2));
+        g.add(collar);
+      }
+    }
+    // Staged raise construction target wireframe while progressive embankment raise is underway
+    if (tsf.raise_target_height_m != null && Number(tsf.raise_target_height_m) > h + 0.05) {
+      const tgtZ = baseZ + Number(tsf.raise_target_height_m);
+      const rPts = [
+        toV(tx, ty, tgtZ), toV(tx + tw, ty, tgtZ), toV(tx + tw, ty + tl, tgtZ), toV(tx, ty + tl, tgtZ), toV(tx, ty, tgtZ),
+      ];
+      const rLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(rPts),
+        new THREE.LineDashedMaterial({ color: 0xf59e0b, dashSize: 4.0, gapSize: 2.0 })
+      );
+      rLine.computeLineDistances();
+      g.add(rLine);
+    }
+    // Active TSF Freeboard Setpoint 3D Ring along inner embankment walls
+    if (tsf.target_freeboard_m != null) {
+      const spZ = baseZ + Math.max(0.4, h - Number(tsf.target_freeboard_m));
+      const padIn = wallT * 0.55;
+      const spPts = [
+        toV(tx + padIn, ty + padIn, spZ), toV(tx + tw - padIn, ty + padIn, spZ),
+        toV(tx + tw - padIn, ty + tl - padIn, spZ), toV(tx + padIn, ty + tl - padIn, spZ),
+        toV(tx + padIn, ty + padIn, spZ),
+      ];
+      const spLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(spPts),
+        new THREE.LineDashedMaterial({ color: 0x34d399, dashSize: 3.0, gapSize: 1.5 })
+      );
+      spLine.computeLineDistances();
+      g.add(spLine);
     }
     // Settled sandy tailings beach floor (sloping gently downward from East spigot toward West decant end)
     const beachElev = Number(tsf.beach_elevation_m ?? baseZ);
@@ -1673,6 +1758,22 @@ function buildLayout(layout) {
     const critBand = new THREE.Mesh(new THREE.BoxGeometry(inW * 0.98, 0.18, 0.14), fbCritMat);
     critBand.position.copy(toV(wx + ww / 2, northInnerY, critZ));
     g.add(critBand);
+    // Phase 11 3D visual cue: glowing emerald dashed Target Depth Setpoint Ring around inner pond walls
+    if (wp.target_depth_m != null) {
+      const spZ = baseZ + Math.max(0.18, Number(wp.target_depth_m));
+      const pIn = wallT * 0.56;
+      const spPts = [
+        toV(wx + pIn, wy + pIn, spZ), toV(wx + ww - pIn, wy + pIn, spZ),
+        toV(wx + ww - pIn, wy + wl - pIn, spZ), toV(wx + pIn, wy + wl - pIn, spZ),
+        toV(wx + pIn, wy + pIn, spZ),
+      ];
+      const spLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(spPts),
+        new THREE.LineDashedMaterial({ color: 0x34d399, dashSize: 2.5, gapSize: 1.5 })
+      );
+      spLine.computeLineDistances();
+      g.add(spLine);
+    }
 
     // True volume-scaled water surface: invisible below 5 m3, central sump puddle at <12% fill, rising to walls with real depth
     const vol = Number(wp.volume_m3 || 0);
@@ -4002,6 +4103,9 @@ function describeComponent(hit) {
     rows.push(['Tailings Solids', `${fmt(it.solids_t ?? s.tsf_solids_t ?? 0)} t`]);
     rows.push(['Supernatant Pond', `${fmt(it.pond_m3 ?? s.tsf_pond_m3 ?? 0)} m³`]);
     rows.push(['Freeboard', `${fmt(it.freeboard_m ?? s.tsf_freeboard_m ?? 0, 2)} m`]);
+    if (it.raise_target_height_m != null && Number(it.raise_target_height_m) > Number(it.dam_height_m ?? 15) + 0.05) {
+      rows.push(['Dam Raise', `Constructing ${Number(it.dam_height_m).toFixed(1)} → ${Number(it.raise_target_height_m).toFixed(1)} m`]);
+    }
     if (it.target_freeboard_m != null) {
       rows.push(['Setpoint FB', `${Number(it.target_freeboard_m).toFixed(2)} m (${it.setpoint_status || 'active'})`]);
     }
@@ -4139,7 +4243,7 @@ function renderInspectorActions(hit, pinned) {
     `;
     box.hidden = false;
     $('btn-ed-tsf-raise')?.addEventListener('click', async () => {
-      await callTool('raise_tsf_dam', { tsf_id: hit.id, raise_m: 3.0 });
+      await callTool('raise_tsf_dam', { tsf_id: hit.id, raise_m: 3.0, staged: true });
       lastInspActionKey = '';
     });
     $('btn-ed-tsf-sp')?.addEventListener('click', async () => {
@@ -4233,6 +4337,10 @@ function renderInspector(hit, pinned = false) {
   }
   card.classList.toggle('pinned', pinned);
   card.hidden = false;
+  // Never overlap the top-center System Feedback banner when both are open
+  const fb = $('feedback-strip');
+  const fbOff = (fb && !fb.hidden) ? Math.min(82, Math.ceil(fb.getBoundingClientRect().height) + 10) : 0;
+  card.style.top = fbOff > 0 ? `calc(var(--top-offset) + ${fbOff}px)` : '';
   renderInspectorActions(hit, pinned);
 }
 
@@ -4648,6 +4756,32 @@ function updateHud(state) {
     $('fp-fin-main').textContent = fmtM(cash);
     $('fp-fin-sub').textContent = `Net ${net >= 0 ? '+' : ''}${fmtM(net)}`;
   }
+
+  // Update Interactive Beginner Guided Mission Bar (6 stages: Explore -> Pre-Strip -> Haul -> Process -> Water -> Living Expansion)
+  const mgBox = $('mission-guide');
+  if (mgBox) {
+    const rdM = s.readiness || {};
+    const stages = [
+      { ok: Boolean(rdM.drilled_ready), title: 'Explore', goal: 'Drill ≥ 4 exploration holes (Explore → Drill Grid) to map the orebody', topic: 'expansion' },
+      { ok: Boolean(rdM.topsoil_stripped && rdM.overburden_ready), title: 'Pre-Strip', goal: 'Strip 0.5 m topsoil to Topsoil Pile & click Free-Dig OB (0 kg explosives)', topic: 'geotech' },
+      { ok: Number(s.tonnes_dug ?? 0) >= 2000, title: 'Haulage', goal: 'Click Start to mine & haul ≥ 2,000 t ore/waste with closed mass balance', topic: 'bottlenecks' },
+      { ok: Number(s.ore_processed_t ?? 0) >= 200, title: 'Process', goal: 'Connect Ore Conveyor (+ Slurry Pipe for mills) to pour metal & earn revenue', topic: 'bottlenecks' },
+      { ok: (S.lastLayout?.water_ponds?.length || 0) >= 1 && ((S.lastLayout?.pumps?.length || 0) >= 1 || (S.lastLayout?.tsfs?.length || 0) >= 1), title: 'Water', goal: 'Build a Water Pond + Pump/TSF to manage zero-discharge site water', topic: 'water' },
+      { ok: Number(s.expansion_actions_count ?? 0) >= 1, title: 'Living Expansion', goal: 'Click any facility in Orbit mode to deepen Pit, add Lift, raise TSF, or set Pond setpoint', topic: 'expansion' },
+    ];
+    const doneN = stages.filter((st) => st.ok).length;
+    const cur = stages.find((st) => !st.ok);
+    const allDone = !cur;
+    mgBox.classList.toggle('done', allDone);
+    mgBox.dataset.topic = cur ? cur.topic : 'bottlenecks';
+    if ($('mg-badge')) $('mg-badge').textContent = allDone ? '✓ Mission 6/6' : `Mission ${doneN + 1}/6`;
+    if ($('mg-text')) $('mg-text').textContent = allDone ? 'Complete! Mine operating & expanded with 0.0 mass/water error.' : `${cur.title}: ${cur.goal}`;
+    if ($('mg-bar-fill')) $('mg-bar-fill').style.width = `${Math.round((doneN / stages.length) * 100)}%`;
+    const activeScen = String(s.active_scenario || '');
+    for (const sb of document.querySelectorAll('.mg-scen')) {
+      sb.classList.toggle('active', activeScen && sb.dataset.scenario === activeScen);
+    }
+  }
   const chkAutoBlast = $('chk-autoblast');
   if (chkAutoBlast && !autoBlastPending && typeof s.auto_blast === 'boolean') {
     chkAutoBlast.checked = s.auto_blast;
@@ -4877,6 +5011,27 @@ for (const chip of document.querySelectorAll('.tutor-chip')) {
     } catch (e) {
       log(`Tutor error: ${e.message}`);
     }
+  });
+}
+$('btn-mg-hint')?.addEventListener('click', async () => {
+  const topic = $('mission-guide')?.dataset.topic || 'expansion';
+  log(`> [Mission Tutor Hint] (${topic})`, 'you');
+  try {
+    const r = await post('/api/tool', { name: 'engineering_tutor', args: { topic } });
+    if (r && (r.reply || r.message)) log(r.reply || r.message, 'agent');
+    await pollNow();
+  } catch (e) {
+    log(`Tutor error: ${e.message}`);
+  }
+});
+for (const btn of document.querySelectorAll('.scenario-btn')) {
+  btn.addEventListener('click', async () => {
+    const sid = btn.dataset.scenario;
+    if (!sid) return;
+    closeAllMenus();
+    log(`> Loading starter scenario: ${sid}…`, 'you');
+    const r = await callTool('load_scenario', { scenario_id: sid });
+    if (r && r.ok !== false) await loadFull();
   });
 }
 function highlightSequenceButton(btnId) {

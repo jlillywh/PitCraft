@@ -257,6 +257,8 @@ class MineSim:
         self._pad_halted: dict[int, bool] = {}
         self._dump_bay_resources: dict[int, simpy.Resource] = {}
         self.dump_queue_s: float = 0.0
+        self.active_scenario: str = ""
+        self.expansion_actions_count: int = 0
 
         pl = cfg.get("plant", {})
         self.plant_step_s = float(pl.get("step_s", 300.0))
@@ -855,6 +857,10 @@ class MineSim:
                 tsf.setpoint_status = "pumping"
             else:
                 tsf.setpoint_status = "blocked"
+
+        # 6c. Phase 11.3 Staged TSF Embankment Raise Construction (progressive earthworks over simulated time)
+        for tsf in self.mine_layout.tsfs.values():
+            tsf.advance_embankment_raise(dt)
 
         # 7. Automatic pit sump dewatering (when dewatering is ON)
         if self.dewatering_on and self.water.pit_water_m3 > EPS:
@@ -3244,6 +3250,8 @@ class MineSim:
             "cost_per_oz_usd": econ["cost_per_oz_usd"],
             "cashflow_history": list(self.cashflow_history),
             "feedback_alerts": self.feedback_alerts(),
+            "active_scenario": self.active_scenario,
+            "expansion_actions_count": int(self.expansion_actions_count),
             "dump_queue_min_per_load": round((self.dump_queue_s / max(1, self.loads_dumped)) / 60.0, 2) if self.loads_dumped > 0 else 0.0,
             "iron_revenue_penalty_usd": round(sum(p.iron_revenue_penalty_usd for p in self.mine_layout.plants.values()), 2),
             "tsf_solids_t": round(wb["tsf_solids_t"], 1),

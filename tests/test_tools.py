@@ -336,6 +336,7 @@ def test_tool_specs_match_callable_tools():
         "raise_tsf_dam",
         "expand_dump_capacity",
         "toggle_pump",
+        "load_scenario",
         "engineering_tutor",
         "message_developer",
     }

@@ -138,3 +138,58 @@ def test_engineering_tutor_covers_all_topics_and_focuses_camera():
     # Verify camera UI action was queued for facility focus
     snap = w.state()
     assert len(snap.get("ui_actions") or []) >= 1
+
+
+def test_staged_tsf_embankment_raise_progresses_over_simulated_time():
+    cfg = merged(load_config(), {"scenario": {"start": "bare"}})
+    w = World(cfg)
+    assert tools.propose_tsf(w, x=45.0, y=265.0, width=100.0, length=80.0, dam_height_m=15.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    tsf = w.layout.tsfs[1]
+
+    # Schedule staged +3 m raise (1.5 m/day -> 2.0 sim days, zero instant pop-in!)
+    r = tools.raise_tsf_dam(w, tsf_id=1, raise_m=3.0, staged=True)
+    assert r["ok"] and r["staged"] is True
+    assert tsf.dam_height_m == pytest.approx(15.0, abs=1e-6)
+    assert tsf.raise_target_height_m == pytest.approx(18.0, abs=1e-6)
+    assert w.sim.expansion_actions_count >= 1
+
+    # After 1 sim day -> halfway built (~16.5 m)
+    w.advance(24 * 3600)
+    assert 16.0 < tsf.dam_height_m < 17.0
+    assert tsf.raise_target_height_m == pytest.approx(18.0, abs=1e-6)
+
+    # After 2 more sim days -> completed at 18.0 m
+    w.advance(2 * 24 * 3600)
+    assert tsf.dam_height_m == pytest.approx(18.0, abs=1e-4)
+    assert tsf.raise_target_height_m is None
+    assert w.sim.water_balance()["water_balance_error_m3"] == pytest.approx(0.0, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    "scenario_id,expected_deposit,expected_route",
+    [
+        ("gold_heap_leach", "gold", "heap_leach"),
+        ("copper_flotation", "copper", "flotation"),
+        ("iron_beneficiation", "iron", "beneficiation"),
+    ],
+)
+def test_three_commodity_starter_scenarios_run_with_exact_balances(scenario_id, expected_deposit, expected_route):
+    cfg = merged(load_config(), {"scenario": {"start": "bare"}})
+    w = World(cfg)
+    r = tools.load_scenario(w, scenario_id=scenario_id)
+    assert r["ok"], r
+    assert w.sim.active_scenario == scenario_id
+    assert w.sim.block_model.deposit == expected_deposit
+    assert w.layout.plants[1].route == expected_route
+    assert len(w.layout.drillholes) >= 4
+    assert len(w.layout.water_ponds) >= 1
+
+    # Complete Day 1 pre-strip and run 24 h of mining + milling -> exact 0.0 balances!
+    assert tools.strip_topsoil(w, pit_id=1, simulated=False)["ok"]
+    assert tools.strip_overburden(w, pit_id=1)["ok"]
+    w.advance(24 * 3600)
+    assert w.sim.dug_t > 5000.0
+    assert w.sim.mass_balance()["error_t"] == pytest.approx(0.0, abs=1e-5)
+    assert w.sim.mass_balance()["pit_volume_error_m3"] == pytest.approx(0.0, abs=1e-4)
+    assert w.sim.water_balance()["water_balance_error_m3"] == pytest.approx(0.0, abs=1e-4)

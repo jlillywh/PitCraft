@@ -2880,6 +2880,7 @@ def modify_pit(
                 berm_width_m=None if berm_width_m is None else _to_float(berm_width_m, "berm_width_m"),
             )
             world.sim.notify_pit_changed()
+            world.sim.expansion_actions_count += 1
             gt = world.sim.pit_geotech(pit)
         except ValueError as e:
             return {"ok": False, "message": str(e)}
@@ -2935,6 +2936,7 @@ def set_water_setpoint(
                 return {"ok": False, "message": f"target_depth_m must be between 0 and {max_op:.2f} m."}
             wp.target_depth_m = td
             wp.setpoint_status = "holding" if wp.water_depth_m <= td + 0.01 else "pumping"
+            world.sim.expansion_actions_count += 1
             return {
                 "ok": True,
                 "message": (
@@ -2963,6 +2965,7 @@ def set_water_setpoint(
                 return {"ok": False, "message": f"target_freeboard_m must be between 0.5 and {tsf.dam_height_m:g} m."}
             tsf.target_freeboard_m = tfb
             tsf.setpoint_status = "holding" if tsf.freeboard_m >= tfb - 0.01 else "pumping"
+            world.sim.expansion_actions_count += 1
             return {
                 "ok": True,
                 "message": (
@@ -2976,8 +2979,16 @@ def set_water_setpoint(
         return {"ok": False, "message": "target_type must be 'pond' or 'tsf'."}
 
 
-def raise_tsf_dam(world: World, tsf_id: int | None = None, raise_m: float = 3.0) -> dict:
-    """Phase 11.3: Stage an engineered TSF perimeter embankment crest raise (+1..+15 m) with CAPEX."""
+def raise_tsf_dam(
+    world: World,
+    tsf_id: int | None = None,
+    raise_m: float = 3.0,
+    staged: bool = False,
+) -> dict:
+    """Phase 11.3: Stage an engineered TSF perimeter embankment crest raise (+1..+15 m) with CAPEX.
+
+    When ``staged=True``, schedules progressive earthworks construction at 1.5 m/day over simulated time.
+    """
     try:
         dh = _to_float(raise_m, "raise_m")
     except ValueError as e:
@@ -2990,7 +3001,7 @@ def raise_tsf_dam(world: World, tsf_id: int | None = None, raise_m: float = 3.0)
         if tsf is None:
             return {"ok": False, "message": f"Unknown TSF id {tid}."}
         try:
-            new_h = tsf.raise_embankment(dh)
+            target_h = tsf.raise_embankment(dh, staged=bool(staged))
         except ValueError as e:
             return {"ok": False, "message": str(e)}
         perim_m = 2.0 * (tsf.rect[2] + tsf.rect[3])
@@ -2998,16 +3009,28 @@ def raise_tsf_dam(world: World, tsf_id: int | None = None, raise_m: float = 3.0)
         # Embankment crest raise volume ~ perimeter * raise_m * 10 m average berm cross-section
         capex_usd = round(perim_m * dh * 10.0 * ew_rate, 2)
         world.sim.earthworks_capex_usd += capex_usd
+        world.sim.expansion_actions_count += 1
         world.sim.record_cashflow_point(force=True)
         fb = tsf.freeboard_m
+        cur_h = tsf.dam_height_m
+    if staged:
+        days_est = dh / max(tsf.raise_rate_m_day, 0.1)
+        msg = (
+            f"Scheduled staged +{dh:g} m TSF {tid} embankment raise (target {target_h:.1f} m over ~{days_est:.1f} sim days, "
+            f"CAPEX ${capex_usd:,.0f}) — watch crest lift rise progressively in simulated time."
+        )
+    else:
+        msg = (
+            f"TSF {tid} embankment raised +{dh:g} m to {cur_h:.1f} m crest height "
+            f"(new freeboard {fb:.2f} m, CAPEX ${capex_usd:,.0f})."
+        )
     return {
         "ok": True,
-        "message": (
-            f"TSF {tid} embankment raised +{dh:g} m to {new_h:.1f} m crest height "
-            f"(new freeboard {fb:.2f} m, CAPEX ${capex_usd:,.0f})."
-        ),
+        "message": msg,
         "tsf_id": tid,
-        "dam_height_m": round(new_h, 2),
+        "dam_height_m": round(cur_h, 2),
+        "target_dam_height_m": round(target_h, 2),
+        "staged": bool(staged),
         "freeboard_m": round(fb, 2),
         "capex_usd": capex_usd,
     }
@@ -3032,6 +3055,7 @@ def expand_dump_capacity(world: World, dump_id: int, extra_lifts: int = 1) -> di
             return {"ok": False, "message": str(e)}
         capex_usd = round(120000.0 * add, 2)
         world.sim.earthworks_capex_usd += capex_usd
+        world.sim.expansion_actions_count += 1
         world.sim.record_cashflow_point(force=True)
         # Re-evaluate hysteresis halt immediately if new capacity drops fill below resume threshold
         world.sim._pad_is_halted(did, dump)
@@ -3084,6 +3108,12 @@ def toggle_pump(
         "active": bool(pm.get("active", True)),
         "capacity_m3_day": rate,
     }
+
+
+def load_scenario(world: World, scenario_id: str) -> dict:
+    """Load one of the 3 real-world commodity starter scenarios (gold_heap_leach, copper_flotation, iron_beneficiation)."""
+    from .scenarios import load_starter_scenario
+    return load_starter_scenario(world, scenario_id)
 
 
 def engineering_tutor(world: World, topic: str = "bottlenecks") -> dict:
@@ -3202,6 +3232,7 @@ TOOLS: dict[str, Callable] = {
     "propose_pump": propose_pump,
     "toggle_pump": toggle_pump,
     "set_climate": set_climate,
+    "load_scenario": load_scenario,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -3994,6 +4025,7 @@ TOOL_SPECS: list[dict] = [
             "properties": {
                 "tsf_id": {"type": "integer"},
                 "raise_m": {"type": "number", "description": "Crest height raise in metres (default 3.0)."},
+                "staged": {"type": "boolean", "description": "If true, construct embankment progressively over simulated time."},
             },
             "required": [],
         },
@@ -4021,6 +4053,23 @@ TOOL_SPECS: list[dict] = [
                 "capacity_m3_day": {"type": "number"},
             },
             "required": ["pump_id"],
+        },
+    },
+    {
+        "name": "load_scenario",
+        "description": (
+            "Reset the map and load one of the 3 real-world commodity starter scenarios: "
+            "'gold_heap_leach', 'copper_flotation', or 'iron_beneficiation'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "scenario_id": {
+                    "type": "string",
+                    "enum": ["gold_heap_leach", "copper_flotation", "iron_beneficiation"],
+                },
+            },
+            "required": ["scenario_id"],
         },
     },
     {

@@ -357,8 +357,8 @@ body.draw-mode #view { cursor: crosshair; }
 #console.collapsed { width: fit-content !important; min-width: 155px;
   max-width: min(680px, calc(100vw - var(--left-offset) - var(--right-offset))); }
 #console.collapsed #pending-bar { margin-top: 6px; margin-bottom: 0; }
-#log { height: 118px; overflow-y: auto; white-space: pre-wrap; font: 12px/1.4 ui-monospace, monospace;
-  padding: 2px 4px 6px; }
+#log { height: 64px; overflow-y: auto; white-space: pre-wrap; font: 11.5px/1.35 ui-monospace, monospace;
+  padding: 2px 4px 4px; }
 #log .you { color: var(--accent); }
 #log .sys { color: var(--muted); }
 #log .agent { color: #7dd3fc; }
@@ -534,11 +534,12 @@ body.hide-dh-labels .label-ore { display: none !important; }
 #tutor-chips {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
-  margin-bottom: 5px;
-  padding: 3px 2px 2px;
+  margin-bottom: 4px;
+  padding: 2px 2px 1px;
   border-top: 1px solid rgba(148, 163, 184, 0.16);
+  overflow-x: auto;
 }
 .tutor-lbl {
   font-size: 10px;
@@ -560,4 +561,79 @@ body.hide-dh-labels .label-ore { display: none !important; }
 .tutor-chip:hover {
   background: rgba(14, 116, 144, 0.48);
   color: #fff;
+}
+/* Phase 11 Interactive Beginner Guided Mission Bar & Starter Scenarios */
+#mission-guide {
+  margin-bottom: 3px;
+  padding: 3px 6px 3px;
+  border-radius: 5px;
+  background: rgba(15, 23, 34, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+.mg-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  font-size: 10.5px;
+}
+.mg-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(234, 179, 8, 0.2);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fde047;
+  white-space: nowrap;
+}
+#mission-guide.done .mg-badge {
+  background: rgba(52, 211, 153, 0.2);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+}
+.mg-text {
+  flex: 1;
+  min-width: 140px;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mg-sep { width: 1px; height: 14px; background: rgba(148, 163, 184, 0.25); }
+.mg-lbl { font-size: 10px; color: var(--muted); }
+.mg-btn, .mg-scen {
+  padding: 1px 6px;
+  font-size: 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.mg-btn {
+  background: rgba(14, 116, 144, 0.35);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #e0f2fe;
+  font-weight: 600;
+}
+.mg-scen {
+  background: rgba(51, 65, 85, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  color: #cbd5e1;
+}
+.mg-scen:hover, .mg-scen.active {
+  background: rgba(234, 179, 8, 0.22);
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+}
+.mg-bar {
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+#mg-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+  transition: width 0.25s ease;
 }

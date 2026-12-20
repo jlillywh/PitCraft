@@ -28,6 +28,11 @@
           <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-restart-sim" title="Rewind to Day 1 00:00 keeping all built mine components, roads, ponds &amp; fleet (pit unexcavated)">Restart Simulation (Keep Mine)</button>
           <button id="btn-reset" class="menu-action" type="button" role="menuitem" title="Clear all built components and start from bare ground at Day 1 00:00">Blank Slate (Reset All)</button>
           <div class="menu-sep"></div>
+          <div class="menu-group-lbl">Starter Scenarios</div>
+          <button class="menu-action scenario-btn" data-scenario="gold_heap_leach" type="button" role="menuitem" title="Arid Gold Oxide Heap Leach mine (zero slurry, sulfide refractory lesson)">Gold Oxide Heap Leach</button>
+          <button class="menu-action scenario-btn" data-scenario="copper_flotation" type="button" role="menuitem" title="Copper Porphyry Sulfide Flotation mine with PAF Dump &amp; TSF reclaim">Copper Porphyry Flotation</button>
+          <button class="menu-action scenario-btn" data-scenario="iron_beneficiation" type="button" role="menuitem" title="High-Tonnage Iron Ore Beneficiation mine (Fe dilution &amp; bay logistics)">Iron Ore Beneficiation</button>
+          <div class="menu-sep"></div>
           <label class="menu-field"><span>Deposit</span>
             <select id="sel-deposit" title="Switch mineral deposit preset">
               <option value="gold">Gold (Au)</option>
@@ -623,6 +628,19 @@
       <button id="btn-cancel" type="button">Cancel</button>
     </div>
     <div class="panel-body">
+      <div id="mission-guide" aria-label="Beginner Guided Mine Engineering Mission">
+        <div class="mg-row">
+          <span id="mg-badge" class="mg-badge">Mission 1/6</span>
+          <span id="mg-text" class="mg-text">Explore: Drill ≥ 4 holes to map the hidden orebody</span>
+          <button id="btn-mg-hint" type="button" class="mg-btn" title="Ask the Embedded AI Tutor for guidance on this stage">Tutor Hint</button>
+          <span class="mg-sep"></span>
+          <span class="mg-lbl">Scenarios:</span>
+          <button type="button" class="mg-scen scenario-btn" data-scenario="gold_heap_leach" title="Load Gold Oxide Heap Leach starter mine">Gold HL</button>
+          <button type="button" class="mg-scen scenario-btn" data-scenario="copper_flotation" title="Load Copper Porphyry Flotation starter mine">Copper</button>
+          <button type="button" class="mg-scen scenario-btn" data-scenario="iron_beneficiation" title="Load Iron Ore Beneficiation starter mine">Iron</button>
+        </div>
+        <div class="mg-bar"><div id="mg-bar-fill"></div></div>
+      </div>
       <div id="log"></div>
       <div id="tutor-chips" aria-label="Embedded AI Engineering Tutor prompts">
         <span class="tutor-lbl">AI Tutor:</span>

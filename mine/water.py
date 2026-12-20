@@ -174,21 +174,50 @@ class TailingsFacility:
         self.solids_t = 0.0
         self.beach_volume_m3 = 0.0
         self.pond_volume_m3 = 0.0
-        # Phase 11.1: Active operator freeboard setpoint & Phase 11.3 embankment raises
+        # Phase 11.1: Active operator freeboard setpoint & Phase 11.3 staged embankment raises
         self.target_freeboard_m: float | None = None
         self.setpoint_status: str = "none"  # "none" | "holding" | "pumping" | "blocked"
         self.raises_count: int = 0
+        self.base_dam_height_m: float = float(self.dam_height_m)
+        self.raise_target_height_m: float | None = None
+        self.raise_rate_m_day: float = 1.5
 
-    def raise_embankment(self, raise_m: float) -> float:
-        """Raise perimeter dam crest height by ``raise_m`` (1..15 m, max total 40 m)."""
+    def raise_embankment(self, raise_m: float, *, staged: bool = False) -> float:
+        """Raise perimeter dam crest height by ``raise_m`` (1..15 m, max total 40 m).
+
+        When ``staged=True``, schedules progressive earthworks construction at ``raise_rate_m_day``
+        so the dam wall rises visibly over simulated time (zero instant pop-in).
+        """
         dh = float(raise_m)
         if not (1.0 <= dh <= 15.0):
             raise ValueError("TSF embankment raise must be between 1 and 15 m.")
-        if self.dam_height_m + dh > 40.0 + EPS:
-            raise ValueError(f"TSF dam height cannot exceed 40 m (current {self.dam_height_m:.1f} m).")
-        self.dam_height_m += dh
+        ref_h = self.raise_target_height_m if self.raise_target_height_m is not None else self.dam_height_m
+        target_h = ref_h + dh
+        if target_h > 40.0 + EPS:
+            raise ValueError(f"TSF dam height cannot exceed 40 m (current/target {ref_h:.1f} m).")
         self.raises_count += 1
+        if staged:
+            self.raise_target_height_m = target_h
+            return target_h
+        self.dam_height_m = target_h
+        self.raise_target_height_m = None
         return self.dam_height_m
+
+    def advance_embankment_raise(self, dt_s: float) -> float:
+        """Advance any staged embankment raise over ``dt_s`` simulated seconds."""
+        if self.raise_target_height_m is None or dt_s <= EPS:
+            return 0.0
+        rem = self.raise_target_height_m - self.dam_height_m
+        if rem <= EPS:
+            self.dam_height_m = self.raise_target_height_m
+            self.raise_target_height_m = None
+            return 0.0
+        step_h = min(rem, self.raise_rate_m_day * (dt_s / 86400.0))
+        self.dam_height_m += step_h
+        if self.raise_target_height_m - self.dam_height_m <= 1e-4:
+            self.dam_height_m = self.raise_target_height_m
+            self.raise_target_height_m = None
+        return step_h
 
     @property
     def area_m2(self) -> float:
@@ -255,6 +284,8 @@ class TailingsFacility:
             "target_freeboard_m": None if self.target_freeboard_m is None else round(self.target_freeboard_m, 2),
             "setpoint_status": self.setpoint_status,
             "raises_count": int(self.raises_count),
+            "base_dam_height_m": round(self.base_dam_height_m, 2),
+            "raise_target_height_m": None if self.raise_target_height_m is None else round(self.raise_target_height_m, 2),
         }
 
 
