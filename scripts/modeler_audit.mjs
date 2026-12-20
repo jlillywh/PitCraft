@@ -475,6 +475,7 @@ async function main() {
       // Step 1: Strip Topsoil -> launches simulated dozers, wheel loader & topsoil trucks at 1x speed!
       await clickEl('#btn-strip-topsoil');
       await waitFor(`(window.__PITCRAFT_AUDIT__?.snapshot()?.topsoilCrew?.length || 0) >= 5`, 'Topsoil stripping crew (2 dozers + 1 loader + 2 trucks) spawned', 10000);
+      await apiPost('/api/command', { text: 'advance 15 min' });
       await sleep(1600);
       const tsLive = await audit3D('topsoil-crew-live');
       assert(tsLive.running, 'Expected simulation running at 1x during progressive topsoil stripping');

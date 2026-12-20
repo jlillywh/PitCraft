@@ -64,8 +64,43 @@ class Truck:
 
 
 @dataclass
+class TopsoilDozer:
+    """Crawler bulldozer sweeping systematic parallel lanes across a pit to push topsoil into a windrow."""
+    id: int
+    state: str = "travel"  # travel | push | deposit | done
+    p0: tuple[float, float] = (0.0, 0.0)
+    p1: tuple[float, float] = (0.0, 0.0)
+    t0: float = 0.0
+    t1: float = 0.0
+    heading: float = 0.0
+    blade_m3: float = 0.0
+    blade_t: float = 0.0
+    lane_id: int | None = None
+
+    def move(self, state: str, p0: tuple[float, float], p1: tuple[float, float], now: float, duration: float, heading: float | None = None) -> None:
+        self.state = state
+        self.p0 = (float(p0[0]), float(p0[1]))
+        self.p1 = (float(p1[0]), float(p1[1]))
+        self.t0 = float(now)
+        self.t1 = float(now + duration)
+        if heading is not None:
+            self.heading = float(heading)
+        elif math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > EPS:
+            self.heading = math.atan2(p1[1] - p0[1], p1[0] - p0[0])
+
+    def xy_at(self, now: float) -> tuple[float, float]:
+        if self.t1 <= self.t0:
+            return self.p1
+        f = min(max((now - self.t0) / (self.t1 - self.t0), 0.0), 1.0)
+        return (
+            self.p0[0] + f * (self.p1[0] - self.p0[0]),
+            self.p0[1] + f * (self.p1[1] - self.p0[1]),
+        )
+
+
+@dataclass
 class TopsoilTruck:
-    """Articulated haul truck cycling organic topsoil from the pit strip front to a Topsoil Pile."""
+    """Articulated haul truck cycling organic topsoil from the pit loading bay to strategic rows on Topsoil Pile."""
     id: int
     state: str = "queue"  # queue | load | haul | dump | return | done
     payload_t: float = 0.0
@@ -73,6 +108,7 @@ class TopsoilTruck:
     t0: float = 0.0
     t1: float = 0.0
     loads: int = 0
+    dump_xy: tuple[float, float] | None = None
 
     def set(self, state: str, now: float, duration: float = 0.0) -> None:
         self.state, self.t0, self.t1 = state, now, now + duration
@@ -1033,9 +1069,15 @@ class MineSim:
     # --- pre-strip earthworks (topsoil & free-dig overburden) -------------
     @property
     def topsoil_on_trucks_t(self) -> float:
+        """Total stripped topsoil currently in transit (on dozer blades + windrow + loader bucket + haul trucks)."""
         if not self.topsoil_ops:
             return 0.0
-        return float(sum(tr.payload_t for tr in self.topsoil_ops.get("trucks", [])))
+        ops = self.topsoil_ops
+        on_dozers = sum(d.blade_t for d in ops.get("dozers", []))
+        in_windrow = float(ops.get("windrow_t", 0.0))
+        on_loader = float(ops.get("loader_bucket_t", 0.0))
+        on_trucks = sum(tr.payload_t for tr in ops.get("trucks", []))
+        return float(on_dozers + in_windrow + on_loader + on_trucks)
 
     def _resolve_topsoil_route(self, pit_id: int, topsoil_id: int | None = None) -> tuple[Pit, int, Route]:
         if pit_id not in self.mine_layout.pits:
@@ -1094,15 +1136,34 @@ class MineSim:
         loose_m3 = bank_m3 * self.topsoil_swell
         pile = self.mine_layout.dumps[chosen_id]
         pile.place(loose_m3, tonnes=tonnes)
-        # Flush any in-transit topsoil trucks if progressive stripping was active
+        # Flush any in-transit topsoil (dozers + windrow + loader + trucks) if progressive stripping was active
         if self.topsoil_ops and self.topsoil_ops.get("pit_id") == pit_id:
-            for tr in self.topsoil_ops.get("trucks", []):
+            ops = self.topsoil_ops
+            flush_m3 = float(ops.get("windrow_m3", 0.0)) + float(ops.get("loader_bucket_m3", 0.0))
+            flush_t = float(ops.get("windrow_t", 0.0)) + float(ops.get("loader_bucket_t", 0.0))
+            ops["windrow_m3"] = 0.0
+            ops["windrow_t"] = 0.0
+            ops["loader_bucket_m3"] = 0.0
+            ops["loader_bucket_t"] = 0.0
+            for dz in ops.get("dozers", []):
+                flush_m3 += dz.blade_m3
+                flush_t += dz.blade_t
+                dz.blade_m3 = 0.0
+                dz.blade_t = 0.0
+                dz.state = "done"
+            for tr in ops.get("trucks", []):
                 if tr.payload_t > EPS:
-                    pile.place(tr.bank_m3 * self.topsoil_swell, tonnes=tr.payload_t)
+                    flush_m3 += tr.bank_m3
+                    flush_t += tr.payload_t
                     tr.payload_t = 0.0
                     tr.bank_m3 = 0.0
                 tr.set("done", self.env.now)
-            self.topsoil_ops["active"] = False
+            if flush_t > EPS:
+                pile.place(flush_m3 * self.topsoil_swell, tonnes=flush_t)
+            ops["active"] = False
+            ev = ops.get("windrow_event")
+            if ev is not None and not ev.triggered:
+                ev.succeed()
         self.topsoil_stripped_m3 += bank_m3
         self.topsoil_stripped_t += tonnes
         self.haul_tkm += tonnes * (chosen_route.length / 1000.0)
@@ -1118,38 +1179,88 @@ class MineSim:
         }
 
     def start_topsoil_stripping(self, pit_id: int, topsoil_id: int | None = None) -> dict:
-        """Start progressive SimPy topsoil stripping with bulldozers, wheel loader, and haul trucks."""
+        """Start progressive 3-stage SimPy topsoil stripping:
+        Bulldozers (systematic line-by-line lanes) -> Windrow Pile -> Wheel Loader V-cycle ->
+        Haul Trucks -> Strategic row layering inside Topsoil Pile."""
         if self.topsoil_ops and self.topsoil_ops.get("active"):
             raise ValueError("Topsoil stripping is already running — watch the dozers, loader, and trucks work or use Speed/Skip.")
         pit, chosen_id, chosen_route = self._resolve_topsoil_route(pit_id, topsoil_id)
-        target_m3 = pit.init_topsoil_strip(chosen_route.start, self.topsoil_depth_m)
+        lane_info = pit.init_topsoil_lanes(chosen_route.start, self.topsoil_depth_m, lane_width_m=6.0)
+        target_m3 = float(lane_info["target_m3"])
         target_t = target_m3 * self.topsoil_density
+        windrow_xy = lane_info["windrow_xy"]
+        push_ux, push_uy = lane_info["push_dir"]
+        lat_ux, lat_uy = -push_uy, push_ux  # perpendicular to push direction
+
+        # Position truck loading bay cleanly separated from the windrow so loader runs a realistic V-pattern
+        rx, ry = chosen_route.start
+        spot_xy = (rx + push_ux * 1.0 - lat_ux * 2.5, ry + push_uy * 1.0 - lat_uy * 2.5)
+        loader_home = (
+            0.5 * (windrow_xy[0] + spot_xy[0]) - push_ux * 1.5,
+            0.5 * (windrow_xy[1] + spot_xy[1]) + lat_uy * 3.0,
+        )
+        # Loader dump spot sits cleanly 5.6 m beside the truck's bed (zero cab overlap!)
+        loader_dump_xy = (
+            spot_xy[0] + lat_ux * 5.8 - push_ux * 1.2,
+            spot_xy[1] + lat_uy * 5.8 - push_uy * 1.2,
+        )
+        # Loader scoop spot stops 3.2 m in front of the windrow center, facing directly into the pile
+        loader_scoop_xy = (
+            windrow_xy[0] + push_ux * 3.5,
+            windrow_xy[1] + push_uy * 3.5,
+        )
 
         tc = self.topsoil_crew_cfg
         n_dozers = max(1, int(tc.get("dozer_count", 2)))
         n_trucks = max(1, int(tc.get("truck_count", 2)))
-        front_xy = (
-            self.terrain.cell_center(int(pit.topsoil_order[0]))
-            if pit.topsoil_order is not None and pit.topsoil_order.size > 0
-            else chosen_route.start
-        )
+        dozers = [
+            TopsoilDozer(
+                id=i + 1,
+                p0=windrow_xy,
+                p1=windrow_xy,
+                t0=float(self.env.now),
+                t1=float(self.env.now),
+                heading=math.atan2(push_uy, push_ux),
+            )
+            for i in range(n_dozers)
+        ]
         trucks = [TopsoilTruck(id=i + 1) for i in range(n_trucks)]
         ops = {
             "active": True,
             "pit_id": pit_id,
             "topsoil_id": chosen_id,
             "route": chosen_route,
+            "lanes": lane_info["lanes"],
+            "push_dir": (push_ux, push_uy),
+            "side": lane_info["side"],
+            "windrow_xy": windrow_xy,
+            "spot_xy": spot_xy,
+            "loader_home": loader_home,
+            "loader_scoop_xy": loader_scoop_xy,
+            "loader_dump_xy": loader_dump_xy,
+            "windrow_m3": 0.0,
+            "windrow_t": 0.0,
+            "windrow_event": self.env.event(),
+            "dozers": dozers,
+            "dozers_done": False,
             "loader_res": simpy.Resource(self.env, capacity=1),
-            "loader_state": "waiting",
+            "loader_state": "idle",  # idle | approach_pile | scoop | carry_to_truck | dump_truck | return_pile | done
+            "loader_p0": loader_home,
+            "loader_p1": loader_home,
+            "loader_t0": float(self.env.now),
+            "loader_t1": float(self.env.now),
+            "loader_heading": math.atan2(windrow_xy[1] - loader_home[1], windrow_xy[0] - loader_home[0]),
+            "loader_bucket_m3": 0.0,
+            "loader_bucket_t": 0.0,
             "loader_truck_id": None,
-            "dozer_count": n_dozers,
             "trucks": trucks,
-            "front_xy": front_xy,
             "target_m3": target_m3,
             "target_t": target_t,
             "started_t": float(self.env.now),
         }
         self.topsoil_ops = ops
+        for dz in dozers:
+            self.env.process(self._topsoil_dozer_cycle(dz, ops))
         for tr in trucks:
             self.env.process(self._topsoil_truck_cycle(tr, ops))
         return {
@@ -1160,11 +1271,122 @@ class MineSim:
             "road_m": round(chosen_route.length, 1),
             "dozers": n_dozers,
             "trucks": n_trucks,
+            "lanes": len(lane_info["lanes"]),
             "explosives_kg": 0.0,
             "simulated": True,
         }
 
+    def _wake_topsoil_loader(self, ops: dict) -> None:
+        ev = ops.get("windrow_event")
+        if ev is not None and not ev.triggered:
+            ops["windrow_event"] = self.env.event()
+            ev.succeed()
+
+    def _topsoil_dozer_cycle(self, dz: TopsoilDozer, ops: dict):
+        """Each bulldozer claims lanes systematically and slot-dozes in ~28 m strokes from near to far,
+        cutting cells live under its blade and depositing pushed soil into the collection windrow."""
+        env = self.env
+        pit = self.mine_layout.pits[ops["pit_id"]]
+        wx, wy = ops["windrow_xy"]
+        push_ux, push_uy = ops["push_dir"]
+        push_hdg = math.atan2(push_uy, push_ux)
+        back_hdg = math.atan2(-push_uy, -push_ux)
+        v_push = 1.65    # ~6 km/h steady dozing push speed
+        v_travel = 3.2   # ~11.5 km/h unloaded positioning / reverse
+        stroke_len = 28.0
+        sub_step_m = 4.0
+
+        cur_xy = dz.p1
+        while ops["active"]:
+            # Claim next unclaimed unstripped lane systematically
+            lane = next((ln for ln in ops["lanes"] if not ln["claimed"] and not ln["done"]), None)
+            if lane is None:
+                break
+            lane["claimed"] = True
+            dz.lane_id = lane["id"]
+
+            col_x, col_y = lane["collection_xy"]
+            lane_len = float(lane["length_m"])
+            cleared = float(lane["cleared_to"])
+
+            while ops["active"] and cleared < lane_len - EPS:
+                seg_end = min(lane_len, cleared + stroke_len)
+                # Point at the far end of this push stroke (recall push_dir points FROM far -> collection)
+                start_pt = (col_x - push_ux * max(0.0, seg_end - 11.0), col_y - push_uy * max(0.0, seg_end - 11.0))
+                dist_tr = math.hypot(start_pt[0] - cur_xy[0], start_pt[1] - cur_xy[1])
+                if dist_tr > 0.5:
+                    dur = max(1.5, dist_tr / v_travel)
+                    dz.move("travel", cur_xy, start_pt, env.now, dur, heading=math.atan2(start_pt[1] - cur_xy[1], start_pt[0] - cur_xy[0]))
+                    yield env.timeout(dur)
+                    cur_xy = start_pt
+                if not ops["active"]:
+                    break
+
+                # Push forward systematically toward collection edge, stripping cells right under the blade!
+                d_cur = seg_end
+                while ops["active"] and d_cur > 0.0:
+                    d_next = max(0.0, d_cur - sub_step_m)
+                    p_next = (col_x - push_ux * max(0.0, d_next - 11.0), col_y - push_uy * max(0.0, d_next - 11.0))
+                    seg_d = max(0.5, math.hypot(p_next[0] - cur_xy[0], p_next[1] - cur_xy[1]))
+                    dur_p = max(0.8, seg_d / v_push)
+                    dz.move("push", cur_xy, p_next, env.now, dur_p, heading=push_hdg)
+                    yield env.timeout(dur_p)
+                    # Cut the exact terrain band the blade just swept over!
+                    got_m3 = pit.strip_topsoil_lane_band(lane, d_next, d_cur)
+                    if got_m3 > EPS:
+                        got_t = got_m3 * self.topsoil_density
+                        dz.blade_m3 += got_m3
+                        dz.blade_t += got_t
+                        self.topsoil_stripped_m3 += got_m3
+                        self.topsoil_stripped_t += got_t
+                    cur_xy = p_next
+                    d_cur = d_next
+
+                # Push the full blade load across to the Windrow Pile and deposit it!
+                if ops["active"]:
+                    d_to_w = math.hypot(wx - cur_xy[0], wy - cur_xy[1])
+                    if d_to_w > 1.0:
+                        dur_w = max(1.2, d_to_w / v_push)
+                        dz.move("deposit", cur_xy, (wx, wy), env.now, dur_w, heading=math.atan2(wy - cur_xy[1], wx - cur_xy[0]))
+                        yield env.timeout(dur_w)
+                        cur_xy = (wx, wy)
+                    if dz.blade_t > EPS:
+                        ops["windrow_m3"] += dz.blade_m3
+                        ops["windrow_t"] += dz.blade_t
+                        dz.blade_m3 = 0.0
+                        dz.blade_t = 0.0
+                        self._wake_topsoil_loader(ops)
+
+                cleared = seg_end
+                lane["cleared_to"] = cleared
+
+            # Ensure any tiny trailing edge cells in the lane are finished
+            rem_m3 = pit.strip_topsoil_lane_band(lane, 0.0, lane_len + 2.0)
+            if rem_m3 > EPS:
+                rem_t = rem_m3 * self.topsoil_density
+                self.topsoil_stripped_m3 += rem_m3
+                self.topsoil_stripped_t += rem_t
+                ops["windrow_m3"] += rem_m3
+                ops["windrow_t"] += rem_t
+                self._wake_topsoil_loader(ops)
+            lane["done"] = True
+
+        dz.move("done", cur_xy, cur_xy, env.now, 0.0, heading=back_hdg)
+        if all(d.state == "done" for d in ops["dozers"]):
+            ops["dozers_done"] = True
+            self._wake_topsoil_loader(ops)
+
+    def _set_loader_move(self, ops: dict, state: str, p0: tuple[float, float], p1: tuple[float, float], duration: float, heading: float) -> None:
+        ops["loader_state"] = state
+        ops["loader_p0"] = (float(p0[0]), float(p0[1]))
+        ops["loader_p1"] = (float(p1[0]), float(p1[1]))
+        ops["loader_t0"] = float(self.env.now)
+        ops["loader_t1"] = float(self.env.now + duration)
+        ops["loader_heading"] = float(heading)
+
     def _topsoil_truck_cycle(self, tr: TopsoilTruck, ops: dict):
+        """Topsoil haul truck: queue -> V-pattern wheel-loader loading from windrow ->
+        haul out road -> drive INSIDE Topsoil Pile to strategic layering cell -> dump -> return."""
         env = self.env
         tc = self.topsoil_crew_cfg
         payload_t = float(tc.get("truck_payload_t", 40.0))
@@ -1175,49 +1397,101 @@ class MineSim:
         v_empty = kmh_to_ms(float(tc.get("speed_empty_kmh", 28.0)))
         bucket_m3 = bucket_t / max(self.topsoil_density, EPS)
 
-        pit = self.mine_layout.pits[ops["pit_id"]]
         pile = self.mine_layout.dumps[ops["topsoil_id"]]
         route: Route = ops["route"]
         loader_res: simpy.Resource = ops["loader_res"]
+        wx, wy = ops["windrow_xy"]
+        sx, sy = ops["spot_xy"]
+        ld_home = ops["loader_home"]
+        ld_scoop = ops["loader_scoop_xy"]
+        ld_dump = ops["loader_dump_xy"]
+        hdg_to_pile = math.atan2(wy - ld_scoop[1], wx - ld_scoop[0])
+        hdg_to_truck = math.atan2(sy - ld_dump[1], sx - ld_dump[0])
 
-        while ops["active"] and not pit.topsoil_stripped:
+        while ops["active"]:
+            if ops["dozers_done"] and ops["windrow_t"] <= EPS:
+                break
             tr.set("queue", env.now)
             with loader_res.request() as req:
                 yield req
-                if not ops["active"] or pit.topsoil_stripped:
+                if not ops["active"] or (ops["dozers_done"] and ops["windrow_t"] <= EPS):
                     break
-                n_passes = max(1, int(round(payload_t / max(bucket_t, EPS))))
-                tr.set("load", env.now, n_passes * pass_s)
-                ops["loader_state"] = "loading"
+
+                tr.set("load", env.now, max(1, int(round(payload_t / max(bucket_t, EPS)))) * pass_s)
                 ops["loader_truck_id"] = tr.id
-                while tr.payload_t < payload_t - 0.5 * bucket_t and not pit.topsoil_stripped and ops["active"]:
-                    got_m3, front_xy = pit.strip_topsoil_step(bucket_m3, self.topsoil_depth_m, start_xy=route.start)
-                    if got_m3 <= EPS:
+
+                while ops["active"] and tr.payload_t < payload_t - 0.5 * bucket_t:
+                    # Wait for bulldozers to push fresh soil into the Windrow Pile
+                    while ops["active"] and ops["windrow_t"] <= EPS and not ops["dozers_done"]:
+                        self._set_loader_move(ops, "idle", ld_home, ld_home, 0.0, hdg_to_pile)
+                        yield ops["windrow_event"]
+                    if not ops["active"] or ops["windrow_t"] <= EPS:
                         break
-                    got_t = got_m3 * self.topsoil_density
-                    tr.bank_m3 += got_m3
-                    tr.payload_t += got_t
-                    self.topsoil_stripped_m3 += got_m3
-                    self.topsoil_stripped_t += got_t
-                    if front_xy is not None:
-                        ops["front_xy"] = front_xy
+
+                    # V-Cycle 1: Approach Windrow Pile & scoop dark organic topsoil!
+                    t_app = pass_s * 0.28
+                    self._set_loader_move(ops, "approach_pile", ld_home, ld_scoop, t_app, hdg_to_pile)
+                    yield env.timeout(t_app)
+                    if not ops["active"]:
+                        break
+
+                    take_m3 = min(bucket_m3, ops["windrow_m3"])
+                    take_t = min(take_m3 * self.topsoil_density, ops["windrow_t"])
+                    ops["windrow_m3"] = max(0.0, ops["windrow_m3"] - take_m3)
+                    ops["windrow_t"] = max(0.0, ops["windrow_t"] - take_t)
+                    ops["loader_bucket_m3"] = take_m3
+                    ops["loader_bucket_t"] = take_t
+
+                    t_sc = pass_s * 0.20
+                    self._set_loader_move(ops, "scoop", ld_scoop, ld_scoop, t_sc, hdg_to_pile)
+                    yield env.timeout(t_sc)
+
+                    # V-Cycle 2: Back out & carry raised full bucket to truck's side bed!
+                    t_car = pass_s * 0.26
+                    self._set_loader_move(ops, "carry_to_truck", ld_scoop, ld_dump, t_car, hdg_to_truck)
+                    yield env.timeout(t_car)
+
+                    # V-Cycle 3: Tilt bucket & pour dark organic soil into the truck bed!
+                    t_dmp = pass_s * 0.16
+                    self._set_loader_move(ops, "dump_truck", ld_dump, ld_dump, t_dmp, hdg_to_truck)
+                    yield env.timeout(t_dmp)
+                    tr.bank_m3 += ops["loader_bucket_m3"]
+                    tr.payload_t += ops["loader_bucket_t"]
+                    ops["loader_bucket_m3"] = 0.0
+                    ops["loader_bucket_t"] = 0.0
+
+                    # V-Cycle 4: Return to home staging point
+                    t_ret = pass_s * 0.10
+                    self._set_loader_move(ops, "return_pile", ld_dump, ld_home, t_ret, hdg_to_pile)
+                    yield env.timeout(t_ret)
                     tr.t1 = env.now + pass_s
-                    yield env.timeout(pass_s)
-                ops["loader_state"] = "waiting"
+
                 ops["loader_truck_id"] = None
+                self._set_loader_move(ops, "idle", ld_home, ld_home, 0.0, hdg_to_pile)
 
             if tr.payload_t <= EPS:
-                break
+                if ops["dozers_done"] and ops["windrow_t"] <= EPS:
+                    break
+                continue
 
-            # Drive from pit strip front out to Topsoil Pile
-            fx, fy = ops["front_xy"]
-            in_pit_dist = math.hypot(fx - route.start[0], fy - route.start[1])
-            total_dist = route.length + in_pit_dist
+            # Assign strategic layering dump coordinate INSIDE Topsoil Pile (row-by-row back-to-front!)
+            dx_p, dy_p = pile.current_place_xy()
+            # Keep concurrent dumping trucks laterally separated inside the pad
+            for other in ops["trucks"]:
+                if other is not tr and other.dump_xy is not None and other.state in ("haul", "dump"):
+                    if math.hypot(other.dump_xy[0] - dx_p, other.dump_xy[1] - dy_p) < 7.0:
+                        px0, py0, pw0, pl0 = pile.rect
+                        dy_p = min(max(dy_p + (8.0 if tr.id % 2 == 0 else -8.0), py0 + 5.0), py0 + pl0 - 5.0)
+            tr.dump_xy = (dx_p, dy_p)
+
+            in_pit_dist = math.hypot(sx - route.start[0], sy - route.start[1])
+            in_pad_dist = math.hypot(dx_p - route.end[0], dy_p - route.end[1])
+            total_dist = in_pit_dist + route.length + in_pad_dist
             haul_s = max(14.0, total_dist / max(v_load, 0.5))
             tr.set("haul", env.now, haul_s)
             yield env.timeout(haul_s)
 
-            # Reverse and tip dark organic topsoil onto Topsoil Pile
+            # Tip dark organic topsoil right onto the active layering row inside Topsoil Pile!
             tr.set("dump", env.now, dump_s)
             yield env.timeout(dump_s)
             if tr.payload_t > EPS:
@@ -1227,15 +1501,17 @@ class MineSim:
                 tr.payload_t = 0.0
                 tr.bank_m3 = 0.0
 
-            if not ops["active"] or pit.topsoil_stripped:
+            if not ops["active"] or (ops["dozers_done"] and ops["windrow_t"] <= EPS):
+                tr.dump_xy = None
                 break
 
             ret_s = max(10.0, total_dist / max(v_empty, 0.5))
             tr.set("return", env.now, ret_s)
             yield env.timeout(ret_s)
+            tr.dump_xy = None
 
         tr.set("done", env.now)
-        if all(t.state == "done" for t in ops["trucks"]):
+        if ops["dozers_done"] and all(t.state == "done" for t in ops["trucks"]):
             ops["active"] = False
             ops["loader_state"] = "done"
             self.record_cashflow_point(force=True)
@@ -2434,101 +2710,104 @@ class MineSim:
         return data
 
     def topsoil_ops_snapshot(self) -> dict | None:
-        """Live 3D poses for the progressive topsoil stripping crew (bulldozers, wheel loader, haul trucks)."""
+        """Live 3D poses for the 3-stage topsoil crew: systematic lane dozers, growing windrow pile,
+        V-pattern wheel loader, and topsoil trucks driving inside Topsoil Pile for row layering."""
         ops = self.topsoil_ops
         if not ops or not ops.get("active"):
             return None
         pit = self.mine_layout.pits.get(ops["pit_id"])
+        pile = self.mine_layout.dumps.get(ops["topsoil_id"])
         route: Route = ops["route"]
-        if pit is None:
+        if pit is None or pile is None:
             return None
 
         now = float(self.env.now)
-        px, py, pw, pl = pit.rect
         rx, ry = route.start
-        fx, fy = ops["front_xy"]
+        ex, ey = route.end
+        wx, wy = ops["windrow_xy"]
+        sx, sy = ops["spot_xy"]
 
-        # Direction from the topsoil road portal into the pit (pushing direction back toward the loader)
-        dx, dy = fx - rx, fy - ry
-        d_in = math.hypot(dx, dy)
-        if d_in > EPS:
-            ux, uy = dx / d_in, dy / d_in
-        else:
-            ux, uy = 1.0, 0.0
-        lx_v, ly_v = -uy, ux  # lateral vector perpendicular to strip advance
-
-        # Wheel loader stands slightly between the portal and the active strip front
-        loader_dist = max(4.0, d_in - 6.0)
-        ld_x = min(max(rx + ux * loader_dist, px + 4.0), px + pw - 4.0)
-        ld_y = min(max(ry + uy * loader_dist, py + 4.0), py + pl - 4.0)
-        ld_z = self.terrain.height_at(ld_x, ld_y)
-
-        # Truck loading spot sits ~10 m toward the topsoil road portal from the wheel loader
-        spot_x = min(max(ld_x - ux * 10.0, px + 3.0), px + pw - 3.0)
-        spot_y = min(max(ld_y - uy * 10.0, py + 3.0), py + pl - 3.0)
-
-        # 2 Crawler Bulldozers pushing topsoil strips toward the loader along the advancing front
+        # 1. Systematic lane-sweeping bulldozers
         dozers = []
-        n_dz = int(ops.get("dozer_count", 2))
-        for i in range(n_dz):
-            phase = ((now * 0.045) + i * 0.5) % 1.0
-            # Push forward toward loader (0..0.65), reverse back into unstripped soil (0.65..1.0)
-            push_u = (phase / 0.65) if phase < 0.65 else (1.0 - (phase - 0.65) / 0.35)
-            lat = ((i - (n_dz - 1) * 0.5) * 16.0) + math.sin(now * 0.015 + i) * 3.0
-            # Advance from 14 m ahead of loader down to 3 m ahead of loader, facing loader (-ux, -uy)
-            ahead = 14.0 - push_u * 10.5
-            dz_x = min(max(ld_x + ux * ahead + lx_v * lat, px + 4.0), px + pw - 4.0)
-            dz_y = min(max(ld_y + uy * ahead + ly_v * lat, py + 4.0), py + pl - 4.0)
-            dz_z = self.terrain.height_at(dz_x, dz_y)
+        for dz in ops["dozers"]:
+            if dz.state == "done":
+                continue
+            dx_p, dy_p = dz.xy_at(now)
+            dz_z = self.terrain.height_at(dx_p, dy_p)
             dozers.append({
-                "id": i + 1,
-                "x": round(dz_x, 2),
-                "y": round(dz_y, 2),
+                "id": dz.id,
+                "state": dz.state,
+                "x": round(dx_p, 2),
+                "y": round(dy_p, 2),
                 "z": round(dz_z, 2),
-                "heading": round(math.atan2(-uy, -ux), 4),
-                "pushing": phase < 0.65,
-                "phase": round(phase, 3),
+                "heading": round(dz.heading, 4),
+                "pushing": dz.state in ("push", "deposit"),
+                "blade_t": round(dz.blade_t, 1),
             })
 
-        # Topsoil haul trucks moving along pit interior <-> topsoil haul road <-> Topsoil Pile
+        # 2. V-pattern front-end wheel loader physically shuttling Windrow Pile <-> Truck Side Bed
+        lt0, lt1 = ops["loader_t0"], ops["loader_t1"]
+        lf = 1.0 if lt1 <= lt0 else min(max((now - lt0) / (lt1 - lt0), 0.0), 1.0)
+        lp0, lp1 = ops["loader_p0"], ops["loader_p1"]
+        ld_x = lp0[0] + lf * (lp1[0] - lp0[0])
+        ld_y = lp0[1] + lf * (lp1[1] - lp0[1])
+        ld_z = self.terrain.height_at(ld_x, ld_y)
+
+        # 3. Topsoil haul trucks: Pit Loading Bay -> Topsoil Road -> INSIDE Topsoil Pile layering spot!
         L = max(route.length, 1.0)
-        in_len = math.hypot(spot_x - rx, spot_y - ry)
-        total_len = L + in_len
+        in_pit_len = math.hypot(sx - rx, sy - ry)
         trucks_out = []
         queue_rank = 0
         for tr in ops["trucks"]:
             if tr.state == "done":
                 continue
             frac = 1.0 if tr.t1 <= tr.t0 else min(max((now - tr.t0) / (tr.t1 - tr.t0), 0.0), 1.0)
+            dx_dump, dy_dump = tr.dump_xy if tr.dump_xy is not None else pile.current_place_xy()
+            in_pad_len = math.hypot(dx_dump - ex, dy_dump - ey)
+            total_len = max(in_pit_len + L + in_pad_len, 1.0)
+
             if tr.state == "load":
-                tx, ty = spot_x, spot_y
-                hdg = math.atan2(ry - spot_y, rx - spot_x)
+                tx, ty = sx, sy
+                # Face outward along the road so the wheel loader cleanly loads its side bed
+                r_x1, r_y1, hdg = route.point_at(0.0)
             elif tr.state == "queue":
                 queue_rank += 1
-                back_s = min(L * 0.45, queue_rank * 13.0)
+                back_s = min(L * 0.55, queue_rank * 13.0)
                 tx, ty, hdg = route.point_at(back_s)
                 hdg += math.pi
             elif tr.state == "haul":
                 dist = frac * total_len
-                if dist <= in_len and in_len > EPS:
-                    u = dist / in_len
-                    tx = spot_x + u * (rx - spot_x)
-                    ty = spot_y + u * (ry - spot_y)
-                    hdg = math.atan2(ry - spot_y, rx - spot_x)
+                if dist <= in_pit_len and in_pit_len > EPS:
+                    u = dist / in_pit_len
+                    tx = sx + u * (rx - sx)
+                    ty = sy + u * (ry - sy)
+                    hdg = math.atan2(ry - sy, rx - sx)
+                elif dist <= in_pit_len + L:
+                    tx, ty, hdg = route.point_at(min(L, dist - in_pit_len))
                 else:
-                    tx, ty, hdg = route.point_at(min(L, dist - in_len))
+                    u = min(1.0, (dist - in_pit_len - L) / max(in_pad_len, EPS))
+                    tx = ex + u * (dx_dump - ex)
+                    ty = ey + u * (dy_dump - ey)
+                    hdg = math.atan2(dy_dump - ey, dx_dump - ex)
             elif tr.state == "dump":
-                tx, ty, hdg = route.point_at(L)
+                tx, ty = dx_dump, dy_dump
+                # Reverse cleanly so tailgate faces the back layering row and cab faces the exit road!
+                hdg = math.atan2(ey - dy_dump, ex - dx_dump)
             else:  # return
                 dist = (1.0 - frac) * total_len
-                if dist <= in_len and in_len > EPS:
-                    u = dist / in_len
-                    tx = spot_x + u * (rx - spot_x)
-                    ty = spot_y + u * (ry - spot_y)
-                    hdg = math.atan2(spot_y - ry, spot_x - rx)
-                else:
-                    tx, ty, hdg = route.point_at(min(L, dist - in_len))
+                if dist <= in_pit_len and in_pit_len > EPS:
+                    u = dist / in_pit_len
+                    tx = sx + u * (rx - sx)
+                    ty = sy + u * (ry - sy)
+                    hdg = math.atan2(sy - ry, sx - rx)
+                elif dist <= in_pit_len + L:
+                    tx, ty, hdg = route.point_at(min(L, dist - in_pit_len))
                     hdg += math.pi
+                else:
+                    u = min(1.0, (dist - in_pit_len - L) / max(in_pad_len, EPS))
+                    tx = ex + u * (dx_dump - ex)
+                    ty = ey + u * (dy_dump - ey)
+                    hdg = math.atan2(ey - dy_dump, ex - dx_dump)
             tz = self.terrain.height_at(tx, ty)
             trucks_out.append({
                 "id": tr.id,
@@ -2551,14 +2830,23 @@ class MineSim:
             "progress": round(prog, 4),
             "stripped_t": round(self.topsoil_stripped_t, 1),
             "target_t": round(float(ops["target_t"]), 1),
+            "windrow": {
+                "x": round(wx, 2),
+                "y": round(wy, 2),
+                "z": round(self.terrain.height_at(wx, wy), 2),
+                "tonnes": round(float(ops["windrow_t"]), 1),
+                "loose_m3": round(float(ops["windrow_m3"] * self.topsoil_swell), 1),
+                "heading": round(math.atan2(ops["push_dir"][1], ops["push_dir"][0]), 4),
+            },
             "dozers": dozers,
             "loader": {
                 "id": 1,
                 "x": round(ld_x, 2),
                 "y": round(ld_y, 2),
                 "z": round(ld_z, 2),
-                "heading": round(math.atan2(spot_y - ld_y, spot_x - ld_x), 4),
+                "heading": round(ops["loader_heading"], 4),
                 "state": ops["loader_state"],
+                "has_load": ops["loader_bucket_t"] > EPS,
                 "truck_id": ops["loader_truck_id"],
             },
             "trucks": trucks_out,

@@ -75,7 +75,7 @@ const S = {
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null, excavators: new Map(),
-  topsoilDozers: new Map(), topsoilLoader: null, topsoilTrucks: new Map(), wasTopsoilStripping: false,
+  topsoilDozers: new Map(), topsoilLoader: null, topsoilTrucks: new Map(), topsoilWindrow: null, wasTopsoilStripping: false,
   conveyorBelts: [], dumpRamps: [], pitWallRamps: new Map(), dozers: [], loaders: [],
   dozerPhases: new Map(), loaderPhases: new Map(),
   pitLakeGroup: null, lastStats: null, lastReadiness: null, pinnedInspect: null,
@@ -119,6 +119,7 @@ function heightAt(x, y) {
 
 // ---------------------------------------------------------------- terrain
 const GROUND = [0.47, 0.55, 0.31], GROUND_HIGH = [0.60, 0.58, 0.38];
+const SUBSOIL = [0.60, 0.43, 0.27];
 const ROCK_TOP = [0.66, 0.55, 0.42], ROCK_DEEP = [0.40, 0.38, 0.37];
 const BLASTED = [0.84, 0.62, 0.36];
 const WASTE = [0.58, 0.52, 0.46];
@@ -161,8 +162,12 @@ function colourVertex(k, colours) {
   } else {
     const dz = S.heights[k] - S.original[k];
     if (dz < -0.05) {
-      const f = Math.min(-dz / 30, 1);
-      c = [0, 1, 2].map((n) => ROCK_TOP[n] + (ROCK_DEEP[n] - ROCK_TOP[n]) * f);
+      if (dz > -0.75) {
+        c = SUBSOIL;
+      } else {
+        const f = Math.min((-dz - 0.75) / 29, 1);
+        c = [0, 1, 2].map((n) => ROCK_TOP[n] + (ROCK_DEEP[n] - ROCK_TOP[n]) * f);
+      }
     } else if (dz > 0.05) {
       const f = Math.min(dz / 20, 1) * 0.12;
       const base = isInRects(k, S.orePadRects)
@@ -2436,6 +2441,11 @@ function clearTopsoilCrew() {
   }
   for (const t of S.topsoilTrucks.values()) { t.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(t.obj); }
   S.topsoilTrucks.clear();
+  if (S.topsoilWindrow) {
+    S.topsoilWindrow.obj.traverse((o) => { if (o.element) o.element.remove(); });
+    scene.remove(S.topsoilWindrow.obj);
+    S.topsoilWindrow = null;
+  }
 }
 
 function clearEquipment() {
@@ -2479,6 +2489,37 @@ function updateTopsoilCrewTargets(ops) {
       d.obj.traverse((o) => { if (o.element) o.element.remove(); });
       scene.remove(d.obj);
       S.topsoilDozers.delete(id);
+    }
+  }
+
+  // 1b. Growing/shrinking dark-brown organic topsoil windrow pile built by the bulldozers
+  if (ops.windrow) {
+    const w = ops.windrow;
+    if (!S.topsoilWindrow) {
+      const wg = new THREE.Group();
+      const ridge = new THREE.Group();
+      for (const [ox, oz, r, h] of [[0, 0, 3.6, 2.2], [0.4, -3.4, 2.8, 1.8], [-0.4, 3.4, 2.8, 1.8]]) {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), TOPSOIL_LOAD);
+        cone.position.set(ox, h * 0.45, oz);
+        ridge.add(cone);
+      }
+      wg.add(ridge);
+      const wTag = label('Windrow', 'label label-facility');
+      wTag.position.set(0, 4.2, 0);
+      wg.add(wTag);
+      scene.add(wg);
+      S.topsoilWindrow = { obj: wg, ridge, tag: wTag };
+    }
+    const wr = S.topsoilWindrow;
+    const wz = S.heights ? heightAt(w.x, w.y) : w.z;
+    wr.obj.position.copy(toV(w.x, w.y, wz));
+    wr.obj.rotation.y = w.heading || 0;
+    const hasSoil = Number(w.tonnes || 0) > 0.5;
+    wr.obj.visible = hasSoil;
+    if (hasSoil) {
+      const sc = Math.min(1.75, Math.max(0.35, Math.cbrt(Number(w.tonnes) / 75.0)));
+      wr.ridge.scale.set(sc, sc, sc * 1.2);
+      if (wr.tag.element) wr.tag.element.textContent = `Windrow (${fmt(w.tonnes)} t)`;
     }
   }
 
@@ -2712,23 +2753,16 @@ function visualGoalForEntity(entity, isTruck) {
     }
 
     // 2. Dump/stockpile access ramp climbing & side-by-side multi-bay tipping on top deck
-    if (t.state === 'dump' || t.state === 'haul' || t.state === 'return') {
+    // (Topsoil trucks drive directly inside Topsoil Pile to strategic back-to-front row-layering coordinates!)
+    if (t.material !== 'topsoil' && (t.state === 'dump' || t.state === 'haul' || t.state === 'return')) {
       const ramp = findNearestDumpRamp(t.x, t.y, t.state === 'dump' ? 50.0 : 22.0);
       if (ramp) {
         if (t.state === 'dump') {
-          // Assign each concurrently dumping truck at this ramp its own side-by-side tipping bay
-          const dumpers = [];
-          for (const [tid, trObj] of S.trucks) {
-            if (trObj.target && trObj.target.state === 'dump') {
-              const dr = findNearestDumpRamp(trObj.target.x, trObj.target.y, 50.0);
-              if (dr && dr.id === ramp.id) dumpers.push(tid);
-            }
-          }
-          dumpers.sort((a, b) => a - b);
-          const rank = Math.max(0, dumpers.indexOf(t.id));
+          // Stable per-truck tipping bay assignment so concurrent dumpers never swap bays or cross paths
           const bayPattern = [0, -1, 1, -2, 2];
-          const step = Math.min(8.8, Math.max(6.8, ramp.maxLat));
-          const bayLat = (bayPattern[rank % bayPattern.length] || 0) * step;
+          const step = Math.min(8.8, Math.max(7.2, ramp.maxLat));
+          const slotIdx = (Math.max(1, Number(t.id || 1)) - 1) % bayPattern.length;
+          const bayLat = bayPattern[slotIdx] * step;
           // Back truck up on top of the active deck so rear tailgate tips onto the open tipping zone
           const bx = ramp.crestX - ramp.ux * 5.6 + ramp.lx * bayLat;
           const by = ramp.crestY - ramp.uy * 5.6 + ramp.ly * bayLat;
@@ -5357,32 +5391,31 @@ function updateTopsoilCrewAnimation(dt, f) {
       ld.obj.rotation.y = angleLerp(ld.obj.rotation.y, t.heading, f);
     }
     clampAboveGround(ld.obj.position, 0.15);
-    const loading = S.running && t.state === 'loading';
-    if (loading) ld.phase = (ld.phase + dt * 0.28) % 1.0;
-    const p = ld.phase;
-    let boomAngle = 0.08, bucketAngle = 0.15, showLoad = false, pouring = false;
-    if (loading) {
-      if (p < 0.28) {
-        const k = smooth(p / 0.28);
-        boomAngle = -0.30 + k * 0.05;
-        bucketAngle = 0.25 - k * 0.65;
-        showLoad = k > 0.55;
-      } else if (p < 0.58) {
-        const k = smooth((p - 0.28) / 0.30);
-        boomAngle = -0.25 + k * 0.90;
-        bucketAngle = -0.40 - k * 0.25;
-        showLoad = true;
-      } else if (p < 0.80) {
-        const k = smooth((p - 0.58) / 0.22);
-        boomAngle = 0.65;
-        bucketAngle = -0.65 + k * 1.45;
-        showLoad = k < 0.65;
-        pouring = true;
-      } else {
-        const k = smooth((p - 0.80) / 0.20);
-        boomAngle = 0.65 - k * 0.95;
-        bucketAngle = 0.80 - k * 0.55;
-      }
+    const st = t.state || 'idle';
+    let boomAngle = 0.08, bucketAngle = 0.15, showLoad = Boolean(t.has_load), pouring = false;
+    if (st === 'approach_pile') {
+      boomAngle = -0.26;
+      bucketAngle = 0.18;
+      showLoad = false;
+    } else if (st === 'scoop') {
+      ld.phase = (ld.phase + dt * 1.2) % 1.0;
+      boomAngle = -0.28 + Math.sin(ld.phase * Math.PI) * 0.15;
+      bucketAngle = -0.35;
+      showLoad = true;
+    } else if (st === 'carry_to_truck') {
+      boomAngle = 0.58;
+      bucketAngle = -0.55;
+      showLoad = true;
+    } else if (st === 'dump_truck') {
+      ld.phase = (ld.phase + dt * 2.5) % 1.0;
+      boomAngle = 0.68;
+      bucketAngle = 0.78;
+      showLoad = true;
+      pouring = S.running;
+    } else if (st === 'return_pile') {
+      boomAngle = 0.05;
+      bucketAngle = 0.15;
+      showLoad = false;
     }
     ld.boomPivot.rotation.z = boomAngle;
     ld.bucketPivot.rotation.z = bucketAngle;
@@ -5394,7 +5427,7 @@ function updateTopsoilCrewAnimation(dt, f) {
       ld.obj.worldToLocal(tip);
       ld.pourStream.position.copy(tip);
       for (let i = 0; i < ld.pourChunks.length; i++) {
-        const cp = ((p - 0.58) * 6 + i / ld.pourChunks.length) % 1.0;
+        const cp = (ld.phase + i / ld.pourChunks.length) % 1.0;
         ld.pourChunks[i].position.y = -cp * 2.4;
       }
     }

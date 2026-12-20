@@ -190,6 +190,8 @@ class Pit:
         self.topsoil_order: np.ndarray | None = None
         self.topsoil_ptr: int = 0
         self.topsoil_thickness_m: float = 0.0
+        self.topsoil_lanes: list[dict] = []
+        self.topsoil_cell_done: set[int] = set()
         self.free_dig_bank_m3 = 0.0
         self.overburden_free_dig_done = False
 
@@ -280,25 +282,24 @@ class Pit:
         )
         return 0.0 if abs(rem) <= EPS else max(0.0, rem)
 
-    def init_topsoil_strip(
+    def init_topsoil_lanes(
         self,
         start_xy: tuple[float, float],
         thickness_m: float = 0.5,
-    ) -> float:
-        """Prepare progressive strip-by-strip topsoil removal ordered from the topsoil road entrance."""
+        lane_width_m: float = 6.0,
+    ) -> dict:
+        """Divide the pit into systematic parallel bulldozer push lanes running across the full pit
+        from the far end toward the topsoil collection edge nearest start_xy."""
         if self.topsoil_stripped:
             raise ValueError("Topsoil has already been stripped from this pit")
         if self.removed_bank_m3 > EPS or self.blasted_bank_m3 > EPS:
             raise ValueError("Cannot strip topsoil after rock blasting or excavation has begun")
         h = min(float(thickness_m), self.bench_thickness(0) * 0.5)
         if h <= EPS:
-            return 0.0
+            return {"target_m3": 0.0, "lanes": [], "windrow_xy": start_xy, "push_dir": (-1.0, 0.0), "side": "west"}
+
         x0, y0, w, l = self.rect
         rx, ry = float(start_xy[0]), float(start_xy[1])
-        j, i = np.divmod(self.cells, self.terrain.nx)
-        cx = (i + 0.5) * self.terrain.cell
-        cy = (j + 0.5) * self.terrain.cell
-        # Pick the pit edge closest to the topsoil haul road and advance in 8 m dozer push strips
         sides = [
             (abs(rx - x0), "west"),
             (abs(rx - (x0 + w)), "east"),
@@ -307,24 +308,142 @@ class Pit:
         ]
         sides.sort(key=lambda s: s[0])
         side = sides[0][1]
+
+        j, i = np.divmod(self.cells, self.terrain.nx)
+        cx = (i + 0.5) * self.terrain.cell
+        cy = (j + 0.5) * self.terrain.cell
+
+        # Push direction goes FROM far edge TO collection edge (where windrow & loader sit).
+        # `along` is distance FROM collection edge (0 at windrow edge -> lane_len at far edge)
+        # so slot-dozing strokes strip 0..30 m, 30..60 m, 60..90 m systematically into the windrow!
         if side == "west":
-            primary = np.floor((cx - x0) / 8.0)
-            secondary = np.abs(cy - ry)
+            push_ux, push_uy = -1.0, 0.0
+            lane_len = w
+            along = cx - x0
+            across = cy - y0
+            across_span = l
+            portal_across = min(max(ry - y0, 0.0), l)
+            windrow_xy = (x0 + 11.0, min(max(ry + 4.5, y0 + 10.0), y0 + l - 10.0))
         elif side == "east":
-            primary = np.floor(((x0 + w) - cx) / 8.0)
-            secondary = np.abs(cy - ry)
+            push_ux, push_uy = 1.0, 0.0
+            lane_len = w
+            along = (x0 + w) - cx
+            across = cy - y0
+            across_span = l
+            portal_across = min(max(ry - y0, 0.0), l)
+            windrow_xy = (x0 + w - 11.0, min(max(ry + 4.5, y0 + 10.0), y0 + l - 10.0))
         elif side == "south":
-            primary = np.floor((cy - y0) / 8.0)
-            secondary = np.abs(cx - rx)
+            push_ux, push_uy = 0.0, -1.0
+            lane_len = l
+            along = cy - y0
+            across = cx - x0
+            across_span = w
+            portal_across = min(max(rx - x0, 0.0), w)
+            windrow_xy = (min(max(rx + 4.5, x0 + 10.0), x0 + w - 10.0), y0 + 11.0)
         else:
-            primary = np.floor(((y0 + l) - cy) / 8.0)
-            secondary = np.abs(cx - rx)
-        idx_order = np.lexsort((secondary, primary))
-        self.topsoil_order = self.cells[idx_order].copy()
+            push_ux, push_uy = 0.0, 1.0
+            lane_len = l
+            along = (y0 + l) - cy
+            across = cx - x0
+            across_span = w
+            portal_across = min(max(rx - x0, 0.0), w)
+            windrow_xy = (min(max(rx + 4.5, x0 + 10.0), x0 + w - 10.0), y0 + l - 11.0)
+
+        lw = max(4.0, float(lane_width_m))
+        n_lanes = max(1, int(math.ceil(across_span / lw)))
+        lane_ids = np.minimum(n_lanes - 1, np.floor(across / lw).astype(np.int64))
+
+        lanes: list[dict] = []
+        for lid in range(n_lanes):
+            mask = lane_ids == lid
+            if not np.any(mask):
+                continue
+            l_cells = self.cells[mask]
+            l_along = along[mask]
+            ord_idx = np.argsort(l_along)
+            l_cells = l_cells[ord_idx]
+            l_along = l_along[ord_idx]
+            mid_across = min((lid + 0.5) * lw, across_span - 2.0)
+            if side == "west":
+                col_xy = (x0 + 11.0, y0 + mid_across)
+                far_xy = (x0 + w - 2.0, y0 + mid_across)
+            elif side == "east":
+                col_xy = (x0 + w - 11.0, y0 + mid_across)
+                far_xy = (x0 + 2.0, y0 + mid_across)
+            elif side == "south":
+                col_xy = (x0 + mid_across, y0 + 11.0)
+                far_xy = (x0 + mid_across, y0 + l - 2.0)
+            else:
+                col_xy = (x0 + mid_across, y0 + l - 11.0)
+                far_xy = (x0 + mid_across, y0 + 2.0)
+            lanes.append({
+                "id": len(lanes),
+                "cells": l_cells,
+                "along": l_along,
+                "cleared_to": 0.0,
+                "collection_xy": col_xy,
+                "far_xy": far_xy,
+                "length_m": max(4.0, lane_len),
+                "dist_to_portal": abs(mid_across - portal_across),
+                "claimed": False,
+                "done": False,
+            })
+
+        lanes.sort(key=lambda ln: ln["dist_to_portal"])
+        for idx_l, ln in enumerate(lanes):
+            ln["id"] = idx_l
+
+        self.topsoil_lanes = lanes
+        self.topsoil_order = np.concatenate([ln["cells"] for ln in lanes]) if lanes else self.cells.copy()
         self.topsoil_ptr = 0
+        self.topsoil_cell_done = set()
         self.topsoil_thickness_m = h
         self.topsoil_in_progress = True
-        return float(self.cells.size * self.terrain.cell_area * h)
+        target_m3 = float(self.cells.size * self.terrain.cell_area * h)
+        return {
+            "target_m3": target_m3,
+            "lanes": lanes,
+            "windrow_xy": windrow_xy,
+            "push_dir": (push_ux, push_uy),
+            "side": side,
+        }
+
+    def strip_topsoil_lane_band(self, lane: dict, d_lo: float, d_hi: float) -> float:
+        """Strip all unstripped cells in `lane` whose distance from collection edge is in [d_lo, d_hi]."""
+        if self.topsoil_stripped or lane["done"]:
+            return 0.0
+        h = self.topsoil_thickness_m
+        cells = lane["cells"]
+        along = lane["along"]
+        lo = min(float(d_lo), float(d_hi)) - 1e-6
+        hi = max(float(d_lo), float(d_hi)) + 1e-6
+        i0 = int(np.searchsorted(along, lo, side="left"))
+        i1 = int(np.searchsorted(along, hi, side="right"))
+        if i1 <= i0:
+            return 0.0
+        flat = self.terrain.flat
+        count = 0
+        for idx in cells[i0:i1]:
+            i_idx = int(idx)
+            if i_idx not in self.topsoil_cell_done:
+                self.terrain.set_flat(i_idx, float(flat[i_idx]) - h)
+                self.topsoil_cell_done.add(i_idx)
+                count += 1
+        got_m3 = float(count * self.terrain.cell_area * h)
+        self.topsoil_stripped_m3 += got_m3
+        if len(self.topsoil_cell_done) >= int(self.cells.size):
+            self.topsoil_stripped = True
+            self.topsoil_in_progress = False
+        return got_m3
+
+    def init_topsoil_strip(
+        self,
+        start_xy: tuple[float, float],
+        thickness_m: float = 0.5,
+    ) -> float:
+        """Prepare progressive strip-by-strip topsoil removal ordered from the topsoil road entrance."""
+        info = self.init_topsoil_lanes(start_xy, thickness_m)
+        return float(info["target_m3"])
 
     def strip_topsoil_step(
         self,
@@ -375,7 +494,12 @@ class Pit:
             return 0.0
         area = self.terrain.cell_area
         flat = self.terrain.flat
-        if self.topsoil_order is not None:
+        if self.topsoil_cell_done:
+            rem_cells = [int(c) for c in self.cells if int(c) not in self.topsoil_cell_done]
+            for ln in self.topsoil_lanes:
+                ln["ptr"] = int(ln["cells"].size)
+                ln["done"] = True
+        elif self.topsoil_order is not None:
             rem_cells = self.topsoil_order[self.topsoil_ptr :]
             self.topsoil_ptr = int(self.topsoil_order.size)
         else:
@@ -383,7 +507,8 @@ class Pit:
         for idx in rem_cells:
             i_idx = int(idx)
             self.terrain.set_flat(i_idx, float(flat[i_idx]) - h)
-        vol = float(rem_cells.size * area * h)
+            self.topsoil_cell_done.add(i_idx)
+        vol = float(len(rem_cells) * area * h)
         self.topsoil_stripped = True
         self.topsoil_in_progress = False
         self.topsoil_stripped_m3 += vol
@@ -708,7 +833,7 @@ class Dump:
         if cells.size == 0:
             raise ValueError("dump footprint is outside the terrain")
         self.cells = cells
-        self.order = _order_by_distance(terrain, cells, *tip_xy)
+        self.order = self._order_cells(tip_xy)
         self.base = terrain.flat[self.order].copy()
         self.max_height = self._compute_max_heights(self.order)
         self.lift = 0
@@ -722,6 +847,39 @@ class Dump:
         self.placed_domains: dict[str, float] = {
             "overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0,
         }
+
+    def _order_cells(self, tip_xy: tuple[float, float]) -> np.ndarray:
+        """Order placement cells: topsoil piles use back-to-front row layering (paddock dumping) so trucks
+        never drive over fresh soft soil; waste/ore dumps advance outward from tip_xy."""
+        if self.kind != "topsoil":
+            return _order_by_distance(self.terrain, self.cells, *tip_xy)
+        x0, y0, w, l = self.rect
+        tx, ty = float(tip_xy[0]), float(tip_xy[1])
+        j, i = np.divmod(self.cells, self.terrain.nx)
+        cx = (i + 0.5) * self.terrain.cell
+        cy = (j + 0.5) * self.terrain.cell
+        # Distance FROM entrance (fill farthest back row first -> work forward toward entrance in 8 m rows)
+        sides = [
+            (abs(tx - (x0 + w)), "east"),
+            (abs(tx - x0), "west"),
+            (abs(ty - (y0 + l)), "north"),
+            (abs(ty - y0), "south"),
+        ]
+        sides.sort(key=lambda s: s[0])
+        side = sides[0][1]
+        if side == "east":
+            row = np.floor((cx - x0) / 8.0)     # West back first -> East entrance last
+            col = cy - y0
+        elif side == "west":
+            row = np.floor(((x0 + w) - cx) / 8.0)
+            col = cy - y0
+        elif side == "north":
+            row = np.floor((cy - y0) / 8.0)
+            col = cx - x0
+        else:
+            row = np.floor(((y0 + l) - cy) / 8.0)
+            col = cx - x0
+        return self.cells[np.lexsort((col, row))].copy()
 
     def _compute_max_heights(self, order: np.ndarray) -> np.ndarray:
         """Per-cell maximum stable fill height above original ground for 37° angle-of-repose slopes."""
@@ -764,9 +922,20 @@ class Dump:
         """Re-order placement cells from a new tip point (only before dumping starts)."""
         if self.placed_loose_m3 > 0:
             return
-        self.order = _order_by_distance(self.terrain, self.cells, *tip_xy)
+        self.order = self._order_cells(tip_xy)
         self.base = self.terrain.flat[self.order].copy()
         self.max_height = self._compute_max_heights(self.order)
+
+    def current_place_xy(self) -> tuple[float, float]:
+        """World (x, y) of the active placement cell (clamped safely inside the pad)."""
+        cx, cy = self.terrain.cell_center(self.current_cell())
+        x0, y0, w, l = self.rect
+        mx = min(4.5, w * 0.25)
+        my = min(4.5, l * 0.25)
+        return (
+            min(max(cx, x0 + mx), x0 + w - mx),
+            min(max(cy, y0 + my), y0 + l - my),
+        )
 
     @property
     def lift_capacity_m3(self) -> float:
