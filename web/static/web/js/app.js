@@ -227,6 +227,8 @@ const S = {
   trucks: new Map(), excavator: null, excavators: new Map(),
   topsoilDozers: new Map(), topsoilLoader: null, topsoilTrucks: new Map(), topsoilWindrow: null, wasTopsoilStripping: false,
   conveyorBelts: [], dumpRamps: [], pitWallRamps: new Map(), dozers: [], loaders: [],
+  plantAgitators: [], plantVapors: [], tsfSpigots: [], tsfPonds: [],
+  waterTruck: null, drillRig: null, animClock: 0,
   dozerPhases: new Map(), loaderPhases: new Map(),
   pitLakeGroup: null, lastStats: null, lastReadiness: null, pinnedInspect: null,
   simTime: 0, passTime: 30, running: false, assigned: false,
@@ -1172,12 +1174,17 @@ function buildLayout(layout) {
     }
   }
 
-  // Render processing plants with route-specific 3D industrial PBR silhouettes.
+  // Render processing plants with route-specific 3D industrial PBR silhouettes + live agitators & stack vapor.
   const plants = layout.plants || [];
+  S.plantAgitators = [];
+  S.plantVapors = [];
   const padMat = new THREE.MeshStandardMaterial({ color: 0x767f87, roughness: 0.92, metalness: 0.04 });
   const hallMat = new THREE.MeshStandardMaterial({ color: 0x3b7699, map: TEX.steel, roughness: 0.48, metalness: 0.35 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0xb0c2d4, roughness: 0.42, metalness: 0.45 });
   const tankMat = new THREE.MeshStandardMaterial({ color: 0xd6dfe8, roughness: 0.30, metalness: 0.62 });
+  const agitatorMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.5 });
+  const stackMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.55, metalness: 0.45 });
+  const vaporMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9, transparent: true, opacity: 0.38, depthWrite: false });
   const leachMat = new THREE.MeshStandardMaterial({ color: 0x8b6b43, roughness: 0.95, metalness: 0.02 });
   const linerMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.72, metalness: 0.10 });
   const plsMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.20, metalness: 0.15 });
@@ -1208,11 +1215,16 @@ function buildLayout(layout) {
       const hall = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.44, 11, plLen * 0.58), hallMat);
       hall.position.copy(toV(px + pw * 0.27, py + plLen * 0.5, z0 + 6.3));
       g.add(hall);
-      // Circular tailings thickener
+      // Circular tailings thickener with rotating rake bridge
       const thickR = Math.min(pw * 0.18, plLen * 0.34, 12);
       const thick = new THREE.Mesh(new THREE.CylinderGeometry(thickR, thickR, 4.5, 20), tankMat);
       thick.position.copy(toV(px + pw * 0.74, py + plLen * 0.5, z0 + 3.0));
       g.add(thick);
+      const rake = new THREE.Group();
+      rake.position.copy(toV(px + pw * 0.74, py + plLen * 0.5, z0 + 5.4));
+      rake.add(box(thickR * 1.85, 0.35, 0.6, agitatorMat, 0, 0, 0));
+      g.add(rake);
+      S.plantAgitators.push({ obj: rake, speed: 0.7 });
     } else if (rt === 'beneficiation') {
       const pad = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.94, 0.8, plLen * 0.94), padMat);
       pad.position.copy(toV(px + pw / 2, py + plLen / 2, z0 + 0.4));
@@ -1234,6 +1246,19 @@ function buildLayout(layout) {
       const roof = new THREE.Mesh(new THREE.BoxGeometry(hallW + 1, 1.0, hallL + 1), roofMat);
       roof.position.copy(toV(px + pw * 0.28, py + plLen * 0.5, z0 + 0.8 + hallH + 0.5));
       g.add(roof);
+      // Exhaust/vapor stack on mill hall roof
+      const stackX = px + pw * 0.16, stackY = py + plLen * 0.65;
+      const stackTopZ = z0 + 0.8 + hallH + 6.5;
+      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.25, 6.2, 12), stackMat);
+      stack.position.copy(toV(stackX, stackY, z0 + 0.8 + hallH + 3.4));
+      g.add(stack);
+      for (let vi = 0; vi < 4; vi++) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(1.3, 8, 6), vaporMat.clone());
+        puff.position.copy(toV(stackX, stackY, stackTopZ + vi * 2.5));
+        puff.visible = false;
+        g.add(puff);
+        S.plantVapors.push({ mesh: puff, base: toV(stackX, stackY, stackTopZ), phase: vi / 4 });
+      }
       const tankR = Math.min(pw * 0.08, plLen * 0.14, 5.5);
       const tankH = 9;
       for (let ti = 0; ti < 4; ti++) {
@@ -1242,6 +1267,14 @@ function buildLayout(layout) {
         const tank = new THREE.Mesh(new THREE.CylinderGeometry(tankR, tankR, tankH, 14), tankMat);
         tank.position.copy(toV(tx, ty, z0 + 0.8 + tankH / 2));
         g.add(tank);
+        // Spinning CIL leach tank agitator paddle + drive gearbox on top rim
+        const ag = new THREE.Group();
+        ag.position.copy(toV(tx, ty, z0 + 0.8 + tankH + 0.35));
+        ag.add(box(tankR * 1.75, 0.28, 0.45, agitatorMat, 0, 0, 0));
+        ag.add(box(0.45, 0.28, tankR * 1.75, agitatorMat, 0, 0, 0));
+        ag.add(box(0.9, 0.9, 0.9, stackMat, 0, 0.55, 0));
+        g.add(ag);
+        S.plantAgitators.push({ obj: ag, speed: 1.5 + (ti % 2) * 0.35 });
       }
     }
     const prodTxt = pl.fe_recovered_t > 0
@@ -1254,11 +1287,14 @@ function buildLayout(layout) {
     g.add(plLabel);
   }
 
-  // Render Tailings Storage Facilities (perimeter embankments + translucent supernatant pond).
+  // Render Tailings Storage Facilities (perimeter embankments + translucent supernatant pond + live slurry spigot).
   const tsfs = layout.tsfs || [];
   S.tsfRects = tsfs.map((t) => t.rect);
+  S.tsfSpigots = [];
+  S.tsfPonds = [];
   const damMat = new THREE.MeshStandardMaterial({ color: 0x827665, map: TEX.terrain, roughness: 0.94, metalness: 0.02 });
   const pondMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.16, metalness: 0.18, transparent: true, opacity: 0.76, side: THREE.DoubleSide });
+  const slurryFoamMat = new THREE.MeshBasicMaterial({ color: 0xe2d9c8, transparent: true, opacity: 0.65, depthWrite: false });
   for (const tsf of tsfs) {
     g.add(outline(tsf.rect, 0x38bdf8));
     const [tx, ty, tw, tl] = tsf.rect;
@@ -1278,11 +1314,26 @@ function buildLayout(layout) {
       g.add(wall);
     }
     if (tsf.pond_volume_m3 > 1) {
-      const pond = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(1, tw - wallT), Math.max(1, tl - wallT)), pondMat);
+      const pMat = pondMat.clone();
+      const pond = new THREE.Mesh(new THREE.PlaneGeometry(Math.max(1, tw - wallT), Math.max(1, tl - wallT)), pMat);
       pond.rotation.x = -Math.PI / 2;
       pond.position.copy(toV(tx + tw / 2, ty + tl / 2, tsf.pond_elevation_m + 0.15));
       g.add(pond);
+      S.tsfPonds.push({ mesh: pond, baseY: (tsf.pond_elevation_m + 0.15) - S.zRef });
     }
+    // Perimeter tailings slurry spigot nozzle + pulsing discharge plume on East embankment crest
+    const spigX = tx + tw - 2.0, spigY = ty + tl * 0.5;
+    const spigZ = baseZ + h - 0.8;
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 5.0, 10), stackMat);
+    nozzle.rotation.z = Math.PI / 2;
+    nozzle.position.copy(toV(spigX, spigY, spigZ));
+    g.add(nozzle);
+    const fan = new THREE.Mesh(new THREE.ConeGeometry(2.6, 8.5, 10), slurryFoamMat.clone());
+    fan.rotation.z = -Math.PI / 2.6;
+    fan.position.copy(toV(spigX - 4.5, spigY, Math.max(baseZ + 1.5, (tsf.pond_elevation_m || baseZ + 2) + 2.5)));
+    fan.visible = false;
+    g.add(fan);
+    S.tsfSpigots.push({ mesh: fan, phase: 0 });
     const tsfLabel = label(
       `TSF ${tsf.id} (${fmt(tsf.solids_t)} t · pond ${fmt(tsf.pond_volume_m3)} m³ · FB ${Number(tsf.freeboard_m).toFixed(1)} m)`,
       'label label-facility'
@@ -1588,6 +1639,51 @@ function buildLayout(layout) {
     pmTag.position.set(0, 5.2, 0);
     pg.add(pmTag);
     g.add(pg);
+  }
+
+  // Render living model-railroad support operations: Water Truck (WT1) & Blast-Hole Drill Rig (DR1)
+  S.waterTruck = null;
+  if (roads.length) {
+    let bestPts = null;
+    let bestLen = 0;
+    for (const pts of roads) {
+      if (!pts || pts.length < 2) continue;
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      if (total > bestLen) { bestLen = total; bestPts = pts; }
+    }
+    if (bestPts && bestLen >= 25) {
+      const cum = [0];
+      for (let i = 1; i < bestPts.length; i++) {
+        cum.push(cum[i - 1] + Math.hypot(bestPts[i][0] - bestPts[i - 1][0], bestPts[i][1] - bestPts[i - 1][1]));
+      }
+      const wt = makeWaterTruck();
+      g.add(wt.obj);
+      S.waterTruck = { ...wt, pts: bestPts, cum, totalLen: bestLen, phase: 0.25, dir: 1 };
+    }
+  }
+
+  S.drillRig = null;
+  if (pits.length) {
+    const pit0 = pits[0];
+    if (pit0.topsoil_stripped) {
+      const [px, py, pw, pl] = pit0.rect;
+      const lp = pit0.loading_point || [px + pw, py + pl * 0.5];
+      // Stage drill rig on the bench corner opposite the haul entrance so it never blocks loading or trucks
+      const dxSign = lp[0] > px + pw * 0.5 ? -1 : 1;
+      const dySign = lp[1] > py + pl * 0.5 ? -1 : 1;
+      const baseX = px + pw * (dxSign < 0 ? 0.26 : 0.74);
+      const baseY = py + pl * (dySign < 0 ? 0.28 : 0.72);
+      const rig = makeBlastDrillRig();
+      g.add(rig.obj);
+      const holes = [
+        [baseX, baseY],
+        [baseX + 7, baseY],
+        [baseX + 7, baseY + 7],
+        [baseX, baseY + 7],
+      ];
+      S.drillRig = { ...rig, holes, phase: 0, holeIdx: 0 };
+    }
   }
 
   // Enable crisp real-time PBR shadows on all solid built facilities while keeping water planes / road strips shadow-receiving
@@ -2464,6 +2560,16 @@ function updatePending(pending) {
 const mat = (c, roughness = 0.52, metalness = 0.18) => new THREE.MeshStandardMaterial({ color: c, roughness, metalness });
 const YELLOW = mat(0xf2b632, 0.36, 0.24), DARK = mat(0x282c32, 0.86, 0.12), GREY = mat(0x8894a0, 0.42, 0.35);
 const WASTE_LOAD = mat(0x8a6a4a, 0.95, 0.02), ORE_LOAD = mat(0xe8bd42, 0.78, 0.15), PAF_LOAD = mat(0x8b3fd9, 0.85, 0.08), TOPSOIL_LOAD = mat(0x4b3621, 0.96, 0.02);
+const BEACON_MAT = new THREE.MeshStandardMaterial({ color: 0xffb300, emissive: 0xff8f00, emissiveIntensity: 1.4, roughness: 0.2, metalness: 0.1 });
+const HEADLIGHT_MAT = new THREE.MeshStandardMaterial({ color: 0xfffde7, emissive: 0xfff5c0, emissiveIntensity: 1.2, roughness: 0.15, metalness: 0.1 });
+const DUST_PUFF_MAT = new THREE.MeshBasicMaterial({ color: 0xc2b29a, transparent: true, opacity: 0.34, depthWrite: false });
+
+function addSafetyBeacon(parent, x, y, z) {
+  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.42, 8), BEACON_MAT);
+  b.position.set(x, y, z);
+  parent.add(b);
+  return b;
+}
 
 function box(w, h, d, m, x, y, z) {
   const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -2481,11 +2587,24 @@ function makeTruck(id, labelPrefix = 'T') {
     const w = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 1.0, 16), DARK);
     w.rotation.x = Math.PI / 2;
     w.position.set(x, 1.4, z);
+    w.castShadow = true;
     g.add(w);
   }
-  // Cab & hood (fixed on chassis)
+  // Cab & hood (fixed on chassis) + headlights + amber roof safety beacon
   g.add(box(2.4, 2.2, 5.2, YELLOW, 3.4, 3.0, 0));
   g.add(box(1.6, 1.4, 1.8, GREY, 3.6, 4.6, 1.5));
+  g.add(box(0.22, 0.42, 0.65, HEADLIGHT_MAT, 4.65, 2.45, -1.65));
+  g.add(box(0.22, 0.42, 0.65, HEADLIGHT_MAT, 4.65, 2.45, 1.65));
+  addSafetyBeacon(g, 3.6, 5.52, 1.5);
+
+  // Subtle trailing haul-road dust puffs (pre-allocated, zero GC churn)
+  const dustPuffs = [];
+  for (let di = 0; di < 3; di++) {
+    const p = new THREE.Mesh(new THREE.SphereGeometry(0.95, 7, 6), DUST_PUFF_MAT.clone());
+    p.visible = false;
+    g.add(p);
+    dustPuffs.push({ mesh: p, offset: di / 3 });
+  }
 
   // Hinged dump bed pivoted at rear tailgate hinge (-4.2, 2.1, 0)
   const bedPivot = new THREE.Group();
@@ -2527,6 +2646,7 @@ function makeTruck(id, labelPrefix = 'T') {
   g.userData.cyls = cyls;
   g.userData.dumpStream = dumpStream;
   g.userData.streamChunks = streamChunks;
+  g.userData.dustPuffs = dustPuffs;
   g.userData.bedAngle = 0;
   g.userData.dumpPhase = 0;
 
@@ -2535,6 +2655,81 @@ function makeTruck(id, labelPrefix = 'T') {
   g.add(tag);
   scene.add(g);
   return { obj: g, target: null };
+}
+
+function makeWaterTruck() {
+  // Mine haul-road dust-suppression water cart (WT1) facing +X with rear spray bar & translucent mist fan
+  const g = new THREE.Group();
+  const whiteMat = mat(0xf1f5f9, 0.32, 0.16);
+  const blueStripeMat = mat(0x0284c7, 0.35, 0.22);
+  const mistMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
+  g.add(box(8.0, 0.85, 3.8, DARK, 0, 1.35, 0));
+  for (const [x, z] of [[2.7, 2.0], [2.7, -2.0], [-2.5, 2.0], [-2.5, -2.0]]) {
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.8, 14), DARK);
+    w.rotation.x = Math.PI / 2;
+    w.position.set(x, 1.15, z);
+    w.castShadow = true;
+    g.add(w);
+  }
+  g.add(box(2.1, 2.0, 3.8, whiteMat, 2.8, 2.75, 0));
+  g.add(box(1.5, 1.2, 2.6, GREY, 2.8, 4.15, 0));
+  g.add(box(0.2, 0.36, 0.55, HEADLIGHT_MAT, 3.9, 2.25, -1.2));
+  g.add(box(0.2, 0.36, 0.55, HEADLIGHT_MAT, 3.9, 2.25, 1.2));
+  addSafetyBeacon(g, 2.8, 4.95, 0);
+  // Cylindrical pressurized water tank with blue hazard band
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 5.2, 16), whiteMat);
+  tank.rotation.z = Math.PI / 2;
+  tank.position.set(-1.1, 3.15, 0);
+  tank.castShadow = true;
+  g.add(tank);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(1.58, 1.58, 1.1, 16), blueStripeMat);
+  band.rotation.z = Math.PI / 2;
+  band.position.set(-1.1, 3.15, 0);
+  g.add(band);
+  // Rear spray bar + translucent fan of water mist
+  g.add(box(0.3, 0.25, 4.6, GREY, -4.1, 1.45, 0));
+  const sprayFan = new THREE.Mesh(new THREE.ConeGeometry(4.2, 5.8, 12, 1, true), mistMat);
+  sprayFan.rotation.z = -Math.PI / 2.25;
+  sprayFan.position.set(-6.8, 0.9, 0);
+  sprayFan.visible = false;
+  g.add(sprayFan);
+  const tag = label('WT1', 'label label-facility');
+  tag.position.set(0, 6.8, 0);
+  g.add(tag);
+  return { obj: g, sprayFan };
+}
+
+function makeBlastDrillRig() {
+  // Tracked rotary blast-hole drill rig (DR1) working on pit bench ahead of blasting
+  const g = new THREE.Group();
+  const trackMat = mat(0x1f2937, 0.85, 0.15);
+  const steelMat = mat(0x64748b, 0.42, 0.55);
+  const mastMat = mat(0xd97706, 0.42, 0.30);
+  for (const tz of [-1.45, 1.45]) {
+    g.add(box(5.0, 0.95, 0.75, trackMat, 0, 0.48, tz));
+  }
+  g.add(box(4.8, 1.5, 2.5, YELLOW, -0.3, 1.65, 0));
+  g.add(box(1.9, 1.6, 2.0, GREY, 1.5, 2.95, 0.4));
+  addSafetyBeacon(g, 1.5, 3.95, 0.4);
+  // Tall vertical rotary lattice mast at rear/drill end
+  g.add(box(0.42, 12.5, 0.42, mastMat, -2.4, 6.8, -0.75));
+  g.add(box(0.42, 12.5, 0.42, mastMat, -2.4, 6.8, 0.75));
+  g.add(box(0.35, 0.45, 1.9, mastMat, -2.4, 13.0, 0));
+  // Rotating drill string rod & sliding rotary drive head
+  const drillRod = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 11.5, 8), steelMat);
+  drillRod.position.set(-2.4, 5.8, 0);
+  g.add(drillRod);
+  const rotaryHead = box(1.0, 1.1, 1.1, YELLOW, -2.4, 9.5, 0);
+  g.add(rotaryHead);
+  // Subtle rock-chip dust collar at the drill bit
+  const collarDust = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.4, 0.7, 10), DUST_PUFF_MAT.clone());
+  collarDust.position.set(-2.4, 0.35, 0);
+  collarDust.visible = false;
+  g.add(collarDust);
+  const tag = label('DR1', 'label label-facility');
+  tag.position.set(0, 14.5, 0);
+  g.add(tag);
+  return { obj: g, drillRod, rotaryHead, collarDust };
 }
 
 function makeDozer(loadMat) {
@@ -2547,10 +2742,11 @@ function makeDozer(loadMat) {
     g.add(box(5.4, 1.1, 0.9, trackMat, 0, 0.55, tz));
     g.add(box(4.8, 0.45, 0.7, YELLOW, 0, 1.15, tz));
   }
-  // Main chassis, hood, cab, exhaust stack, rear single-shank ripper
+  // Main chassis, hood, cab, exhaust stack, rear single-shank ripper + roof safety beacon
   g.add(box(4.6, 1.4, 2.8, YELLOW, -0.1, 1.6, 0));
   g.add(box(2.2, 1.5, 2.2, GREY, -0.7, 2.95, 0));
   g.add(box(2.3, 0.25, 2.3, YELLOW, -0.7, 3.8, 0));
+  addSafetyBeacon(g, -0.7, 4.12, 0);
   const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.6, 8), trackMat);
   stack.position.set(1.2, 3.0, 0.6);
   g.add(stack);
@@ -2592,10 +2788,11 @@ function makeWheelLoader(loadMat = ORE_LOAD) {
     rim.position.set(wx, 1.45, wz);
     g.add(rim);
   }
-  // Rear engine house, counterweight & operator cab
+  // Rear engine house, counterweight & operator cab + roof safety beacon
   g.add(box(3.4, 2.0, 3.1, YELLOW, -2.3, 3.0, 0));
   g.add(box(2.0, 1.7, 2.2, GREY, 0.3, 3.5, 0));
   g.add(box(2.1, 0.25, 2.3, YELLOW, 0.3, 4.45, 0));
+  addSafetyBeacon(g, 0.3, 4.78, 0);
 
   // Pivoting lift boom arms (+X)
   const boomPivot = new THREE.Group();
@@ -2667,6 +2864,7 @@ function makeExcavator(id = 1) {
   upper.add(box(6.4, 2.6, 4.6, YELLOW, -0.9, 1.3, 0));
   upper.add(box(1.4, 2.2, 4.4, DARK, -3.9, 1.2, 0)); // counterweight
   upper.add(box(2.2, 2.1, 1.8, GREY, 1.2, 3.2, 1.4)); // operator cab
+  addSafetyBeacon(upper, 1.2, 4.46, 1.4);
 
   // Articulated boom -> stick -> bucket hierarchy
   const boomPivot = new THREE.Group();
@@ -5793,6 +5991,122 @@ function updateTopsoilCrewAnimation(dt, f) {
   }
 }
 
+function updateLivingMineDetails(dt) {
+  if (!S.heights) return;
+  S.animClock += dt;
+
+  // 1. Pulsing amber safety beacons across all fleet equipment
+  BEACON_MAT.emissiveIntensity = S.running
+    ? (0.55 + 1.55 * (0.5 + 0.5 * Math.sin(S.animClock * 11.0)))
+    : 0.35;
+
+  // 2. Subtle trailing haul-road dust puffs behind moving haul trucks
+  for (const tr of S.trucks.values()) {
+    const puffs = tr.obj.userData.dustPuffs;
+    if (!puffs) continue;
+    const st = tr.target?.state;
+    const moving = S.running && (st === 'haul' || st === 'return' || st === 'ramp_up' || st === 'ramp_down');
+    for (let i = 0; i < puffs.length; i++) {
+      const p = puffs[i];
+      p.mesh.visible = moving;
+      if (!moving) continue;
+      const age = (S.animClock * 0.85 + p.offset) % 1.0;
+      p.mesh.position.set(-5.2 - age * 7.5, 0.9 + age * 2.4, ((i % 2) - 0.5) * 2.4);
+      const sc = 0.65 + age * 1.65;
+      p.mesh.scale.set(sc, sc * 0.72, sc);
+      p.mesh.material.opacity = Math.max(0.0, 0.32 * (1.0 - age));
+    }
+  }
+
+  // 3. Patrolling haul-road dust-suppression Water Truck (WT1)
+  if (S.waterTruck) {
+    const wt = S.waterTruck;
+    if (S.running) {
+      const speedMps = 7.5; // gentle realistic 27 km/h water cart patrol
+      wt.phase += (dt * speedMps / Math.max(10, wt.totalLen)) * wt.dir;
+      if (wt.phase >= 0.94) { wt.phase = 0.94; wt.dir = -1; }
+      if (wt.phase <= 0.06) { wt.phase = 0.06; wt.dir = 1; }
+    }
+    const dist = wt.phase * wt.totalLen;
+    let segIdx = 0;
+    while (segIdx < wt.cum.length - 2 && wt.cum[segIdx + 1] < dist) segIdx++;
+    const segLen = Math.max(0.1, wt.cum[segIdx + 1] - wt.cum[segIdx]);
+    const frac = Math.max(0, Math.min(1, (dist - wt.cum[segIdx]) / segLen));
+    const [x0, y0] = wt.pts[segIdx], [x1, y1] = wt.pts[segIdx + 1];
+    const ux = (x1 - x0) / segLen * wt.dir;
+    const uy = (y1 - y0) / segLen * wt.dir;
+    // Slight lane offset so WT1 stays neatly on the shoulder side of the 12 m road
+    const wx = x0 + (x1 - x0) * frac + (-uy) * 2.4;
+    const wy = y0 + (y1 - y0) * frac + ux * 2.4;
+    const wz = heightAt(wx, wy);
+    wt.obj.position.copy(toV(wx, wy, wz + 0.16));
+    wt.obj.rotation.y = Math.atan2(uy, ux);
+    wt.sprayFan.visible = S.running;
+    if (S.running) {
+      const pulse = 0.92 + 0.14 * Math.sin(S.animClock * 9.0);
+      wt.sprayFan.scale.set(pulse, 1.0, pulse);
+    }
+  }
+
+  // 4. Rotary Blast-Hole Drill Rig (DR1) stepping across unblasted pit bench
+  if (S.drillRig) {
+    const dr = S.drillRig;
+    const pitDone = Number(S.lastStats?.pit_progress ?? 0) >= 0.98;
+    const hideForBlast = S.blastEffects.length > 0 || pitDone;
+    dr.obj.visible = !hideForBlast;
+    if (!hideForBlast) {
+      if (S.running) {
+        dr.phase += dt * 0.14;
+        if (dr.phase >= 1.0) {
+          dr.phase = 0;
+          dr.holeIdx = (dr.holeIdx + 1) % dr.holes.length;
+        }
+      }
+      const [hx, hy] = dr.holes[dr.holeIdx];
+      const hz = heightAt(hx, hy);
+      dr.obj.position.copy(toV(hx, hy, hz + 0.15));
+      dr.obj.rotation.y = (dr.holeIdx % 2) ? Math.PI * 0.5 : 0;
+      const drilling = S.running && dr.phase < 0.82;
+      if (drilling) {
+        dr.drillRod.rotation.y += dt * 10.0;
+        const depthFrac = Math.min(1, dr.phase / 0.82);
+        dr.rotaryHead.position.y = 11.2 - depthFrac * 7.8;
+        dr.collarDust.visible = true;
+        const dSc = 0.85 + 0.35 * Math.sin(S.animClock * 14.0);
+        dr.collarDust.scale.set(dSc, 1.0, dSc);
+      } else {
+        dr.rotaryHead.position.y = 11.2;
+        dr.collarDust.visible = false;
+      }
+    }
+  }
+
+  // 5. Living Processing Plant (agitators + stack steam) & TSF (slurry discharge + pond ripple)
+  const plantActive = Boolean(S.running && S.plantRunning);
+  for (const ag of S.plantAgitators) {
+    if (plantActive) ag.obj.rotation.y += dt * ag.speed;
+  }
+  for (const vp of S.plantVapors) {
+    vp.mesh.visible = plantActive;
+    if (!plantActive) continue;
+    vp.phase = (vp.phase + dt * 0.28) % 1.0;
+    const a = vp.phase;
+    vp.mesh.position.set(vp.base.x + a * 5.5, vp.base.y + a * 12.0, vp.base.z - a * 3.0);
+    const sc = 0.7 + a * 2.2;
+    vp.mesh.scale.set(sc, sc * 0.85, sc);
+    vp.mesh.material.opacity = Math.max(0, 0.38 * (1.0 - a));
+  }
+  for (const sp of S.tsfSpigots) {
+    sp.mesh.visible = plantActive;
+    if (!plantActive) continue;
+    const sc = 0.88 + 0.16 * Math.sin(S.animClock * 8.0);
+    sp.mesh.scale.set(sc, 1.0, sc);
+  }
+  for (const pn of S.tsfPonds) {
+    pn.mesh.position.y = pn.baseY + Math.sin(S.animClock * 2.2) * 0.08;
+  }
+}
+
 let lastFrame = performance.now();
 function animate() {
   const now = performance.now();
@@ -5810,6 +6124,7 @@ function animate() {
   updateDozersAnimation(dt);
   updateLoadersAnimation(dt);
   updateTopsoilCrewAnimation(dt, f);
+  updateLivingMineDetails(dt);
   if (S.conveyorBelts.length) {
     const beltSpeed = S.running && S.plantRunning ? 0.35 : 0.0;
     for (const belt of S.conveyorBelts) {
