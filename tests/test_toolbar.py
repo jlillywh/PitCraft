@@ -117,6 +117,22 @@ def test_index_renders_graphical_toolbar_and_options(bare_client):
         assert f'data-collapse="{panel}"' in html
     assert 'class="stats-sec"' in html
 
+    # Standard top menu bar, quick-action bar, and strict separation of drawing vs operations
+    assert 'role="menubar"' in html
+    for menu_id in ("menu-file", "menu-view", "menu-explore", "menu-ops", "menu-sim"):
+        assert f'id="{menu_id}"' in html
+    assert 'class="actionbar"' in html
+    assert 'id="active-mode"' in html
+
+    # Drawing toolbar (#toolbar) contains physical components + Orbit only (no Drill/Blast/Assign actions)
+    tb_start = html.index('<aside id="toolbar"')
+    tb_end = html.index('</aside>', tb_start)
+    tb_html = html[tb_start:tb_end]
+    for draw_tool in ("orbit", "pit", "topsoil", "dump", "paf_dump", "stockpile", "plant", "tsf", "road", "conveyor", "pipeline", "water_pond"):
+        assert f'data-tool="{draw_tool}"' in tb_html
+    for action_tool in ("drill", "drill_grid", "blast_strip", "assign"):
+        assert f'data-tool="{action_tool}"' not in tb_html
+
 
 def test_toolbar_app_js_passes_node_syntax_check():
     node = shutil.which("node")

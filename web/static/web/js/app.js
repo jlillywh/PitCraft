@@ -3363,6 +3363,9 @@ async function command(text) {
   try {
     const r = await post('/api/command', { text });
     if (r.reply) log(r.reply);
+    if (text.trim().toLowerCase() === 'confirm' && r.ok !== false && SINGLE_BUILD_TOOLS.has(S.tool)) {
+      setTool('orbit');
+    }
     if (r.reset) await loadFull();
     else await pollNow();
     return r;
@@ -3424,13 +3427,13 @@ $('cmd-form').addEventListener('submit', (e) => {
   $('cmd').value = '';
 });
 function highlightSequenceButton(btnId) {
-  const stats = $('stats');
-  if (stats) setPanelCollapsed(stats, false);
   const el = $(btnId);
   if (!el) return;
+  const stats = el.closest('#stats');
+  if (stats) setPanelCollapsed(stats, false);
   const det = el.closest('details');
   if (det) det.open = true;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   el.classList.remove('btn-pulse');
   void el.offsetWidth;
   el.classList.add('btn-pulse');
@@ -3450,12 +3453,12 @@ $('btn-play').addEventListener('click', () => {
     const blastedNow = Number(S.lastStats?.blasted_in_place_m3 ?? 0);
     if (rd.has_pit && !rd.topsoil_stripped && pitDug <= 0) {
       highlightSequenceButton('btn-strip-topsoil');
-      log('Safe startup (Step 1/3): Pit topsoil is still intact. Click "Strip Topsoil" in Mine Sequence (0 kg explosives — saves organic soil to Topsoil Pile), then "Free-Dig OB" before starting haulage.');
+      log('Safe startup (Step 1/3): Pit topsoil is still intact. Click "Strip Topsoil" in the top Operations bar (0 kg explosives — saves organic soil to Topsoil Pile), then "Free-Dig OB" before starting haulage.');
       return;
     }
     if (rd.has_pit && !rd.overburden_ready && blastedNow <= 0 && pitDug <= 0) {
       highlightSequenceButton('btn-strip-ob');
-      log('Safe startup (Step 2/3): Release Bench 1 unconsolidated overburden first. Click "Free-Dig OB" in Mine Sequence (0 kg explosives — mechanical free-dig, no blasting under trucks), then click Start.');
+      log('Safe startup (Step 2/3): Release Bench 1 unconsolidated overburden first. Click "Free-Dig OB" in the top Operations bar (0 kg explosives — mechanical free-dig, no blasting under trucks), then click Start.');
       return;
     }
   }
@@ -4049,6 +4052,10 @@ function setTool(name) {
   document.querySelectorAll('.tool-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === name);
   });
+  const modeBadge = $('active-mode');
+  const modeName = $('active-mode-name');
+  if (modeName) modeName.textContent = name === 'orbit' ? 'Orbit' : (TOOL_TITLES[name] || name);
+  if (modeBadge) modeBadge.classList.toggle('drawing', name !== 'orbit');
   const opts = $('tool-options');
   if (opts) {
     opts.hidden = name === 'orbit';
@@ -4183,11 +4190,107 @@ $('btn-cutoff-set')?.addEventListener('click', async () => {
   const val = Number($('opt-cutoff').value);
   await callTool('set_cutoff', { grade_gt: val });
 });
+// Standard desktop-style top Menu Bar dropdown interactions
+function closeAllMenus() {
+  document.querySelectorAll('.menu-item.open').forEach((item) => {
+    item.classList.remove('open');
+    const trig = item.querySelector('.menu-trigger');
+    const dd = item.querySelector('.menu-dropdown');
+    if (trig) trig.setAttribute('aria-expanded', 'false');
+    if (dd) dd.hidden = true;
+  });
+}
+
+function openMenuItem(item) {
+  closeAllMenus();
+  if (!item) return;
+  item.classList.add('open');
+  const trig = item.querySelector('.menu-trigger');
+  const dd = item.querySelector('.menu-dropdown');
+  if (trig) trig.setAttribute('aria-expanded', 'true');
+  if (dd) dd.hidden = false;
+}
+
+document.querySelectorAll('.menu-item').forEach((item) => {
+  const trig = item.querySelector('.menu-trigger');
+  if (!trig) return;
+  trig.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const wasOpen = item.classList.contains('open');
+    if (wasOpen) closeAllMenus();
+    else openMenuItem(item);
+  });
+  trig.addEventListener('mouseenter', () => {
+    if (document.querySelector('.menu-item.open') && !item.classList.contains('open')) {
+      openMenuItem(item);
+    }
+  });
+});
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.menu-item')) closeAllMenus();
+});
+
+document.querySelectorAll('.menu-dropdown .menu-action').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    closeAllMenus();
+  });
+});
+
+document.querySelectorAll('[data-toggle-panel]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const panel = $(btn.dataset.togglePanel);
+    if (panel) setPanelCollapsed(panel, !panel.classList.contains('collapsed'));
+  });
+});
+
+document.querySelectorAll('[data-proxy-click]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    $(btn.dataset.proxyClick)?.click();
+  });
+});
+
+document.querySelectorAll('[data-open-tool]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setTool(btn.dataset.openTool);
+  });
+});
+
+document.querySelectorAll('[data-skip]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const spec = btn.dataset.skip;
+    if (!spec || skipBusy) return;
+    skipBusy = true;
+    if ($('sel-skip')) $('sel-skip').disabled = true;
+    try {
+      await command(`advance ${spec}`);
+    } finally {
+      skipBusy = false;
+      if ($('sel-skip')) $('sel-skip').disabled = false;
+    }
+  });
+});
+
+document.querySelectorAll('[data-cam-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    callTool('control_camera', { preset: btn.dataset.camPreset });
+  });
+});
+
+$('menu-clear-clicks')?.addEventListener('click', () => {
+  $('btn-clear-clicks')?.click();
+});
+
+$('active-mode')?.addEventListener('click', () => {
+  if (S.tool !== 'orbit') setTool('orbit');
+});
+
 window.addEventListener('keydown', (ev) => {
   const tag = (ev.target && ev.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   if (ev.key === 'Escape') {
-    if (S.roadDraft.length) clearRoadDraft();
+    if (document.querySelector('.menu-item.open')) closeAllMenus();
+    else if (S.roadDraft.length) clearRoadDraft();
     else if (S.dragStart) clearDragPreview();
     else if (S.tool !== 'orbit') setTool('orbit');
   } else if (ev.key === 'Enter' && POLYLINE_TOOLS.has(S.tool) && S.roadDraft.length >= 2) {

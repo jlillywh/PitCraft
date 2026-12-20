@@ -415,7 +415,8 @@ async function main() {
       20000
     );
     await sleep(300);
-    // Reset to a clean bare-ground world
+    // Reset to a clean bare-ground world via File -> New / Reset Mine menu
+    await clickEl('#menu-file-btn');
     await clickEl('#btn-reset');
     await sleep(400);
     assert(await cdp.evalJS(`document.getElementById('save-panel').hidden`), 'Expected #save-panel to remain hidden after reset');
@@ -433,7 +434,8 @@ async function main() {
     }
 
     // ------------------------------------------------------------------ 2. Exploration Drilling + Core Log + Subsurface 3D
-    step(2, 'Drill exploration grid via GUI canvas drag, open Core Log and Subsurface 3D');
+    step(2, 'Drill exploration grid via Explore menu + canvas drag, open Core Log and Subsurface 3D');
+    await clickEl('#menu-explore-btn');
     await clickEl('.tool-btn[data-tool="drill_grid"]');
     await checkNoTopbarOverlap('drill_grid-tool');
     await dragWorldRect(150, 150, 240, 230);
