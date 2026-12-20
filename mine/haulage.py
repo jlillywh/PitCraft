@@ -271,6 +271,7 @@ class MineSim:
         self.pit_inflow_m3_day_per_m = float(wt.get("pit_inflow_m3_day_per_m", 25.0))
         self.dewatering_capacity_m3_day = float(wt.get("dewatering_capacity_m3_day", 2000.0))
         self.dewatering_on = bool(wt.get("dewatering_on", True))
+        self._pit_flooded = False
         self.zero_discharge = bool(wt.get("zero_discharge", True))
         self.runoff_coeff_pad = float(wt.get("runoff_coeff_pad", 0.45))
         self.runoff_coeff_topsoil = float(wt.get("runoff_coeff_topsoil", 0.30))
@@ -906,8 +907,26 @@ class MineSim:
                         plant.state = "needs_pipeline"
                         continue
             want_t = plant.rate_t_per_s * dt
+            tsf_throttled = False
+            if plant.route_spec["generates_slurry"]:
+                tsf_obj = (
+                    self.mine_layout.tsfs.get(target_tsf_id)
+                    if target_tsf_id is not None else self._primary_tsf()
+                )
+                if tsf_obj is not None:
+                    fb = tsf_obj.freeboard_m
+                    fb_halt = self._feedback_cfg("tsf_halt_freeboard_m", 0.5)
+                    fb_thr = self._feedback_cfg("tsf_throttle_freeboard_m", 2.0)
+                    if fb < fb_halt - EPS:
+                        plant.state = "tsf_full_halt"
+                        continue
+                    if fb < fb_thr - EPS:
+                        want_t *= 0.5
+                        tsf_throttled = True
             ore_t, metals, domains = self._reclaim_ore_for_plant(want_t, allowed_ids=allowed_sp)
             res = plant.process_multi(ore_t, metals, domains, dt)
+            if tsf_throttled and res["ore_t"] > EPS:
+                plant.state = "tsf_freeboard_throttle"
             if res["ore_t"] > EPS:
                 self.ore_processed_t += res["ore_t"]
                 self.gold_processed_g += metals["Au_g"]
@@ -1897,6 +1916,12 @@ class MineSim:
                             self._sync_excavator_state()
                             yield env.timeout(60.0)
                             continue
+                        pit_hold = self._pit_safety_hold_reason(pit)
+                        if pit_hold is not None:
+                            slot["state"] = pit_hold
+                            self._sync_excavator_state()
+                            yield env.timeout(60.0)
+                            continue
                         if pit.has_blasted_on_current_bench():
                             break
                         if self.auto_blast:
@@ -2149,9 +2174,116 @@ class MineSim:
                 return "waiting_dump_full"
         return None
 
+    def _pit_water_depth_m(self, pit: Pit | None) -> float:
+        if pit is None:
+            return 0.0
+        area = max(100.0, float(pit.rect[2] * pit.rect[3]))
+        return float(getattr(self.water, "pit_water_m3", 0.0)) / area
+
+    def _update_pit_flood_state(self, pit: Pit | None) -> bool:
+        if pit is None:
+            self._pit_flooded = False
+            return False
+        depth = self._pit_water_depth_m(pit)
+        flood_lim = self._feedback_cfg("pit_flood_depth_m", 1.0)
+        resume_lim = self._feedback_cfg("pit_resume_depth_m", 0.5)
+        if depth > flood_lim + EPS:
+            self._pit_flooded = True
+        elif depth < resume_lim - EPS:
+            self._pit_flooded = False
+        return self._pit_flooded
+
+    def _pit_wall_stability_hold(self, pit: Pit | None) -> dict | None:
+        """Return geotechnical dict if an engineered pit's wall FoS drops below critical_fos."""
+        if pit is None or (not pit.ramp and pit.batter_angle_deg >= 89.5):
+            return None
+        pd = self.cfg.get("pit_design", {})
+        crit = float(pd.get("critical_fos", 1.10))
+        gt = evaluate_pit_stability(
+            depth_m=pit.depth,
+            bench_height_m=pit.bench_height,
+            batter_angle_deg=pit.batter_angle_deg,
+            berm_width_m=pit.berm_width_m,
+            density_t_m3=self.density,
+            overburden_depth_m=self.block_model.overburden_depth_m,
+            oxide_depth_m=self.block_model.oxide_depth_m,
+            transition_depth_m=self.block_model.transition_depth_m,
+            dewatering_on=self.dewatering_on,
+            pit_water_m3=getattr(self.water, "pit_water_m3", 0.0),
+            pit_area_m2=float(pit.rect[2] * pit.rect[3]),
+            min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
+            critical_fos=crit,
+        )
+        if gt["wall_fos"] < crit - EPS:
+            return gt
+        return None
+
+    def _pit_safety_hold_reason(self, pit: Pit) -> str | None:
+        if pit.complete:
+            return None
+        if self._update_pit_flood_state(pit):
+            return "bench_flooded"
+        if self._pit_wall_stability_hold(pit) is not None:
+            return "wall_stability_hold"
+        return None
+
     def feedback_alerts(self) -> list[dict]:
         """Return structured Phase 10 operational feedback alerts currently active."""
         alerts: list[dict] = []
+        # 1. Phase 10.2 Pit Sump Flooding & Wall Stability Interlocks
+        pit_chk = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
+        if pit_chk is not None:
+            if self._update_pit_flood_state(pit_chk):
+                depth = self._pit_water_depth_m(pit_chk)
+                flood_lim = self._feedback_cfg("pit_flood_depth_m", 1.0)
+                alerts.append({
+                    "id": "pit_bench_flooded",
+                    "severity": "halt",
+                    "source": "Pit Sump Water",
+                    "target": "Pit Excavators",
+                    "message": f"Pit sump depth {depth:.2f} m exceeds {flood_lim:.1f} m operating limit — active bench flooded, excavation halted.",
+                    "fix": "Turn Pit Dewatering ON, add a Water Pond + Pump Station, or build Diversion Channels.",
+                })
+            gt_hold = self._pit_wall_stability_hold(pit_chk)
+            if gt_hold is not None:
+                crit = float(self.cfg.get("pit_design", {}).get("critical_fos", 1.10))
+                alerts.append({
+                    "id": "pit_wall_fos_hold",
+                    "severity": "halt",
+                    "source": "Pit Wall Geotech",
+                    "target": "Pit Excavators",
+                    "message": (
+                        f"Wall FoS {gt_hold['wall_fos']:.2f} < critical {crit:.2f} "
+                        f"(pore pressure ru={gt_hold['pore_pressure_ru']:.2f}) — excavation halted for slope safety."
+                    ),
+                    "fix": "Enable Pit Dewatering to lower pore pressure or redesign pit with flatter batter / wider berms.",
+                })
+
+        # 2. Phase 10.3 TSF Freeboard Safety Interlock
+        fb_halt = self._feedback_cfg("tsf_halt_freeboard_m", 0.5)
+        fb_thr = self._feedback_cfg("tsf_throttle_freeboard_m", 2.0)
+        for tid, tsf in sorted(self.mine_layout.tsfs.items()):
+            fb = tsf.freeboard_m
+            if fb < fb_halt - EPS:
+                alerts.append({
+                    "id": f"tsf_halt_{tid}",
+                    "severity": "halt",
+                    "source": f"TSF {tid}",
+                    "target": "Processing Plant",
+                    "message": f"TSF {tid} freeboard critically low ({fb:.2f} m < {fb_halt:.1f} m) — slurry discharge halted to prevent overtopping!",
+                    "fix": "Pump supernatant water to an Evaporation/Contact Pond or build a second TSF.",
+                })
+            elif fb < fb_thr - EPS:
+                alerts.append({
+                    "id": f"tsf_throttle_{tid}",
+                    "severity": "throttle",
+                    "source": f"TSF {tid}",
+                    "target": "Processing Plant",
+                    "message": f"TSF {tid} freeboard low ({fb:.2f} m < {fb_thr:.1f} m) — plant slurry throughput throttled to 50%.",
+                    "fix": "Add Evaporation/Contact Pond + Pump Station to draw down TSF pond level.",
+                })
+
+        # 3. Phase 10.1 Dump & Ore Stockpile Capacity Backpressure
         thr = self._feedback_cfg("stockpile_throttle_pct", 0.80)
         for did, d in sorted(self.mine_layout.dumps.items()):
             if d.kind == "topsoil":

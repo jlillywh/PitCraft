@@ -1301,7 +1301,9 @@ function buildLayout(layout) {
   const pondMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.16, metalness: 0.18, transparent: true, opacity: 0.76, side: THREE.DoubleSide });
   const slurryFoamMat = new THREE.MeshBasicMaterial({ color: 0xe2d9c8, transparent: true, opacity: 0.65, depthWrite: false });
   for (const tsf of tsfs) {
-    g.add(outline(tsf.rect, 0x38bdf8));
+    const fb = Number(tsf.freeboard_m ?? 10);
+    const tsfOutlineCol = fb < 0.5 ? 0xef4444 : (fb < 2.0 ? 0xf59e0b : 0x38bdf8);
+    g.add(outline(tsf.rect, tsfOutlineCol));
     const [tx, ty, tw, tl] = tsf.rect;
     const baseZ = tsf.base_elevation_m ?? S.original[0];
     const h = tsf.dam_height_m || 15;
