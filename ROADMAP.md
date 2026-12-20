@@ -1,8 +1,12 @@
 # PitCraft roadmap
 
-> **Product Direction (Updated 2026-12-19):** PitCraft started as a local brainstorm prototype and has grown into a long-term **hosted educational 3D mining engineering simulator** (Gold, Copper, Iron). The roadmap now prioritizes **(1) hosting PitCraft cleanly on Jason's Heroku site** and **(2) elevating live chat/voice interaction with an embedded AI mining-engineer agent into a flagship core capability**, alongside realistic inter-component operational feedback loops.
+> **Product Direction (Updated 2026-12-20):** PitCraft has evolved from a hobby sandbox into a credible **educational 3D mining engineering simulator** (Gold, Copper, Iron) covering the full **Build → Operations** lifecycle:
+> 1. **Material Management:** Exploration drilling, topsoil salvage, free-dig overburden, blasting & swell, bench-and-ramp haulage, ore/waste/PAF segregation, ROM reclaim, processing routes, and tailings settling — with exact mass & metal balance.
+> 2. **Water Management:** Pit groundwater inflow, dewatering sumps, pump stations, contact/sediment/evaporation ponds, diversion/drainage channels, TSF supernatant reclaim, and zero-discharge rainfall/evaporation coupling — with exact water balance.
+> 3. **Cost & Cashflow Flow:** Investor seed capital, infrastructure CAPEX (earthworks, roads, plants, TSFs, conveyance), unit OPEX (drilling, blasting, mining, haulage, processing, ARD lime, G&A), metal revenue, and live cashflow/payback.
+> 4. **Visual Clarity & Engineering Fidelity First:** Every process in motion must look physically real, legible to a student, and faithful to the underlying SimPy/NumPy engineering ledger before expanding downstream automation or cloud hosting (Phase 12, deferred).
 
-Status key: ✅ done · 🔜 next · ⬜ not started
+Status key: ✅ done · 🔄 in progress · 🔜 next · ⬜ not started
 
 ## ✅ Phase 1 – Flat ground and haulage loop
 Flat terrain, one pre-placed pit area, one excavator, a few trucks, one haul route to a dump.
@@ -122,9 +126,26 @@ Done (2026-12-18):
   - **Museum-Scale PBR Tabletop Diorama (`Three.js`):** ACES Filmic tone mapping, soft real-time directional shadows, atmospheric sky dome, procedural gravel/steel/strata `CanvasTexture` assets, geological cutaway tabletop plinth, pulsing amber safety beacons & headlights, haul-road dust puffs, patrolling dust-suppression Water Truck (`WT1`), rotary Blast-Hole Drill Rig (`DR1`), spinning CIL tank agitators, rising mill stack steam, TSF slurry discharge spigot, Dispatch Shack & floodlight tower, bunded Fuel Farm & Workshop bay, Electrical Substation & overhead power poles, and reflective roadside delineator posts.
   - **UI & Audit:** Safe pre-strip startup sequence (`Strip Topsoil → Free-Dig OB → Start`), instant `Start`/`Pause`, `Restart Sim (Keep Mine)` & `Blank Slate` iteration controls, embedded local Antigravity CLI voice/chat agent, standard desktop Menu Bar (`File`, `View`, `Explore`, `Operations`, `Simulation`), full-height physical-only left `DRAW` toolbar, bottom-center Console bay, and automated 6-stage Modeler Journey & 3D Visual Physics Audit (`scripts/modeler_audit.mjs`).
 
-## 🔄 Phase 10 – Inter-Component Operational Feedback & Realistic Mine Process Coupling *(In Progress)*
+## ✅ Priority 1 (Before Phase 10.4+) – Process Visualization Watcher & Visual/Sim Fidelity Pass
+Done (2026-12-20):
+- **Automated Close-Up Video Recorder (`scripts/record_process_clips.mjs`):** Zero-dependency headless Chromium CDP + Playwright `ffmpeg-linux` VP9 WebM recorder capturing 6 targeted 10–12 s close-up clips + labeled 3×2 keyframe filmstrips + `telemetry_summary.json` under `scratch/vis_audit/`:
+  1. **Pre-Strip & Topsoil** (dozer lanes, subsoil reveal, windrow pile, wheel loader V-cycle, back-to-front topsoil pad layering)
+  2. **Pit Excavation & Bench/Ramp Loading** (excavators on bench, spiral wall ramp, truck spotting/loading/hauling up grade, blast safety)
+  3. **Haulage & Multi-Bay 37° Dumping** (haul road traffic, staggered dispatch, multi-bay crest tipping, spreading dozer, 37° repose lifts)
+  4. **ROM Reclaim, Processing Plant & TSF Tailings** (ROM hopper + wheel loader, conveyor overpass, mill/CIL tanks + agitators/steam, slurry pipeline, TSF spigot, beach & decant pond)
+  5. **Water Management & Dewatering** (pit sump/lake, dewatering pump/piping, contact/sediment ponds, channels, pump stations, zero-discharge balance)
+  6. **Full-Mine Overview & Material/Water/Cost HUD Readability** (whole-site legibility, Material/Water/Cost flow comprehension, feedback strip & dashboard clarity)
+- **AI Visual Critic & Ranked Audit (`scratch/vis_audit/AUDIT_REPORT.md`):** Watched all 6 baseline & post-fix clips frame-by-frame to catch and eliminate physical/visual defects.
+- **High-Impact Simulation & Visualization Upgrades Verified (`pytest` + `modeler_audit.mjs` + Pass 2 re-recording):**
+  - Eliminated TSF `1 m³` water strobing; added sloped sandy tailings beach + volume-scaled west decant supernatant pond.
+  - Upgraded Water Ponds with dark HDPE geomembrane liners, inner-wall amber/red freeboard bands, and true volume-scaled water levels/sump pools, plus animated directional flow pulses on Water Pipes, Slurry/Reclaim Pipelines, and Channels + pulsing Pump Station status beacons.
+  - Added automatic `8.5 m` Ore Conveyor haul-road overpass clearance (zero road-blocking trestle legs) and snug ROM Reclaim Hopper toe integration.
+  - Added Phase 10.1 stockpile/dump backpressure hysteresis (`stockpile_resume_pct = 0.96`), eliminated in-pit truck wall-cutting & post-blast teleports, added instant terrain-diff equipment re-clamping (`minClearance >= +0.15 m`), and gated `DR1` blast-hole drill rig out of topsoil/free-dig stages.
+  - Added pinned 3-pillar **Material | Water | Cashflow** live flow strip above the fold in Dashboard, auto-collapsing completed `Mine Sequence (✓ 6/6)`, and dynamic custom-speed sync in `#sel-speed`.
+
+## 🔄 Phase 10 – Inter-Component Operational Feedback & Realistic Mine Process Coupling *(Next)*
 Step-by-step plan: [`docs/phase10-feedback-plan.md`](docs/phase10-feedback-plan.md).
-Turn PitCraft into a coupled educational mine systems simulator (Gold, Copper, Iron) where every component's physical capacity, access, safety, and water state feeds back into upstream and downstream operations:
+Couple **Build → Operations** across material management, water management, and cost flow so every facility's physical capacity, access, safety, and water state feeds back upstream and downstream:
 - ✅ **10.1 Stockpile & Dump Capacity Backpressure → Pit Excavators:** Geometric 37° repose design capacities (`design_capacity_m3`, `fill_pct`, `capacity_state`), weathered shallow overburden leaching (`0–4 m` predominantly barren waste), `≥ 80%` soft excavator throttle (`0.5×`) with live advisory, and `100%` hard backpressure halt (`waiting_stockpile_full` / `waiting_dump_full`) until plant reclaim or new capacity relieves it.
 - ✅ **10.2 Pit Sump Flooding Gate & Wall FoS Hold:** Pit sump water depth `> 1.0 m` halts excavation (`bench_flooded`) with `0.5 m` dewatering hysteresis; geotechnical wall `FoS < 1.10` triggers `wall_stability_hold` until pore pressure lowers.
 - ✅ **10.3 TSF Freeboard Safety Interlock:** TSF freeboard `< 2.0 m` throttles slurry-generating plants to 50% (`tsf_freeboard_throttle`), and `< 0.5 m` halts slurry discharge (`tsf_full_halt`) to prevent dam overtopping; live color-coded **System Feedback Strip** (`#feedback-strip`) + 3D rim status tints.

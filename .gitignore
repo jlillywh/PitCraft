@@ -6,3 +6,7 @@ db.sqlite3
 .env
 AGY_REPORT.md
 saves/
+scratch/vis_audit/**/*.webm
+scratch/vis_audit/**/*.png
+scratch/vis_audit/**/*.mjpeg
+scratch/vis_audit/frames/
