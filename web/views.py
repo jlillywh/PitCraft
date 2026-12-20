@@ -149,7 +149,16 @@ def api_tool(request):
     except ValueError:
         return HttpResponseBadRequest("bad JSON")
     if not isinstance(name, str) or name not in tools.TOOLS:
-        return HttpResponseBadRequest(f"Unknown tool: {name!r}")
+        return JsonResponse(
+            {
+                "ok": False,
+                "error": (
+                    f"Unknown tool {name!r} — the PitCraft server is running older code than the page. "
+                    "Restart PitCraft and reload the browser."
+                ),
+            },
+            status=400,
+        )
     if not isinstance(args, dict):
         return HttpResponseBadRequest("args must be a JSON object")
 

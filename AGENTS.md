@@ -40,6 +40,7 @@ assumptions are fine. Personal project.
 - Every assumption goes in `pitcraft.toml` (value) and `ASSUMPTIONS.md` (value + one-line reason).
 - Write pytest tests for simulation and mass-balance logic. Tests passing is how a step counts as done.
 - After any UI (`web/`) or 3D visual/physics (`mine/terrain.py`, `mine/haulage.py`) change, run the real-modeler browser audit (`node scripts/modeler_audit.mjs --screenshots /tmp/pitcraft-audit`) and inspect the rendered screenshots to catch layout, menu, buried-equipment, blast-safety, or dump-ramp issues before declaring the change ready.
+- **Standing server rule:** After every commit, restart the live `:8001` dev server (`--noreload`, log `/tmp/pitcraft-8001.log`) and hit the changed feature once on `:8001` before reporting done.
 - Small, working increments. Every phase ends with something to open in the browser and try.
 - Keep `ROADMAP.md` updated as phases progress.
 - Work from the phase plan in `docs/` (e.g. `docs/phase2-plan.md`): one task at a time, in order. After each task: run the tests, then commit with a short message naming the task. Don't start the next task with failing tests.

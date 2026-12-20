@@ -22,7 +22,19 @@ async function post(url, body) {
     headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
     body: JSON.stringify(body),
   });
-  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  if (!r.ok) {
+    let detail = '';
+    try {
+      const txt = await r.text();
+      try {
+        const j = JSON.parse(txt);
+        detail = j.error || j.reply || j.message || txt;
+      } catch {
+        detail = txt;
+      }
+    } catch {}
+    throw new Error(detail ? `${url}: HTTP ${r.status} — ${detail}` : `${url}: HTTP ${r.status}`);
+  }
   return r.json();
 }
 
@@ -207,6 +219,10 @@ function resize() {
   labelRenderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (w <= 700) {
+    setPanelCollapsed?.($('toolbar'), true);
+    setPanelCollapsed?.($('stats'), true);
+  }
 }
 window.addEventListener('resize', resize);
 resize();
@@ -4091,10 +4107,21 @@ function describeComponent(hit) {
     rows.push(['Est. Runoff', `${fmt(runoffM3d, 1)} m³/day @ ${rainMm} mm/d`]);
   } else if (hit.type === 'plant') {
     title = `${it.route_label || 'Processing Plant'} ${it.id}`;
-    rows.push(['Status', String(s.plant_state || 'idle').replace(/_/g, ' ')]);
-    rows.push(['Capacity', `${fmt(it.throughput_tpd ?? 0)} t/day · Rec ${fmt((it.recovery ?? 0.9) * 100, 0)}%`]);
+    rows.push(['Status', String(it.state || s.plant_state || 'idle').replace(/_/g, ' ')]);
+    const effRec = Number(it.eff_recovery_pct ?? (it.recovery ?? 0.9) * 100);
+    rows.push(['Capacity', `${fmt(it.throughput_tpd ?? 0)} t/day · Rec ${fmt(effRec, 0)}%`]);
+    if (it.rom_buffer_hours != null) {
+      rows.push(['ROM Buffer', `${Number(it.rom_buffer_hours).toFixed(1)} h`]);
+    }
     rows.push(['Ore Processed', `${fmt(s.ore_processed_t ?? 0)} t`]);
-    rows.push(['Gold / Metal', `${fmt(s.gold_recovered_oz ?? 0, 1)} oz Au`]);
+    const metalStr = Number(s.fe_recovered_t ?? 0) > 0
+      ? `${fmt(s.fe_recovered_t, 1)} t Fe`
+      : (Number(s.cu_recovered_t ?? 0) > 0 && Number(s.gold_recovered_oz ?? 0) > 0
+        ? `${fmt(s.gold_recovered_oz, 1)} oz Au · ${fmt(s.cu_recovered_t, 1)} t Cu`
+        : (Number(s.cu_recovered_t ?? 0) > 0
+          ? `${fmt(s.cu_recovered_t, 2)} t Cu`
+          : `${fmt(s.gold_recovered_oz ?? 0, 1)} oz Au`));
+    rows.push(['Metal Poured', metalStr]);
     rows.push(['Revenue', `$${fmt(s.revenue_usd ?? 0)}`]);
   } else if (hit.type === 'tsf') {
     title = `TSF ${it.id}`;
@@ -4727,19 +4754,23 @@ function updateHud(state) {
       sel.value = spdStr;
     }
   }
-  // Populate pinned 3-Pillar Live Engineering Flow Summary (Material | Water | Cashflow)
+  // Populate pinned 3-Pillar Live Engineering Flow Summary (Material | Water | Cashflow — zero truncation!)
   if ($('fp-mat-main')) {
     const dugT = Number(s.tonnes_dug ?? 0);
     const dugTxt = dugT >= 1000 ? `${(dugT / 1000).toFixed(1)}kt` : `${fmt(dugT)} t`;
     $('fp-mat-main').textContent = dugTxt;
     const romDump = (S.lastLayout?.dumps || []).find((d) => d.kind === 'ore');
     const romPct = romDump ? Math.round(Math.min(100, Number(romDump.fill_pct ?? 0) * 100)) : 0;
-    const metalTxt = Number(s.fe_recovered_t ?? 0) > 0
-      ? `${fmt(s.fe_recovered_t)}t Fe`
-      : (Number(s.cu_recovered_t ?? 0) > 0 && Number(s.gold_recovered_oz ?? 0) <= 0
-        ? `${fmt(s.cu_recovered_t, 1)}t Cu`
-        : `${fmt(s.gold_recovered_oz ?? 0, 0)}oz`);
-    $('fp-mat-sub').textContent = `ROM ${romPct}% · ${metalTxt}`;
+    let subTxt = `ROM ${romPct}%`;
+    if (Number(s.fe_recovered_t ?? 0) > 0) {
+      const feT = Number(s.fe_recovered_t);
+      subTxt = `${romPct}%·${feT >= 1000 ? `${(feT / 1000).toFixed(1)}kt` : `${fmt(feT)}t`}Fe`;
+    } else if (Number(s.cu_recovered_t ?? 0) > 0 && Number(s.gold_recovered_oz ?? 0) <= 0) {
+      subTxt = `${romPct}%·${fmt(s.cu_recovered_t, 0)}tCu`;
+    } else if (Number(s.gold_recovered_oz ?? 0) > 0) {
+      subTxt = `${romPct}%·${fmt(s.gold_recovered_oz, 0)}oz`;
+    }
+    $('fp-mat-sub').textContent = subTxt;
   }
   if ($('fp-wat-main')) {
     const totSiteW = Number(s.pit_water_m3 ?? 0) + Number(s.water_ponds_m3 ?? 0);
@@ -4754,7 +4785,7 @@ function updateHud(state) {
     const net = Number(s.net_cashflow_usd ?? 0);
     const fmtM = (v) => (Math.abs(v) >= 1e6 ? `${v < 0 ? '-' : ''}$${(Math.abs(v) / 1e6).toFixed(1)}M` : `${v < 0 ? '-' : ''}$${Math.round(Math.abs(v) / 1000)}k`);
     $('fp-fin-main').textContent = fmtM(cash);
-    $('fp-fin-sub').textContent = `Net ${net >= 0 ? '+' : ''}${fmtM(net)}`;
+    $('fp-fin-sub').textContent = `${net >= 0 ? '+' : ''}${fmtM(net)}`;
   }
 
   // Update Interactive Beginner Guided Mission Bar (6 stages: Explore -> Pre-Strip -> Haul -> Process -> Water -> Living Expansion)
@@ -5032,6 +5063,44 @@ for (const btn of document.querySelectorAll('.scenario-btn')) {
     log(`> Loading starter scenario: ${sid}…`, 'you');
     const r = await callTool('load_scenario', { scenario_id: sid });
     if (r && r.ok !== false) await loadFull();
+  });
+}
+for (const btn of document.querySelectorAll('.ws-preset-btn')) {
+  btn.addEventListener('click', () => {
+    const p = btn.dataset.wsPreset;
+    closeAllMenus();
+    if (p === 'build') {
+      setPanelCollapsed($('toolbar'), false);
+      setPanelCollapsed($('stats'), false);
+      setPanelCollapsed($('console'), false);
+      setSubsurfaceOpen(false);
+      document.body.classList.add('hide-labels');
+      if ($('chk-labels')) $('chk-labels').checked = false;
+      callTool('control_camera', { preset: 'overview' });
+    } else if (p === 'watch') {
+      setPanelCollapsed($('toolbar'), true);
+      setPanelCollapsed($('console'), true);
+      setPanelCollapsed($('stats'), false);
+      setSubsurfaceOpen(false);
+      document.body.classList.remove('hide-labels');
+      if ($('chk-labels')) $('chk-labels').checked = true;
+      callTool('control_camera', { preset: 'overview' });
+    } else if (p === 'water') {
+      setPanelCollapsed($('toolbar'), false);
+      setPanelCollapsed($('stats'), false);
+      setPanelCollapsed($('console'), true);
+      setSubsurfaceOpen(false);
+      document.body.classList.remove('hide-labels');
+      if ($('chk-labels')) $('chk-labels').checked = true;
+      const sb = $('stats');
+      if (sb) sb.scrollTop = Math.round(sb.scrollHeight * 0.72);
+      callTool('control_camera', { target: 'pond', zoom: 'medium' });
+    } else if (p === 'geology') {
+      setPanelCollapsed($('toolbar'), true);
+      setPanelCollapsed($('console'), true);
+      setSubsurfaceOpen(true);
+    }
+    log(`Workspace preset: ${btn.textContent?.trim() || p}.`, 'sys');
   });
 }
 function highlightSequenceButton(btnId) {

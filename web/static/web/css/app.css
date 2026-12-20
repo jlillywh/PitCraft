@@ -382,6 +382,15 @@ body.draw-mode #view { cursor: crosshair; }
 #cmd { flex: 1; }
 .label { color: #fff; font-size: 11px; font-weight: 600; text-shadow: 0 0 3px #000, 0 0 2px #000;
   pointer-events: none; }
+.label-facility {
+  background: rgba(15, 23, 34, 0.80);
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+  letter-spacing: 0.15px;
+  white-space: nowrap;
+}
 body.hide-labels .label-facility { display: none !important; }
 body.hide-dh-labels .label-dh,
 body.hide-dh-labels .label-ore { display: none !important; }
@@ -636,4 +645,79 @@ body.hide-dh-labels .label-ore { display: none !important; }
   width: 0%;
   background: linear-gradient(90deg, #38bdf8, #34d399);
   transition: width 0.25s ease;
+}
+
+/* Pillar-4 Responsive Layout: Tablet (<= 1100px) & Phone (<= 700px) */
+@media (max-width: 1100px) {
+  :root {
+    --left-offset: 138px;
+    --right-offset: 252px;
+  }
+  #toolbar { width: 124px; }
+  #stats { width: 236px; }
+  .menubar #cursor { display: none; }
+  #console { width: min(560px, calc(100vw - var(--left-offset) - var(--right-offset))); }
+}
+
+@media (max-width: 700px) {
+  :root {
+    --top-offset: 74px;
+    --left-offset: 8px;
+    --right-offset: 8px;
+  }
+  .menubar { overflow-x: auto; scrollbar-width: none; }
+  .menubar #cursor { display: none; }
+  .menubar #clock { min-width: auto; font-size: 11px; }
+  .mode-badge { display: none; }
+  #toolbar { left: 8px; width: min(190px, 52vw); bottom: auto; max-height: calc(100vh - var(--top-offset) - 180px); z-index: 26; }
+  #stats { right: 8px; width: min(260px, 78vw); bottom: auto; max-height: calc(100vh - var(--top-offset) - 180px); z-index: 25; }
+  #console {
+    left: 8px !important;
+    right: 8px !important;
+    width: auto !important;
+    max-width: calc(100vw - 16px) !important;
+    bottom: 8px;
+    z-index: 24;
+  }
+  #feedback-strip {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: calc(100vw - 16px);
+  }
+  #map-inspector {
+    left: 8px;
+    max-width: calc(100vw - 16px);
+  }
+  .mg-lbl, .mg-sep { display: none; }
+}
+
+/* Pillar-4 Light Theme Support (prefers-color-scheme: light) */
+@media (prefers-color-scheme: light) {
+  :root {
+    --panel: rgba(248, 250, 252, 0.93);
+    --text: #0f172a;
+    --muted: #475569;
+    --accent: #b45309;
+    --line: rgba(15, 23, 42, 0.14);
+  }
+  html, body { background: #e2e8f0; color: var(--text); }
+  #topbar { background: rgba(241, 245, 249, 0.97); }
+  .menubar { background: rgba(226, 232, 240, 0.96); }
+  .menu-dropdown { background: rgba(255, 255, 255, 0.98); border-color: rgba(15, 23, 42, 0.16); box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18); }
+  .menu-dropdown .menu-action:hover { background: rgba(217, 119, 6, 0.14); color: #0f172a; }
+  button, select, input { background: #e2e8f0; border-color: #cbd5e1; color: #0f172a; }
+  button:hover { background: #cbd5e1; }
+  .fp-card, #mission-guide { background: rgba(255, 255, 255, 0.92); }
+  .mg-text { color: #0f172a; }
+  .mg-badge { background: rgba(217, 119, 6, 0.15); color: #92400e; }
+  .mg-btn { background: rgba(2, 132, 199, 0.14); color: #0369a1; }
+  .mg-scen { background: #e2e8f0; color: #334155; }
+  .tutor-lbl { color: #0369a1; }
+  .tutor-chip { background: rgba(2, 132, 199, 0.12); border-color: rgba(2, 132, 199, 0.35); color: #0369a1; }
+  .tutor-chip:hover { background: rgba(2, 132, 199, 0.24); color: #0f172a; }
+  #log .agent { color: #0369a1; }
+  .pos { color: #047857; }
+  .warn { color: #b45309; }
+  .neg { color: #b91c1c; }
 }
