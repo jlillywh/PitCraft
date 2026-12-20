@@ -107,6 +107,7 @@ plant_capex_usd_per_tpd = 1500.0 # baseline CIL plant capital cost (USD per t/da
 tsf_capex_usd_m2 = 45.0     # TSF embankment & basin prep CAPEX (USD per m2 footprint)
 paf_dump_capex_usd_m2 = 25.0 # engineered PAF dump clay/HDPE liner & encapsulation CAPEX (USD per m2)
 road_capex_usd_m = 250.0    # engineered haul road construction CAPEX (USD per metre)
+earthworks_capex_usd_m3 = 4.50 # site-prep cut/fill earthworks grading cost on non-flat terrain (USD per m3)
 conveyor_capex_usd_m = 450.0 # overland ore conveyor + apron feeder CAPEX (USD per metre)
 pipeline_capex_usd_m = 320.0 # twin HDPE tailings slurry & reclaim water pipeline CAPEX (USD per metre)
 water_pond_capex_usd_m2 = 35.0 # HDPE-lined contact/sediment/evaporation pond CAPEX (USD per m2)
@@ -172,6 +173,9 @@ points_m = [[165.0, 190.0], [200.0, 190.0], [240.0, 320.0], [360.0, 340.0], [390
 snap_m = 15.0            # road end points within this distance join an existing node/vertex or split a segment
 access_m = 20.0          # a road must reach within this distance of a pit/dump edge to assign an excavator
 loading_offset_m = 5.0   # distance outside the pit/dump edge for the loading/tip point
+max_grade = 0.10         # maximum design haul road gradient (10%) enforced by the 3D terrain auto-router
+corridor_width_m = 12.0  # engineered haul road bench width graded across sloped terrain
+pad_skirt_m = 6.0        # cut/fill tie-in slope skirt width around graded work pads on non-flat terrain
 
 [scenario]
 start = "bare"           # "bare" (empty ground) or "demo" (Phase 1 starter mine)

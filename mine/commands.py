@@ -496,6 +496,10 @@ def run_command(world: World, text: str) -> str:
                 )["message"]
         if cmd == "depth" and args:
             return set_depth(world, _num(args[0]))
+        if cmd in ("autoroute", "autoroads") or (cmd == "auto" and args and args[0].lower() in ("road", "roads")):
+            from . import tools as mine_tools
+
+            return mine_tools.propose_auto_roads(world)["message"]
         if cmd == "reset":
             return reset(world)
         if cmd in ("restart", "rewind"):

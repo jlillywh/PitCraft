@@ -2078,6 +2078,10 @@ function pendingSummary(pending) {
   if (pending.type === 'road') {
     return `Pending haul road (${pending.points.length} points)`;
   }
+  if (pending.type === 'auto_roads') {
+    const n = Number(pending.count || (pending.roads || []).length);
+    return `Pending auto-routed haul network (${n} road${n === 1 ? '' : 's'}, ${Math.round(pending.total_length_m || 0)} m, max ${Number(pending.max_grade_pct || 0).toFixed(1)}% grade, CAPEX $${fmt(pending.capex_usd || 0)})`;
+  }
   if (pending.type === 'conveyor') {
     return `Pending Ore Conveyor (${Math.round(pending.length_m || 0)} m, CAPEX $${fmt(pending.capex_usd || 0)})`;
   }
@@ -2140,6 +2144,16 @@ function updatePending(pending) {
     const tag = label(pendingSummary(pending));
     tag.position.copy(toV(mid[0], mid[1], heightAt(mid[0], mid[1]) + 2.5));
     g.add(tag);
+  } else if (pending.type === 'auto_roads' && Array.isArray(pending.roads)) {
+    for (const r of pending.roads) {
+      if (!Array.isArray(r.points) || r.points.length < 2) continue;
+      const pts = r.points.map(([px, py]) => toV(px, py, heightAt(px, py) + lift));
+      g.add(dashedLine(pts, 0xffe082));
+      const mid = r.points[Math.floor(r.points.length / 2)];
+      const tag = label(`${r.label} (${Math.round(r.length_m || 0)} m · max ${Number(r.max_grade_pct || 0).toFixed(1)}%)`);
+      tag.position.copy(toV(mid[0], mid[1], heightAt(mid[0], mid[1]) + 2.5));
+      g.add(tag);
+    }
   } else if (pending.type === 'pump' && pending.x != null && pending.y != null) {
     const pz = heightAt(pending.x, pending.y);
     const marker = new THREE.Mesh(
@@ -3225,6 +3239,16 @@ function updateHud(state) {
   $('chk-seq-ob')?.classList.toggle('done', Boolean(rd.has_waste_dump && rd.waste_connected && rd.overburden_ready));
   $('chk-seq-assign')?.classList.toggle('done', Boolean(rd.assigned));
   $('chk-seq-process')?.classList.toggle('done', Boolean(rd.has_plant && rd.conveyor_connected && rd.pipeline_connected));
+  const btnAuto = $('btn-autoroute-roads');
+  if (btnAuto) {
+    const needTopsoilRoad = Boolean(rd.has_pit && rd.has_topsoil_pile && !rd.topsoil_connected);
+    const needWasteRoad = Boolean(rd.has_pit && rd.has_waste_dump && !rd.waste_connected);
+    const anyDumpUnlinked = Boolean(
+      rd.has_pit && (S.lastLayout?.dumps || []).some((d) => !d.tip_point)
+    );
+    const showAuto = (needTopsoilRoad || needWasteRoad || anyDumpUnlinked) && !state.pending;
+    btnAuto.hidden = !showAuto;
+  }
   S.assigned = Boolean(rd.assigned);
   if (typeof s.pass_time_s === 'number' && s.pass_time_s > 0) S.passTime = s.pass_time_s;
   $('s-blasted-bank').textContent = `${fmt(s.blasted_in_place_m3 ?? 0)} m³`;
@@ -3550,7 +3574,18 @@ async function command(text) {
     const r = await post('/api/command', { text });
     if (r.reply) log(r.reply);
     if (text.trim().toLowerCase() === 'confirm' && r.ok !== false && SINGLE_BUILD_TOOLS.has(S.tool)) {
+      const builtTool = S.tool;
       setTool('orbit');
+      if (
+        $('chk-autoroute-on-build')?.checked &&
+        ['pit', 'dump', 'stockpile', 'paf_dump', 'topsoil'].includes(builtTool)
+      ) {
+        await pollNow();
+        const rdNow = S.lastReadiness || {};
+        if (rdNow.has_pit && (S.lastLayout?.dumps?.length || 0) > 0) {
+          await callTool('propose_auto_roads', {});
+        }
+      }
     }
     if (r.reset) await loadFull();
     else await pollNow();
@@ -3596,7 +3631,18 @@ async function say(text) {
       if (usageLine) log(usageLine, 'usage');
     }
     if (text.trim().toLowerCase() === 'confirm' && r.ok !== false && SINGLE_BUILD_TOOLS.has(S.tool)) {
+      const builtTool = S.tool;
       setTool('orbit');
+      if (
+        $('chk-autoroute-on-build')?.checked &&
+        ['pit', 'dump', 'stockpile', 'paf_dump', 'topsoil'].includes(builtTool)
+      ) {
+        await pollNow();
+        const rdNow = S.lastReadiness || {};
+        if (rdNow.has_pit && (S.lastLayout?.dumps?.length || 0) > 0) {
+          await callTool('propose_auto_roads', {});
+        }
+      }
     }
     if (r.reset) await loadFull();
     else await pollNow();
@@ -4304,7 +4350,10 @@ function setTool(name) {
     }
   }
   if ($('link-autoroute-row')) {
-    $('link-autoroute-row').hidden = !(name === 'conveyor' || name === 'pipeline');
+    $('link-autoroute-row').hidden = !(name === 'conveyor' || name === 'pipeline' || name === 'road');
+    if ($('btn-link-autoroute')) {
+      $('btn-link-autoroute').textContent = name === 'road' ? 'Auto-route haul roads' : 'Auto-route link';
+    }
   }
   if (name === 'assign') {
     refreshAssignOptions();
@@ -4376,7 +4425,15 @@ $('btn-link-autoroute')?.addEventListener('click', async () => {
   } else if (S.tool === 'pipeline') {
     const r = await callTool('propose_pipeline', {});
     if (r.ok) clearRoadDraft();
+  } else if (S.tool === 'road') {
+    const r = await callTool('propose_auto_roads', {});
+    if (r.ok) clearRoadDraft();
   }
+});
+$('menu-auto-roads')?.addEventListener('click', () => callTool('propose_auto_roads', {}));
+$('btn-autoroute-roads')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  callTool('propose_auto_roads', {});
 });
 $('opt-plant-route')?.addEventListener('change', (e) => {
   const d = ROUTE_DEFAULTS[e.target.value];

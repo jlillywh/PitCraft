@@ -75,6 +75,194 @@ class Terrain:
             diff = diff.reshape(-1)[cells]
         return float(diff.sum() * self.cell_area)
 
+    # --- civil earthworks grading for non-flat terrain -------------------
+    def grade_pad(
+        self,
+        x0: float,
+        y0: float,
+        width: float,
+        length: float,
+        skirt_m: float = 6.0,
+        exclude_rects: list[tuple[float, float, float, float]] | None = None,
+    ) -> dict:
+        """Grade a balanced cut-and-fill level work pad on sloped terrain with smooth tie-in slopes.
+
+        No-op on flat terrain (relief <= 0.15 m). Updates ``original`` on graded cells so subsequent
+        dump/tailings volume accounting remains exact (0.0 m3 balance error).
+        """
+        cells = self.cells_in_rect(x0, y0, width, length)
+        if cells.size == 0:
+            return {"graded": False, "pad_z": 0.0, "cut_m3": 0.0, "fill_m3": 0.0}
+        flat = self.flat
+        orig_flat = self.original.reshape(-1)
+        z_in = flat[cells]
+        pad_z = float(z_in.mean())
+        relief = float(z_in.max() - z_in.min())
+        if relief <= 0.15:
+            return {"graded": False, "pad_z": round(pad_z, 2), "cut_m3": 0.0, "fill_m3": 0.0}
+
+        area = self.cell_area
+        diff_in = z_in - pad_z
+        cut_m3 = float(np.maximum(diff_in, 0.0).sum() * area)
+        fill_m3 = float(np.maximum(-diff_in, 0.0).sum() * area)
+
+        for idx in cells:
+            i_idx = int(idx)
+            self.set_flat(i_idx, pad_z)
+            orig_flat[i_idx] = pad_z
+
+        # Smooth cut/fill transition skirt tying the level pad cleanly into the surrounding hillside
+        sk = max(0.0, float(skirt_m))
+        if sk > 0.5:
+            outer = self.cells_in_rect(x0 - sk, y0 - sk, width + 2.0 * sk, length + 2.0 * sk)
+            excl = exclude_rects or []
+            j, i = np.divmod(outer, self.nx)
+            cx = (i + 0.5) * self.cell
+            cy = (j + 0.5) * self.cell
+            dx = np.maximum(np.maximum(x0 - cx, 0.0), cx - (x0 + width))
+            dy = np.maximum(np.maximum(y0 - cy, 0.0), cy - (y0 + length))
+            dist = np.hypot(dx, dy)
+            ring_mask = (dist > 1e-6) & (dist < sk)
+            ring_cells = outer[ring_mask]
+            ring_dist = dist[ring_mask]
+            ring_cx = cx[ring_mask]
+            ring_cy = cy[ring_mask]
+            for idx, d, px_c, py_c in zip(ring_cells, ring_dist, ring_cx, ring_cy):
+                skip = False
+                for rx, ry, rw, rl in excl:
+                    if rx <= px_c <= rx + rw and ry <= py_c <= ry + rl:
+                        skip = True
+                        break
+                if skip:
+                    continue
+                i_idx = int(idx)
+                u = float(d / sk)
+                s = u * u * (3.0 - 2.0 * u)  # smoothstep: 0 at pad edge -> 1 at natural hillside
+                z_old = float(flat[i_idx])
+                z_new = pad_z * (1.0 - s) + z_old * s
+                dz = z_old - z_new
+                if dz > 0:
+                    cut_m3 += dz * area
+                else:
+                    fill_m3 += (-dz) * area
+                self.set_flat(i_idx, z_new)
+                orig_flat[i_idx] = z_new
+
+        return {
+            "graded": True,
+            "pad_z": round(pad_z, 2),
+            "cut_m3": round(cut_m3, 1),
+            "fill_m3": round(fill_m3, 1),
+            "earthworks_m3": round(cut_m3 + fill_m3, 1),
+        }
+
+    def grade_road_corridor(
+        self,
+        points: list[tuple[float, float]] | list[list[float]],
+        width_m: float = 12.0,
+        skirt_m: float = 4.0,
+        exclude_rects: list[tuple[float, float, float, float]] | None = None,
+    ) -> dict:
+        """Bench a level cross-slope haul road corridor along a polyline on sloped terrain.
+
+        No-op on flat terrain (cross-slope relief <= 0.15 m). Preserves existing facility footprints.
+        """
+        if len(points) < 2:
+            return {"graded": False, "cut_m3": 0.0, "fill_m3": 0.0, "earthworks_m3": 0.0}
+
+        # Densify polyline every 2.0 m along centerline
+        samples: list[tuple[float, float]] = []
+        for a, b in zip(points[:-1], points[1:]):
+            ax, ay = float(a[0]), float(a[1])
+            bx, by = float(b[0]), float(b[1])
+            seg_len = math.hypot(bx - ax, by - ay)
+            n_sub = max(1, int(math.ceil(seg_len / 2.0)))
+            for s in range(n_sub):
+                u = s / n_sub
+                samples.append((ax + u * (bx - ax), ay + u * (by - ay)))
+        samples.append((float(points[-1][0]), float(points[-1][1])))
+
+        # Smooth centerline elevation profile (5-point moving average, endpoints pinned to ground)
+        z_raw = np.array([self.height_at(px, py) for px, py in samples], dtype=np.float64)
+        z_cl = z_raw.copy()
+        if z_raw.size >= 5:
+            for k in range(1, z_raw.size - 1):
+                lo = max(0, k - 2)
+                hi = min(z_raw.size, k + 3)
+                z_cl[k] = float(z_raw[lo:hi].mean())
+
+        half_w = max(2.0, float(width_m) * 0.5)
+        sk = max(1.0, float(skirt_m))
+        reach = half_w + sk
+        excl = exclude_rects or []
+        flat = self.flat
+        orig_flat = self.original.reshape(-1)
+        area = self.cell_area
+
+        # Bounding box of corridor
+        xs = [p[0] for p in samples]
+        ys = [p[1] for p in samples]
+        cand = self.cells_in_rect(
+            min(xs) - reach, min(ys) - reach,
+            (max(xs) - min(xs)) + 2.0 * reach, (max(ys) - min(ys)) + 2.0 * reach,
+        )
+        if cand.size == 0:
+            return {"graded": False, "cut_m3": 0.0, "fill_m3": 0.0, "earthworks_m3": 0.0}
+
+        # Check if terrain around road is already flat
+        if float(flat[cand].max() - flat[cand].min()) <= 0.15:
+            return {"graded": False, "cut_m3": 0.0, "fill_m3": 0.0, "earthworks_m3": 0.0}
+
+        sx_arr = np.array(xs, dtype=np.float64)
+        sy_arr = np.array(ys, dtype=np.float64)
+        j, i = np.divmod(cand, self.nx)
+        cx = (i + 0.5) * self.cell
+        cy = (j + 0.5) * self.cell
+
+        cut_m3 = 0.0
+        fill_m3 = 0.0
+        graded_any = False
+        for idx, px_c, py_c in zip(cand, cx, cy):
+            # Exclude existing pits, dumps, plants, TSFs, ponds
+            skip = False
+            for rx, ry, rw, rl in excl:
+                if rx <= px_c <= rx + rw and ry <= py_c <= ry + rl:
+                    skip = True
+                    break
+            if skip:
+                continue
+            d2 = (sx_arr - px_c) ** 2 + (sy_arr - py_c) ** 2
+            k_near = int(np.argmin(d2))
+            dist = math.sqrt(float(d2[k_near]))
+            if dist >= reach:
+                continue
+            target_z = float(z_cl[k_near])
+            i_idx = int(idx)
+            z_old = float(flat[i_idx])
+            if dist <= half_w:
+                z_new = target_z
+            else:
+                u = (dist - half_w) / sk
+                s = u * u * (3.0 - 2.0 * u)
+                z_new = target_z * (1.0 - s) + z_old * s
+            if abs(z_new - z_old) <= 0.02:
+                continue
+            dz = z_old - z_new
+            if dz > 0:
+                cut_m3 += dz * area
+            else:
+                fill_m3 += (-dz) * area
+            self.set_flat(i_idx, z_new)
+            orig_flat[i_idx] = z_new
+            graded_any = True
+
+        return {
+            "graded": graded_any,
+            "cut_m3": round(cut_m3, 1),
+            "fill_m3": round(fill_m3, 1),
+            "earthworks_m3": round(cut_m3 + fill_m3, 1),
+        }
+
     # --- change tracking for the browser ---------------------------------
     def set_flat(self, idx: int, z: float) -> None:
         self.flat[idx] = z

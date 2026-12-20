@@ -228,6 +228,9 @@ class World:
             sim._rebuild_excavator_pool(int(old_sim.excavator_count))
             sim.apply_bucket_upgrade_level(int(old_sim.bucket_upgrade_level))
             sim.equipment_capex_usd = float(old_sim.equipment_capex_usd)
+            sim.earthworks_cut_m3 = float(old_sim.earthworks_cut_m3)
+            sim.earthworks_fill_m3 = float(old_sim.earthworks_fill_m3)
+            sim.earthworks_capex_usd = float(old_sim.earthworks_capex_usd)
 
             n_trucks = sum(1 for tr in old_sim.trucks if not tr.retire)
             if n_trucks == 0 and old_sim.trucks:

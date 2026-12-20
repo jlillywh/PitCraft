@@ -263,6 +263,9 @@ def _serialize_world(world: World, name: str) -> dict:
                 "excavator_count": int(sim.excavator_count),
                 "bucket_upgrade_level": int(sim.bucket_upgrade_level),
                 "equipment_capex_usd": float(sim.equipment_capex_usd),
+                "earthworks_cut_m3": float(sim.earthworks_cut_m3),
+                "earthworks_fill_m3": float(sim.earthworks_fill_m3),
+                "earthworks_capex_usd": float(sim.earthworks_capex_usd),
                 "next_truck_id": sim._next_id,
                 "trucks": trucks_data,
                 "cutoff_grade_gt": float(sim.cutoff_grade_gt),
@@ -541,6 +544,9 @@ def _restore_world(world: World, data: dict) -> None:
         sim._rebuild_excavator_pool(int(sd.get("excavator_count", 1)))
         sim.apply_bucket_upgrade_level(int(sd.get("bucket_upgrade_level", 0)))
         sim.equipment_capex_usd = float(sd.get("equipment_capex_usd", 0.0))
+        sim.earthworks_cut_m3 = float(sd.get("earthworks_cut_m3", 0.0))
+        sim.earthworks_fill_m3 = float(sd.get("earthworks_fill_m3", 0.0))
+        sim.earthworks_capex_usd = float(sd.get("earthworks_capex_usd", 0.0))
         sim._blast_event = sim.env.event()
         sim._plant_process_started = False
         sim._water_process_started = False

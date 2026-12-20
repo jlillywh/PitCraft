@@ -204,6 +204,10 @@ Keep the two in step.
 | roads.snap_m | 15 m | End points within 15 m of an existing node/vertex join it; within 15 m of a segment interior split it into a T-junction. |
 | roads.access_m | 20 m | A road must come within 20 m of a pit or dump edge before an excavator can be assigned. |
 | roads.loading_offset_m | 5 m | Loading and tip points sit 5 m outside the pit/dump edge nearest to the serving road end. |
+| roads.max_grade | 0.10 (10%) | Maximum design haul road gradient enforced by the 3D terrain-aware A* auto-router (curves/contours around steep valley slopes). |
+| roads.corridor_width_m | 12 m | Engineered haul road running width graded as a level cross-slope bench on non-flat terrain. |
+| roads.pad_skirt_m | 6 m | Cut/fill transition skirt width tying graded level work pads smoothly into sloped hillsides. |
+| economics.earthworks_capex_usd_m3 | $4.50 /m³ | Bulk cut/fill earthworks grading cost for leveling work pads and benching haul roads on sloped DEM terrain. |
 
 ## Scenario
 | Key | Value | Reason |

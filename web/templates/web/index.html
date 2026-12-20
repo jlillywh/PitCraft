@@ -82,6 +82,10 @@
       <div class="menu-item">
         <button id="menu-ops-btn" class="menu-trigger" type="button" aria-haspopup="true" aria-expanded="false">Operations</button>
         <div id="menu-ops" class="menu-dropdown" role="menu" hidden>
+          <div class="menu-group-lbl">Site Roads &amp; Grading</div>
+          <button id="menu-auto-roads" class="menu-action" type="button" role="menuitem" title="Automatically design terrain-aware, <=10% grade haul roads connecting Pit to all Dumps/Stockpiles/Topsoil Piles">Auto-Route All Haul Roads</button>
+          <label class="menu-check" title="Automatically propose a connecting haul road right after confirming a new Pit, Dump, Stockpile, or Topsoil Pile"><input id="chk-autoroute-on-build" type="checkbox"> Auto-propose road on pad build</label>
+          <div class="menu-sep"></div>
           <div class="menu-group-lbl">Pre-Strip (0 kg Explosives)</div>
           <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-strip-topsoil">Strip Topsoil (0.5 m)</button>
           <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-strip-ob">Free-Dig Bench 1 Overburden</button>
@@ -589,7 +593,10 @@
   <section id="console" class="panel">
     <div class="panel-head">
       <h2>Console <span id="agent-badge" class="agent-badge" title="Embedded AI agent status">AI</span></h2>
-      <button class="btn-collapse" type="button" data-collapse="console" aria-expanded="true" title="Collapse or expand Console">▾</button>
+      <div class="head-btns">
+        <button id="btn-autoroute-roads" type="button" hidden title="Auto-route terrain-aware (<=10% grade) haul roads connecting your Pit to unconnected Dumps/Stockpiles">Auto-Route Roads</button>
+        <button class="btn-collapse" type="button" data-collapse="console" aria-expanded="true" title="Collapse or expand Console">▾</button>
+      </div>
     </div>
     <div id="pending-bar" hidden>
       <span id="pending-text"></span>

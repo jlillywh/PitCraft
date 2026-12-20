@@ -12,6 +12,7 @@ import math
 from typing import Callable, Sequence
 
 from . import commands, inbox
+from .autoroute import evaluate_road_profile, plan_auto_haul_roads
 from .geotech import evaluate_pit_stability
 from .plant import (
     PROCESSING_ROUTES,
@@ -1196,6 +1197,112 @@ def set_climate(
     }
 
 
+def _existing_facility_rects(world: World) -> list[tuple[float, float, float, float]]:
+    layout = world.layout
+    rects: list[tuple[float, float, float, float]] = []
+    for p in layout.pits.values():
+        rects.append(p.rect)
+    for d in layout.dumps.values():
+        rects.append(d.rect)
+    for pl in layout.plants.values():
+        rects.append(pl.rect)
+    for tsf in layout.tsfs.values():
+        rects.append(tsf.rect)
+    for wp in layout.water_ponds.values():
+        rects.append(wp.rect)
+    return rects
+
+
+def _apply_pad_grading(world: World, rect: tuple[float, float, float, float]) -> tuple[dict, str]:
+    skirt_m = float(world.cfg.get("roads", {}).get("pad_skirt_m", 6.0))
+    excl = _existing_facility_rects(world)
+    g = world.sim.terrain.grade_pad(rect[0], rect[1], rect[2], rect[3], skirt_m=skirt_m, exclude_rects=excl)
+    if not g.get("graded"):
+        return g, ""
+    rate = float(world.cfg.get("economics", {}).get("earthworks_capex_usd_m3", 4.50))
+    ew_m3 = float(g.get("earthworks_m3", 0.0))
+    ew_capex = ew_m3 * rate
+    world.sim.earthworks_cut_m3 += float(g.get("cut_m3", 0.0))
+    world.sim.earthworks_fill_m3 += float(g.get("fill_m3", 0.0))
+    world.sim.earthworks_capex_usd += ew_capex
+    g["earthworks_capex_usd"] = round(ew_capex, 2)
+    note = f", graded level pad @ {g['pad_z']:.1f} m ({ew_m3:,.0f} m3 cut/fill, +${ew_capex:,.0f})"
+    return g, note
+
+
+def _apply_road_grading(world: World, points: list[list[float]]) -> tuple[dict, str]:
+    corridor_w = float(world.cfg.get("roads", {}).get("corridor_width_m", 12.0))
+    excl = _existing_facility_rects(world)
+    g = world.sim.terrain.grade_road_corridor(points, width_m=corridor_w, skirt_m=4.0, exclude_rects=excl)
+    if not g.get("graded"):
+        return g, ""
+    rate = float(world.cfg.get("economics", {}).get("earthworks_capex_usd_m3", 4.50))
+    ew_m3 = float(g.get("earthworks_m3", 0.0))
+    ew_capex = ew_m3 * rate
+    world.sim.earthworks_cut_m3 += float(g.get("cut_m3", 0.0))
+    world.sim.earthworks_fill_m3 += float(g.get("fill_m3", 0.0))
+    world.sim.earthworks_capex_usd += ew_capex
+    g["earthworks_capex_usd"] = round(ew_capex, 2)
+    note = f", graded road bench ({ew_m3:,.0f} m3 cut/fill, +${ew_capex:,.0f})"
+    return g, note
+
+
+def _unconnected_haul_pairs(world: World) -> int:
+    layout = world.layout
+    if not layout.pits or not layout.dumps:
+        return 0
+    return sum(
+        1
+        for pid in layout.pits
+        for did in layout.dumps
+        if layout.route_between(pid, did) is None
+    )
+
+
+def propose_auto_roads(
+    world: World,
+    pit_id: int | None = None,
+    dump_ids: list[int] | None = None,
+) -> dict:
+    """Automatically design a terrain-aware, grade-limited (<=10%), obstacle-avoiding haul road
+    network connecting all unconnected Pit <-> Dump / Stockpile / Topsoil Pile pairs."""
+    with world.lock:
+        if not world.layout.pits:
+            return {"ok": False, "message": "Build a pit first before auto-routing haul roads."}
+        if not world.layout.dumps:
+            return {"ok": False, "message": "Build at least one Topsoil Pile, Waste Dump, or Ore Stockpile first."}
+        pid = None if pit_id is None else _to_int(pit_id, "pit_id")
+        dids = None if dump_ids is None else [_to_int(d, "dump_id") for d in dump_ids]
+        planned = plan_auto_haul_roads(world.sim.terrain, world.layout, world.cfg, pit_id=pid, dump_ids=dids)
+        if not planned:
+            return {
+                "ok": False,
+                "message": "All pits and dumps/stockpiles are already connected by haul roads (or no unobstructed path found).",
+            }
+        total_len = round(sum(float(r["length_m"]) for r in planned), 1)
+        max_grade = round(max(float(r["max_grade_pct"]) for r in planned), 1)
+        capex = round(estimate_road_capex_usd(world.cfg, total_len), 2)
+        proposal = {
+            "type": "auto_roads",
+            "roads": planned,
+            "count": len(planned),
+            "total_length_m": total_len,
+            "max_grade_pct": max_grade,
+            "capex_usd": capex,
+        }
+        world.pending = proposal
+
+    labels = ", ".join(r["label"] for r in planned)
+    return {
+        "ok": True,
+        "message": (
+            f"Proposed {len(planned)} terrain-aware haul road(s) ({total_len:,.0f} m total, "
+            f"max grade {max_grade:.1f}%, CAPEX ${capex:,.0f}): {labels}. Confirm to build or cancel."
+        ),
+        "proposal": proposal,
+    }
+
+
 def confirm_build(world: World) -> dict:
     """Build the currently pending proposal and clear world.pending."""
     with world.lock:
@@ -1231,11 +1338,13 @@ def confirm_build(world: World) -> dict:
             )
             pit_id = layout.add_pit(pit, loading_point=lp)
             world.pending = None
+            unconn = _unconnected_haul_pairs(world)
             return {
                 "ok": True,
                 "message": f"Built pit {pit_id} ({w:g} x {l:g} m, {proposal['depth']:g} m deep).",
                 "id": pit_id,
                 "type": "pit",
+                "unconnected_haul_pairs": unconn,
             }
 
         if kind in ("dump", "stockpile", "paf_dump", "topsoil"):
@@ -1257,6 +1366,7 @@ def confirm_build(world: World) -> dict:
                 world.pending = None
                 return {"ok": False, "message": err}
             x0, y0, w, l = rect
+            grade_info, grade_note = _apply_pad_grading(world, rect)
             tp = _access_point_for_rect(layout.roads, rect, max_dist, offset, bounds)
             tip_xy = tp if tp is not None else (x0 + w / 2.0, y0 + l / 2.0)
             repose_deg = float(world.cfg.get("dump", {}).get("repose_deg", 37.0))
@@ -1272,17 +1382,20 @@ def confirm_build(world: World) -> dict:
             dump_id = layout.add_dump(dump, tip_point=tp)
             world.pending = None
             capex = estimate_paf_dump_capex_usd(world.cfg, w, l) if kind == "paf_dump" else 0.0
-            if capex > 0.0:
+            if capex > 0.0 or grade_info.get("graded"):
                 world.sim.record_cashflow_point(force=True)
             cap_note = f" (CAPEX ${capex:,.0f})" if capex > 0.0 else ""
+            unconn = _unconnected_haul_pairs(world)
             return {
                 "ok": True,
-                "message": f"Built {label} {dump_id} ({w:g} x {l:g} m, {proposal['lift_height']:g} m lifts){cap_note}.",
+                "message": f"Built {label} {dump_id} ({w:g} x {l:g} m, {proposal['lift_height']:g} m lifts){grade_note}{cap_note}.",
                 "id": dump_id,
                 "type": kind,
                 "kind": pad_kind,
                 "waste_class": waste_class,
                 "capex_usd": round(capex, 2),
+                "grading": grade_info,
+                "unconnected_haul_pairs": unconn,
             }
 
         if kind == "plant":
@@ -1292,6 +1405,7 @@ def confirm_build(world: World) -> dict:
                 world.pending = None
                 return {"ok": False, "message": err}
             x0, y0, w, l = rect
+            grade_info, grade_note = _apply_pad_grading(world, rect)
             plant = ProcessingPlant(
                 rect=rect,
                 throughput_tpd=proposal["throughput_tpd"],
@@ -1308,12 +1422,13 @@ def confirm_build(world: World) -> dict:
                 "ok": True,
                 "message": (
                     f"Built processing plant {plant_id} ({plant.route_spec['label']}, {w:g} x {l:g} m, "
-                    f"{plant.throughput_tpd:,.0f} t/day, CAPEX ${capex:,.0f})."
+                    f"{plant.throughput_tpd:,.0f} t/day{grade_note}, CAPEX ${capex:,.0f})."
                 ),
                 "id": plant_id,
                 "type": "plant",
                 "route": plant.route,
                 "capex_usd": round(capex, 2),
+                "grading": grade_info,
             }
 
         if kind == "tsf":
@@ -1323,6 +1438,7 @@ def confirm_build(world: World) -> dict:
                 world.pending = None
                 return {"ok": False, "message": err}
             x0, y0, w, l = rect
+            grade_info, grade_note = _apply_pad_grading(world, rect)
             tsf = TailingsFacility(
                 world.sim.terrain,
                 x0, y0, w, l,
@@ -1336,10 +1452,11 @@ def confirm_build(world: World) -> dict:
             capex = estimate_tsf_capex_usd(world.cfg, w, l)
             return {
                 "ok": True,
-                "message": f"Built TSF {tsf_id} ({w:g} x {l:g} m, {tsf.dam_height_m:g} m embankment, CAPEX ${capex:,.0f}).",
+                "message": f"Built TSF {tsf_id} ({w:g} x {l:g} m, {tsf.dam_height_m:g} m embankment{grade_note}, CAPEX ${capex:,.0f}).",
                 "id": tsf_id,
                 "type": "tsf",
                 "capex_usd": round(capex, 2),
+                "grading": grade_info,
             }
 
         if kind == "road":
@@ -1352,6 +1469,7 @@ def confirm_build(world: World) -> dict:
                             "ok": False,
                             "message": f"Proposed haul road crosses pit {pid} footprint.",
                         }
+            grade_info, grade_note = _apply_road_grading(world, pts)
             road_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
             road_id = layout.add_road(pts)
             _refresh_access_points(world)
@@ -1360,9 +1478,39 @@ def confirm_build(world: World) -> dict:
             capex = estimate_road_capex_usd(world.cfg, road_len)
             return {
                 "ok": True,
-                "message": f"Built haul road {road_id} ({len(pts)} points, CAPEX ${capex:,.0f}).",
+                "message": f"Built haul road {road_id} ({len(pts)} points{grade_note}, CAPEX ${capex:,.0f}).",
                 "id": road_id,
                 "type": "road",
+                "capex_usd": round(capex, 2),
+                "grading": grade_info,
+            }
+
+        if kind == "auto_roads":
+            roads_spec = proposal.get("roads", [])
+            built_ids: list[int] = []
+            total_len = 0.0
+            total_ew = 0.0
+            for rspec in roads_spec:
+                pts = rspec["points"]
+                g_info, _ = _apply_road_grading(world, pts)
+                total_ew += float(g_info.get("earthworks_m3", 0.0))
+                total_len += sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+                built_ids.append(layout.add_road(pts))
+            _refresh_access_points(world)
+            world.sim.record_cashflow_point(force=True)
+            world.pending = None
+            capex = estimate_road_capex_usd(world.cfg, total_len)
+            ew_note = f", graded {total_ew:,.0f} m3 road benches" if total_ew > 0 else ""
+            return {
+                "ok": True,
+                "message": (
+                    f"Built {len(built_ids)} auto-routed haul road(s) ({total_len:,.0f} m total{ew_note}, "
+                    f"CAPEX ${capex:,.0f})."
+                ),
+                "ids": built_ids,
+                "type": "auto_roads",
+                "total_length_m": round(total_len, 1),
+                "earthworks_m3": round(total_ew, 1),
                 "capex_usd": round(capex, 2),
             }
 
@@ -1415,6 +1563,7 @@ def confirm_build(world: World) -> dict:
                 world.pending = None
                 return {"ok": False, "message": err}
             x0, y0, w, l = rect
+            grade_info, grade_note = _apply_pad_grading(world, rect)
             pond = WaterPond(
                 world.sim.terrain,
                 x0, y0, w, l,
@@ -1431,12 +1580,13 @@ def confirm_build(world: World) -> dict:
                 "ok": True,
                 "message": (
                     f"Built {pond.spec['label']} {wp_id} ({w:g} x {l:g} m, "
-                    f"{pond.usable_capacity_m3:,.0f} m3 usable, CAPEX ${capex:,.0f})."
+                    f"{pond.usable_capacity_m3:,.0f} m3 usable{grade_note}, CAPEX ${capex:,.0f})."
                 ),
                 "id": wp_id,
                 "type": "water_pond",
                 "kind": pond.kind,
                 "capex_usd": round(capex, 2),
+                "grading": grade_info,
             }
 
         if kind == "channel":
@@ -2717,6 +2867,7 @@ TOOLS: dict[str, Callable] = {
     "propose_plant": propose_plant,
     "propose_tsf": propose_tsf,
     "propose_haul_road": propose_haul_road,
+    "propose_auto_roads": propose_auto_roads,
     "propose_conveyor": propose_conveyor,
     "propose_pipeline": propose_pipeline,
     "propose_water_pond": propose_water_pond,
@@ -3433,6 +3584,26 @@ TOOL_SPECS: list[dict] = [
                 "y": {"type": "number"},
                 "zoom": {"type": "string", "enum": ["close", "medium", "wide"]},
                 "inspect": {"type": "boolean"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "propose_auto_roads",
+        "description": (
+            "Automatically design a 3D terrain-aware, grade-limited (<=10%), obstacle-avoiding haul road "
+            "network connecting all unconnected Pits to Topsoil Piles, Waste Dumps, Ore Stockpiles, and "
+            "PAF Dumps (sharing a common trunk spine). Leaves the network pending for confirm_build."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pit_id": {"type": "integer", "description": "Optional pit ID (defaults to all pits)."},
+                "dump_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Optional subset of dump/stockpile/topsoil IDs to connect.",
+                },
             },
             "required": [],
         },

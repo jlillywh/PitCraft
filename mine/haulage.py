@@ -167,6 +167,9 @@ class MineSim:
         self.pass_time_s = self.base_pass_time_s
         self.bucket_upgrade_level = 0
         self.equipment_capex_usd = 0.0
+        self.earthworks_cut_m3 = 0.0
+        self.earthworks_fill_m3 = 0.0
+        self.earthworks_capex_usd = 0.0
         tk = cfg["trucks"]
         self.payload_t = tk["payload_t"]
         self.v_loaded = kmh_to_ms(tk["speed_loaded_kmh"])
@@ -989,6 +992,8 @@ class MineSim:
             else None
         )
         capex = compute_layout_capex(self.cfg, self.mine_layout)
+        capex["earthworks_capex_usd"] = round(self.earthworks_capex_usd, 0)
+        capex["capex_usd"] = round(capex["capex_usd"] + self.earthworks_capex_usd, 0)
         return compute_economics(
             self.cfg,
             sim_time_s=self.env.now,
