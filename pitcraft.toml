@@ -174,6 +174,13 @@ pit_flood_depth_m = 1.0          # pit sump water depth (m) that halts bench exc
 pit_resume_depth_m = 0.5         # pit sump water depth (m) below which excavation resumes after dewatering
 tsf_throttle_freeboard_m = 2.0   # TSF freeboard (m) below which slurry plant throttles throughput to 50%
 tsf_halt_freeboard_m = 0.5       # critical TSF freeboard (m) below which slurry discharge halts completely
+mill_low_feed_hours = 4.0        # ROM buffer hours below which mill enters controlled 75% low_feed turndown
+iron_spec_fe_pct = 52.0          # minimum Fe head grade (%) before beneficiation dilution increases tailings & price penalty
+iron_dilution_price_penalty = 0.20 # max realized Fe price discount fraction for sub-spec diluted iron feed
+domain_mismatch_frac = 0.35      # mismatched ore-domain feed share that triggers Gold/Copper metallurgy feedback alert
+dump_bay_spacing_m = 18.0        # crest width per concurrent tipping bay (m) for dump-crest congestion modelling
+fleet_queue_warn_pct = 0.25      # truck queue share of cycle above which Fleet Advisor flags excavator bottleneck
+fleet_idle_warn_pct = 0.35       # excavator idle fraction above which Fleet Advisor flags under-trucked fleet
 
 [haul_route]
 # Polyline from the loading point at the pit rim to the dump tip point.

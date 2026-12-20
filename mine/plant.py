@@ -7,7 +7,7 @@ specific operating costs and multi-commodity revenue in USD.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .geology import DOMAIN_NAMES, EPS, grams_to_oz
 
@@ -93,6 +93,15 @@ class ProcessingPlant:
     tailings_solids_t: float = 0.0
     processing_cost_usd: float = 0.0
     active_time_s: float = 0.0
+    # Phase 10.4 metallurgy & mill feed telemetry
+    rom_buffer_hours: float = 0.0
+    low_feed: bool = False
+    last_domains: dict[str, float] = field(default_factory=lambda: {d: 0.0 for d in DOMAIN_NAMES})
+    last_fe_grade_pct: float = 0.0
+    last_eff_recovery: float = 0.0
+    last_mismatch_kind: str = ""
+    last_mismatch_pct: float = 0.0
+    iron_revenue_penalty_usd: float = 0.0
 
     def __post_init__(self) -> None:
         self.rect = tuple(float(v) for v in self.rect)
@@ -159,6 +168,11 @@ class ProcessingPlant:
         metals: dict[str, float],
         domains: dict[str, float] | None,
         dt_s: float,
+        *,
+        iron_spec_fe_pct: float = 52.0,
+        iron_price_usd_t: float = 110.0,
+        iron_penalty_max: float = 0.20,
+        mismatch_frac: float = 0.35,
     ) -> dict:
         """Process ``ore_t`` with multi-metal inventory and domain mix over ``dt_s`` seconds."""
         ore = max(0.0, float(ore_t))
@@ -188,7 +202,43 @@ class ProcessingPlant:
         fe_rec = fe_t * r_fe
         fe_tail = fe_t - fe_rec
 
-        tail_t = ore * float(self.route_spec["tailings_fraction"])
+        tail_frac = float(self.route_spec["tailings_fraction"])
+        dom_map = {d: float((domains or {}).get(d, 0.0)) for d in DOMAIN_NAMES}
+        dom_tot = sum(dom_map.values())
+        self.last_domains = dom_map
+        self.last_mismatch_kind = ""
+        self.last_mismatch_pct = 0.0
+
+        # Phase 10.4: Ore-domain & commodity metallurgy diagnostics + Iron dilution tailings/price impact
+        if self.route == "heap_leach":
+            self.last_eff_recovery = r_au if au_g >= cu_t else r_cu
+            if dom_tot > EPS:
+                sulf_share = dom_map["sulfide"] / dom_tot
+                if sulf_share >= mismatch_frac - 1e-6:
+                    self.last_mismatch_kind = "gold_sulfide_on_heap"
+                    self.last_mismatch_pct = round(sulf_share * 100.0, 1)
+        elif self.route == "flotation":
+            self.last_eff_recovery = r_cu if cu_t > EPS else r_au
+            if dom_tot > EPS:
+                ox_share = (dom_map["oxide"] + dom_map["overburden"]) / dom_tot
+                if ox_share >= mismatch_frac - 1e-6:
+                    self.last_mismatch_kind = "copper_oxide_on_flotation"
+                    self.last_mismatch_pct = round(ox_share * 100.0, 1)
+        elif self.route == "beneficiation":
+            self.last_eff_recovery = r_fe
+            fe_pct = (fe_t / ore) * 100.0 if ore > EPS else 0.0
+            self.last_fe_grade_pct = fe_pct
+            if fe_t > EPS and fe_pct < iron_spec_fe_pct - 1e-6:
+                shortfall = min(1.0, (iron_spec_fe_pct - fe_pct) / max(iron_spec_fe_pct * 0.4, 1.0))
+                # Sub-spec diluted iron ore rejects more silica/gangue to tailings and incurs a price discount
+                tail_frac = min(0.50, tail_frac + 0.20 * shortfall)
+                self.iron_revenue_penalty_usd += fe_rec * float(iron_price_usd_t) * (float(iron_penalty_max) * shortfall)
+                self.last_mismatch_kind = "iron_low_grade_dilution"
+                self.last_mismatch_pct = round(fe_pct, 1)
+        else:
+            self.last_eff_recovery = r_au
+
+        tail_t = ore * tail_frac
 
         self.ore_processed_t += ore
         self.gold_processed_g += au_g
@@ -233,6 +283,11 @@ class ProcessingPlant:
             "gold_recovered_oz": round(self.gold_recovered_oz, 2),
             "cu_recovered_t": round(self.cu_recovered_t, 2),
             "fe_recovered_t": round(self.fe_recovered_t, 1),
+            "rom_buffer_hours": round(self.rom_buffer_hours, 2),
+            "low_feed": bool(self.low_feed),
+            "eff_recovery_pct": round(self.last_eff_recovery * 100.0, 1),
+            "mismatch_kind": self.last_mismatch_kind,
+            "iron_revenue_penalty_usd": round(self.iron_revenue_penalty_usd, 2),
         }
 
 
@@ -368,6 +423,7 @@ def compute_economics(
     capex_breakdown: dict | None = None,
     equipment_capex_usd: float = 0.0,
     topsoil_stripped_t: float = 0.0,
+    iron_revenue_penalty_usd: float = 0.0,
 ) -> dict:
     """Compute cumulative operating costs, CAPEX, revenue, cash balance, and cashflow in USD."""
     ec = cfg.get("economics", {})
@@ -407,7 +463,7 @@ def compute_economics(
     gold_oz = grams_to_oz(gold_recovered_g)
     au_rev = gold_oz * gold_price
     cu_rev = float(cu_recovered_t) * cu_price
-    fe_rev = float(fe_recovered_t) * fe_price
+    fe_rev = max(0.0, float(fe_recovered_t) * fe_price - max(0.0, float(iron_revenue_penalty_usd)))
     revenue = au_rev + cu_rev + fe_rev
 
     mining_cost = (dug_t + float(topsoil_stripped_t)) * mining_rate

@@ -4255,7 +4255,7 @@ function updateHud(state) {
   $('s-ore-dumped').textContent = `${fmt(s.ore_dumped_t ?? 0)} t`;
   $('s-waste-dumped').textContent = `${fmt(s.waste_dumped_t ?? 0)} t`;
 
-  // Phase 10 Live System Feedback & Bottleneck Strip
+  // Phase 10 Live Cause -> Effect -> Engineering Fix System Feedback Strip
   const fbStrip = $('feedback-strip');
   if (fbStrip) {
     const alerts = Array.isArray(s.feedback_alerts) ? s.feedback_alerts : [];
@@ -4264,12 +4264,21 @@ function updateHud(state) {
       fbStrip.innerHTML = '';
     } else {
       fbStrip.hidden = false;
-      fbStrip.innerHTML = alerts.slice(0, 3).map((a) => {
+      const shown = alerts.slice(0, 2);
+      const html = shown.map((a) => {
         const sev = a.severity === 'halt' ? 'halt' : (a.severity === 'throttle' ? 'throttle' : 'info');
-        const tag = sev === 'halt' ? 'HALT' : (sev === 'throttle' ? 'THROTTLE' : 'INFO');
-        const fix = a.fix ? ` <span class="fb-fix">Fix: ${escHtml(a.fix)}</span>` : '';
-        return `<div class="fb-pill fb-${sev}"><span class="fb-tag">${tag}</span><span><b>${escHtml(a.source)} → ${escHtml(a.target)}:</b> ${escHtml(a.message)}${fix}</span></div>`;
+        const tag = sev === 'halt' ? 'HALT' : (sev === 'throttle' ? 'THROTTLE' : 'ADVISOR');
+        const body = (a.cause && a.effect)
+          ? `<span class="fb-link">${escHtml(a.source)} → ${escHtml(a.target)}</span>` +
+            `<span class="fb-cause">${escHtml(a.cause)}</span>` +
+            `<span class="fb-arrow">→</span>` +
+            `<span class="fb-effect">${escHtml(a.effect)}</span>`
+          : `<span class="fb-link">${escHtml(a.source)} → ${escHtml(a.target)}:</span> <span>${escHtml(a.message)}</span>`;
+        const fix = a.fix ? `<span class="fb-fix">Fix: ${escHtml(a.fix)}</span>` : '';
+        return `<div class="fb-pill fb-${sev}"><span class="fb-tag">${tag}</span><div class="fb-body">${body} ${fix}</div></div>`;
       }).join('');
+      const extra = alerts.length > 2 ? `<div class="fb-more">+${alerts.length - 2} more active feedback loop${alerts.length - 2 > 1 ? 's' : ''}</div>` : '';
+      fbStrip.innerHTML = html + extra;
     }
   }
   $('s-strip').textContent = s.strip_ratio != null ? `${fmt(s.strip_ratio, 2)} : 1` : '–';
@@ -4462,29 +4471,29 @@ function updateHud(state) {
   // Populate pinned 3-Pillar Live Engineering Flow Summary (Material | Water | Cashflow)
   if ($('fp-mat-main')) {
     const dugT = Number(s.tonnes_dug ?? 0);
-    const dugTxt = dugT >= 1000 ? `${(dugT / 1000).toFixed(1)}k t` : `${fmt(dugT)} t`;
+    const dugTxt = dugT >= 1000 ? `${(dugT / 1000).toFixed(1)}kt` : `${fmt(dugT)} t`;
     $('fp-mat-main').textContent = dugTxt;
     const romDump = (S.lastLayout?.dumps || []).find((d) => d.kind === 'ore');
     const romPct = romDump ? Math.round(Math.min(100, Number(romDump.fill_pct ?? 0) * 100)) : 0;
     const metalTxt = Number(s.fe_recovered_t ?? 0) > 0
-      ? `${fmt(s.fe_recovered_t)} t Fe`
+      ? `${fmt(s.fe_recovered_t)}t Fe`
       : (Number(s.cu_recovered_t ?? 0) > 0 && Number(s.gold_recovered_oz ?? 0) <= 0
-        ? `${fmt(s.cu_recovered_t, 1)} t Cu`
-        : `${fmt(s.gold_recovered_oz ?? 0, 0)} oz`);
+        ? `${fmt(s.cu_recovered_t, 1)}t Cu`
+        : `${fmt(s.gold_recovered_oz ?? 0, 0)}oz`);
     $('fp-mat-sub').textContent = `ROM ${romPct}% · ${metalTxt}`;
   }
   if ($('fp-wat-main')) {
     const totSiteW = Number(s.pit_water_m3 ?? 0) + Number(s.water_ponds_m3 ?? 0);
     $('fp-wat-main').textContent = `${fmt(totSiteW)} m³`;
     const fbTxt = typeof s.tsf_freeboard_m === 'number' && (S.lastLayout?.tsfs?.length || 0) > 0
-      ? `TSF FB ${s.tsf_freeboard_m.toFixed(1)}m`
+      ? `FB ${s.tsf_freeboard_m.toFixed(1)}m`
       : `Sump ${Number(s.pit_water_depth_m ?? 0).toFixed(1)}m`;
     $('fp-wat-sub').textContent = fbTxt;
   }
   if ($('fp-fin-main')) {
     const cash = Number(s.cash_balance_usd ?? 0);
     const net = Number(s.net_cashflow_usd ?? 0);
-    const fmtM = (v) => (Math.abs(v) >= 1e6 ? `${v < 0 ? '-' : ''}$${(Math.abs(v) / 1e6).toFixed(2)}M` : `${v < 0 ? '-' : ''}$${Math.round(Math.abs(v) / 1000)}k`);
+    const fmtM = (v) => (Math.abs(v) >= 1e6 ? `${v < 0 ? '-' : ''}$${(Math.abs(v) / 1e6).toFixed(1)}M` : `${v < 0 ? '-' : ''}$${Math.round(Math.abs(v) / 1000)}k`);
     $('fp-fin-main').textContent = fmtM(cash);
     $('fp-fin-sub').textContent = `Net ${net >= 0 ? '+' : ''}${fmtM(net)}`;
   }

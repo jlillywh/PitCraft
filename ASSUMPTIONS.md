@@ -204,6 +204,13 @@ Keep the two in step.
 | feedback.pit_resume_depth_m | 0.5 m | Sump water depth hysteresis threshold below which flooded-pit excavation safely resumes. |
 | feedback.tsf_throttle_freeboard_m | 2.0 m | TSF embankment freeboard below which slurry-generating plants throttle throughput to 50% (`tsf_freeboard_throttle`). |
 | feedback.tsf_halt_freeboard_m | 0.5 m | Critical TSF freeboard below which slurry discharge halts (`tsf_full_halt`) to prevent dam overtopping. |
+| feedback.mill_low_feed_hours | 4.0 h | ROM stockpile buffer below which the processing plant ramps down to 75% (`low_feed`) to avoid sudden circuit starvation. |
+| feedback.iron_spec_fe_pct | 52.0% Fe | Minimum Fe head grade for standard iron beneficiation; sub-spec diluted feed increases tailings reject fraction and applies a realized Fe price penalty. |
+| feedback.iron_dilution_price_penalty | 0.20 (20%) | Maximum realized Fe product price discount fraction when iron head grade falls well below `iron_spec_fe_pct`. |
+| feedback.domain_mismatch_frac | 0.35 (35%) | Share of mismatched ore domain (sulfide on Gold Heap Leach or oxide on Copper Flotation) that triggers a metallurgy mismatch alert. |
+| feedback.dump_bay_spacing_m | 18.0 m | Crest length per concurrent tipping bay (`1..6` bays per pad) governing SimPy dump-crest congestion queueing. |
+| feedback.fleet_queue_warn_pct | 0.25 (25%) | Truck queue-time share of cycle above which the Fleet Advisor recommends adding an excavator or upgrading bucket capacity. |
+| feedback.fleet_idle_warn_pct | 0.35 (35%) | Excavator idle fraction (with no upstream holds) above which the Fleet Advisor recommends adding haul trucks. |
 
 ## Haul route
 | Key | Value | Reason |

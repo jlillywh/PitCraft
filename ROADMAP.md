@@ -143,16 +143,17 @@ Done (2026-12-20):
   - Added Phase 10.1 stockpile/dump backpressure hysteresis (`stockpile_resume_pct = 0.96`), eliminated in-pit truck wall-cutting & post-blast teleports, added instant terrain-diff equipment re-clamping (`minClearance >= +0.15 m`), and gated `DR1` blast-hole drill rig out of topsoil/free-dig stages.
   - Added pinned 3-pillar **Material | Water | Cashflow** live flow strip above the fold in Dashboard, auto-collapsing completed `Mine Sequence (✓ 6/6)`, and dynamic custom-speed sync in `#sel-speed`.
 
-## 🔄 Phase 10 – Inter-Component Operational Feedback & Realistic Mine Process Coupling *(Next)*
+## ✅ Phase 10 – Inter-Component Operational Feedback & Realistic Mine Process Coupling
 Step-by-step plan: [`docs/phase10-feedback-plan.md`](docs/phase10-feedback-plan.md).
-Couple **Build → Operations** across material management, water management, and cost flow so every facility's physical capacity, access, safety, and water state feeds back upstream and downstream:
-- ✅ **10.1 Stockpile & Dump Capacity Backpressure → Pit Excavators:** Geometric 37° repose design capacities (`design_capacity_m3`, `fill_pct`, `capacity_state`), weathered shallow overburden leaching (`0–4 m` predominantly barren waste), `≥ 80%` soft excavator throttle (`0.5×`) with live advisory, and `100%` hard backpressure halt (`waiting_stockpile_full` / `waiting_dump_full`) until plant reclaim or new capacity relieves it.
+Done (2026-12-20):
+Coupled **Build → Operations** across material management, water management, and cost/cashflow so every facility's physical capacity, access, metallurgy, safety, and water state feeds back upstream and downstream:
+- ✅ **10.1 Stockpile & Dump Capacity Backpressure → Pit Excavators:** Geometric 37° repose design capacities (`design_capacity_m3`, `fill_pct`, `capacity_state`), weathered shallow overburden leaching (`0–4 m` predominantly barren waste), `≥ 80%` soft excavator throttle (`0.5×`), and `100%` hard backpressure halt with `96%` hysteresis (`waiting_stockpile_full` / `waiting_dump_full`).
 - ✅ **10.2 Pit Sump Flooding Gate & Wall FoS Hold:** Pit sump water depth `> 1.0 m` halts excavation (`bench_flooded`) with `0.5 m` dewatering hysteresis; geotechnical wall `FoS < 1.10` triggers `wall_stability_hold` until pore pressure lowers.
-- ✅ **10.3 TSF Freeboard Safety Interlock:** TSF freeboard `< 2.0 m` throttles slurry-generating plants to 50% (`tsf_freeboard_throttle`), and `< 0.5 m` halts slurry discharge (`tsf_full_halt`) to prevent dam overtopping; live color-coded **System Feedback Strip** (`#feedback-strip`) + 3D rim status tints.
-- 🔜 **10.4 Gold / Copper / Iron Metallurgy & Mill Starvation Feedback:** Weathering-domain mismatch penalties & alerts (e.g., refractory sulfide ore on Gold Heap Leach, oxide ore in Copper Flotation, Iron dilution), arid water scarcity scaling, plus `< 4 h` ROM stockpile starvation turndown.
-- 🔜 **10.5 Haulage & Dump-Crest Congestion + Fleet Advisor:** Tipping-bay congestion limits and fleet-sizing bottleneck advisor.
+- ✅ **10.3 TSF Freeboard Safety Interlock:** TSF freeboard `< 2.0 m` throttles slurry-generating plants to 50% (`tsf_freeboard_throttle`), and `< 0.5 m` halts slurry discharge (`tsf_full_halt`) to prevent dam overtopping; 3D rim status tints.
+- ✅ **10.4 Gold / Copper / Iron Metallurgy & Mill Starvation Feedback:** Live ore-domain mismatch diagnostics & alerts (refractory sulfide on Gold Heap Leach, oxidized ore in Copper Flotation, sub-spec `< 52% Fe` iron dilution raising tailings reject and realized Fe price penalty directly in live cashflow) plus `< 4 h` ROM buffer `75%` grinding-mill turndown (`low_feed`) and `starved` halt alerts.
+- ✅ **10.5 Haulage & Dump-Crest Congestion + Live Cause → Effect → Fix System Feedback Banner:** SimPy per-dump tipping-bay congestion resources (`1..6` bays from crest width ÷ 18 m), `dump_queue` wait tracking, live Fleet Advisor (dump-crest congestion, over-trucked excavator queues, under-trucked excavator idleness), and structured `Cause → Effect → Fix` `#feedback-strip` banner + 3-pillar Material/Water/Cashflow HUD.
 
-## ⬜ Phase 11 – Interactive Component Editing, Dynamic Model Changes & Flagship AI Co-Pilot
+## 🔜 Phase 11 – Interactive Component Editing, Dynamic Model Changes & Flagship AI Co-Pilot
 Real mining engineering is iterative: learners need to inspect, reconfigure, expand, and adapt an existing mine over time — and watch **equipment, pumps, and earthworks actually execute those changes in simulated time** (never instant teleporting edits).
 
 ### Dynamic In-Simulation Component Modification (Simulated Work)

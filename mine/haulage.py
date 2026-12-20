@@ -46,6 +46,7 @@ class Truck:
     t1: float = 0.0          # planned end of current activity (s)
     loads: int = 0
     queue_time_s: float = 0.0
+    dump_queue_time_s: float = 0.0
     retire: bool = False
     park_slot: int = 0
     history: list = field(default_factory=list)  # (state, t0, t1) for tests and stats
@@ -254,6 +255,8 @@ class MineSim:
         self.topsoil_stripped_t = 0.0
         self.free_dig_bank_m3 = 0.0
         self._pad_halted: dict[int, bool] = {}
+        self._dump_bay_resources: dict[int, simpy.Resource] = {}
+        self.dump_queue_s: float = 0.0
 
         pl = cfg.get("plant", {})
         self.plant_step_s = float(pl.get("step_s", 300.0))
@@ -908,6 +911,20 @@ class MineSim:
                         plant.state = "needs_pipeline"
                         continue
             want_t = plant.rate_t_per_s * dt
+            # Phase 10.4: ROM stockpile buffer hours & <4 h mill starvation turndown
+            sp_candidates = (
+                [self.mine_layout.dumps[sid] for sid in allowed_sp if sid in self.mine_layout.dumps]
+                if allowed_sp is not None
+                else [d for d in self.mine_layout.dumps.values() if d.kind == "ore"]
+            )
+            avail_ore_t = sum(max(0.0, float(d.placed_tonnes)) for d in sp_candidates)
+            tph_rate = max(plant.throughput_tpd / 24.0, EPS)
+            plant.rom_buffer_hours = avail_ore_t / tph_rate
+            low_feed_h = max(0.5, self._feedback_cfg("mill_low_feed_hours", 4.0))
+            low_feed = avail_ore_t > EPS and plant.rom_buffer_hours < low_feed_h - 1e-6
+            if low_feed and plant.route_spec["generates_slurry"]:
+                want_t *= 0.75
+
             tsf_throttled = False
             if plant.route_spec["generates_slurry"]:
                 tsf_obj = (
@@ -925,9 +942,20 @@ class MineSim:
                         want_t *= 0.5
                         tsf_throttled = True
             ore_t, metals, domains = self._reclaim_ore_for_plant(want_t, allowed_ids=allowed_sp)
-            res = plant.process_multi(ore_t, metals, domains, dt)
+            ec = self.cfg.get("economics", {})
+            res = plant.process_multi(
+                ore_t,
+                metals,
+                domains,
+                dt,
+                iron_spec_fe_pct=self._feedback_cfg("iron_spec_fe_pct", 52.0),
+                iron_price_usd_t=float(ec.get("iron_price_usd_t", 110.0)),
+                iron_penalty_max=self._feedback_cfg("iron_dilution_price_penalty", 0.20),
+                mismatch_frac=self._feedback_cfg("domain_mismatch_frac", 0.35),
+            )
             if tsf_throttled and res["ore_t"] > EPS:
                 plant.state = "tsf_freeboard_throttle"
+            plant.low_feed = bool(low_feed and res["ore_t"] > EPS)
             if res["ore_t"] > EPS:
                 self.ore_processed_t += res["ore_t"]
                 self.gold_processed_g += metals["Au_g"]
@@ -1031,6 +1059,7 @@ class MineSim:
             capex_breakdown=capex,
             equipment_capex_usd=self.equipment_capex_usd,
             topsoil_stripped_t=self.topsoil_stripped_t,
+            iron_revenue_penalty_usd=sum(p.iron_revenue_penalty_usd for p in self.mine_layout.plants.values()),
         )
 
     # --- blasting ---------------------------------------------------------
@@ -2056,12 +2085,22 @@ class MineSim:
                 yield env.timeout(truck.t1 - truck.t0)
                 truck.in_pit = False
 
-            # Haul, dump, return along the selected destination route
+            # Haul, queue for a dump-crest tipping bay (Phase 10.5 congestion), dump, and return
             truck.set("haul", env.now, haul_route.length / self.v_loaded)
             yield env.timeout(truck.t1 - truck.t0)
 
-            truck.set("dump", env.now, self.cfg["trucks"]["dump_time_s"])
-            yield env.timeout(truck.t1 - truck.t0)
+            bay_res = self._dump_bay_resource(dest_dump)
+            t_dump_arr = env.now
+            if bay_res.count >= bay_res.capacity:
+                truck.set("dump_queue", env.now)
+            with bay_res.request() as bay_req:
+                yield bay_req
+                dump_wait = max(0.0, env.now - t_dump_arr)
+                if dump_wait > EPS:
+                    truck.dump_queue_time_s += dump_wait
+                    self.dump_queue_s += dump_wait
+                truck.set("dump", env.now, self.cfg["trucks"]["dump_time_s"])
+                yield env.timeout(truck.t1 - truck.t0)
             dest_dump.place(
                 truck.payload_t / self.density * self.swell,
                 tonnes=truck.payload_t,
@@ -2156,6 +2195,21 @@ class MineSim:
             if d is target:
                 return did
         return None
+
+    def _dump_bay_capacity(self, dump: Dump) -> int:
+        """Concurrent tipping bays derived from dump crest span / dump_bay_spacing_m."""
+        spacing = max(8.0, self._feedback_cfg("dump_bay_spacing_m", 18.0))
+        crest_span = max(float(dump.rect[2]), float(dump.rect[3]))
+        return max(1, min(6, int(crest_span // spacing)))
+
+    def _dump_bay_resource(self, dump: Dump) -> simpy.Resource:
+        did = self._dump_id_for(dump)
+        key = did if did is not None else id(dump)
+        res = self._dump_bay_resources.get(key)
+        if res is None:
+            res = simpy.Resource(self.env, capacity=self._dump_bay_capacity(dump))
+            self._dump_bay_resources[key] = res
+        return res
 
     def _dump_backpressure_reason(self, pit: Pit, waste_dump: Dump) -> str | None:
         """Return a waiting state if the required destination dump/stockpile is full (with hysteresis)."""
@@ -2255,7 +2309,7 @@ class MineSim:
         return None
 
     def feedback_alerts(self) -> list[dict]:
-        """Return structured Phase 10 operational feedback alerts currently active."""
+        """Return structured Phase 10 Cause -> Effect -> Fix operational feedback alerts."""
         alerts: list[dict] = []
         # 1. Phase 10.2 Pit Sump Flooding & Wall Stability Interlocks
         pit_chk = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
@@ -2268,6 +2322,8 @@ class MineSim:
                     "severity": "halt",
                     "source": "Pit Sump Water",
                     "target": "Pit Excavators",
+                    "cause": f"Pit sump depth {depth:.2f} m > {flood_lim:.1f} m limit",
+                    "effect": "Active bench flooded — excavation halted",
                     "message": f"Pit sump depth {depth:.2f} m exceeds {flood_lim:.1f} m operating limit — active bench flooded, excavation halted.",
                     "fix": "Turn Pit Dewatering ON, add a Water Pond + Pump Station, or build Diversion Channels.",
                 })
@@ -2279,6 +2335,8 @@ class MineSim:
                     "severity": "halt",
                     "source": "Pit Wall Geotech",
                     "target": "Pit Excavators",
+                    "cause": f"Wall FoS {gt_hold['wall_fos']:.2f} < {crit:.2f} (ru={gt_hold['pore_pressure_ru']:.2f})",
+                    "effect": "Slope stability hold — excavation halted",
                     "message": (
                         f"Wall FoS {gt_hold['wall_fos']:.2f} < critical {crit:.2f} "
                         f"(pore pressure ru={gt_hold['pore_pressure_ru']:.2f}) — excavation halted for slope safety."
@@ -2297,6 +2355,8 @@ class MineSim:
                     "severity": "halt",
                     "source": f"TSF {tid}",
                     "target": "Processing Plant",
+                    "cause": f"TSF freeboard {fb:.2f} m < {fb_halt:.1f} m critical limit",
+                    "effect": "Slurry discharge halted to prevent dam overtopping",
                     "message": f"TSF {tid} freeboard critically low ({fb:.2f} m < {fb_halt:.1f} m) — slurry discharge halted to prevent overtopping!",
                     "fix": "Pump supernatant water to an Evaporation/Contact Pond or build a second TSF.",
                 })
@@ -2306,6 +2366,8 @@ class MineSim:
                     "severity": "throttle",
                     "source": f"TSF {tid}",
                     "target": "Processing Plant",
+                    "cause": f"TSF freeboard {fb:.2f} m < {fb_thr:.1f} m operating limit",
+                    "effect": "Plant slurry throughput throttled to 50%",
                     "message": f"TSF {tid} freeboard low ({fb:.2f} m < {fb_thr:.1f} m) — plant slurry throughput throttled to 50%.",
                     "fix": "Add Evaporation/Contact Pond + Pump Station to draw down TSF pond level.",
                 })
@@ -2313,6 +2375,7 @@ class MineSim:
         # 3. Phase 10.1 Dump & Ore Stockpile Capacity Backpressure (with clean hysteresis)
         thr = self._feedback_cfg("stockpile_throttle_pct", 0.80)
         resume_pct = max(0.80, min(0.995, self._feedback_cfg("stockpile_resume_pct", 0.96)))
+        has_upstream_hold = any(a["severity"] == "halt" for a in alerts)
         for did, d in sorted(self.mine_layout.dumps.items()):
             if d.kind == "topsoil":
                 continue
@@ -2325,11 +2388,14 @@ class MineSim:
                 else (f"PAF Dump {did}" if d.waste_class == "paf" else f"Waste Dump {did}")
             )
             if st == "full":
+                has_upstream_hold = True
                 alerts.append({
                     "id": f"dump_full_{did}",
                     "severity": "halt",
                     "source": label,
                     "target": "Pit Excavators",
+                    "cause": f"{label} full ({raw_pct:.1f}%, {d.placed_tonnes:,.0f} t)",
+                    "effect": f"Excavation held until reclaimed below {resume_pct * 100:.0f}%",
                     "message": (
                         f"{label} full ({raw_pct:.1f}%, {d.placed_tonnes:,.0f} t) — "
                         f"excavation held until reclaimed below {resume_pct * 100:.0f}%."
@@ -2343,6 +2409,8 @@ class MineSim:
                     "severity": "throttle",
                     "source": label,
                     "target": "Pit Excavators" if d.kind == "ore" else "Haulage",
+                    "cause": f"{label} at {disp_pct:.1f}% capacity",
+                    "effect": "Pit excavators throttled to 50% loading speed" if d.kind == "ore" else "Approaching engineered lift limit",
                     "message": (
                         f"{label} at {disp_pct:.1f}% capacity — throttling pit excavators to 50% loading speed."
                         if d.kind == "ore"
@@ -2350,6 +2418,115 @@ class MineSim:
                     ),
                     "fix": "Expand Plant (+2k t/d) or add a second Ore Stockpile."
                     if d.kind == "ore" else "Plan an additional waste dump pad.",
+                })
+
+        # 4. Phase 10.4 Gold / Copper / Iron Ore-Domain Metallurgy & Mill Starvation Feedback
+        low_feed_h = max(0.5, self._feedback_cfg("mill_low_feed_hours", 4.0))
+        iron_spec = self._feedback_cfg("iron_spec_fe_pct", 52.0)
+        for pid, pl in sorted(self.mine_layout.plants.items()):
+            pl_name = f"{pl.route_spec['label']} {pid}"
+            if pl.last_mismatch_kind == "gold_sulfide_on_heap":
+                alerts.append({
+                    "id": f"met_mismatch_{pid}",
+                    "severity": "throttle",
+                    "source": "Ore Domain (Sulfide)",
+                    "target": pl_name,
+                    "cause": f"Refractory sulfide ore ({pl.last_mismatch_pct:.0f}%) fed to Oxide Heap Leach",
+                    "effect": f"Recovery collapsed to {pl.last_eff_recovery * 100:.0f}% — losing metal revenue",
+                    "message": f"Refractory sulfide ore ({pl.last_mismatch_pct:.0f}%) on Heap Leach collapsed recovery to {pl.last_eff_recovery * 100:.0f}%.",
+                    "fix": "Build a CIL/CIP Gold Mill for sulfide ore or raise cutoff above sulfide benches.",
+                })
+            elif pl.last_mismatch_kind == "copper_oxide_on_flotation":
+                alerts.append({
+                    "id": f"met_mismatch_{pid}",
+                    "severity": "throttle",
+                    "source": "Ore Domain (Oxide)",
+                    "target": pl_name,
+                    "cause": f"Oxidized ore ({pl.last_mismatch_pct:.0f}%) fed to Sulfide Flotation",
+                    "effect": f"Copper recovery dropped to {pl.last_eff_recovery * 100:.0f}% — losing Cu revenue",
+                    "message": f"Oxidized ore ({pl.last_mismatch_pct:.0f}%) in Flotation dropped Cu recovery to {pl.last_eff_recovery * 100:.0f}%.",
+                    "fix": "Process oxide cap via Heap Leach or mine deeper fresh sulfide benches.",
+                })
+            elif pl.last_mismatch_kind == "iron_low_grade_dilution":
+                alerts.append({
+                    "id": f"met_mismatch_{pid}",
+                    "severity": "throttle",
+                    "source": "Ore Grade (Fe)",
+                    "target": pl_name,
+                    "cause": f"Diluted iron feed ({pl.last_fe_grade_pct:.1f}% Fe < {iron_spec:.0f}% spec)",
+                    "effect": f"Higher tailings reject & -${pl.iron_revenue_penalty_usd:,.0f} Fe price penalty",
+                    "message": f"Sub-spec iron feed ({pl.last_fe_grade_pct:.1f}% Fe < {iron_spec:.0f}%) raised tailings reject and cut Fe revenue.",
+                    "fix": "Raise ore cutoff grade or tighten pit ore/waste selectivity.",
+                })
+            if pl.state == "starved" and (self.ore_dumped_t > EPS or self.ore_processed_t > EPS):
+                alerts.append({
+                    "id": f"mill_starved_{pid}",
+                    "severity": "halt",
+                    "source": "ROM Stockpile",
+                    "target": pl_name,
+                    "cause": "ROM ore stockpile empty (0.0 h feed buffer)",
+                    "effect": "Processing plant starved — zero metal revenue while G&A continues",
+                    "message": f"{pl_name} starved — ROM stockpile depleted (0.0 h buffer).",
+                    "fix": "Add haul trucks/excavator, blast ore bench, or lower cutoff grade.",
+                })
+            elif pl.low_feed:
+                alerts.append({
+                    "id": f"mill_low_feed_{pid}",
+                    "severity": "throttle",
+                    "source": "ROM Stockpile",
+                    "target": pl_name,
+                    "cause": f"ROM buffer critically low ({pl.rom_buffer_hours:.1f} h < {low_feed_h:.0f} h)",
+                    "effect": "Mill turndown to 75% to avoid circuit crash",
+                    "message": f"{pl_name} in low-feed turndown (75%): ROM buffer {pl.rom_buffer_hours:.1f} h < {low_feed_h:.0f} h.",
+                    "fix": "Increase pit ore delivery (add trucks/excavator) or lower cutoff grade.",
+                })
+
+        # 5. Phase 10.5 Haulage & Dump-Crest Congestion + Live Fleet Advisor
+        if self.loads_dumped >= 6 and self.env.now >= 1800.0 and not has_upstream_hold:
+            avg_dump_q_s = self.dump_queue_s / max(1, self.loads_dumped)
+            if avg_dump_q_s >= 60.0:
+                alerts.append({
+                    "id": "dump_crest_congestion",
+                    "severity": "throttle",
+                    "source": "Dump Crest Bays",
+                    "target": "Haul Fleet",
+                    "cause": f"Tipping bays congested ({avg_dump_q_s / 60.0:.1f} min/load wait)",
+                    "effect": "Trucks queueing at dump crest — lower haul productivity",
+                    "message": f"Dump crest tipping bays congested ({avg_dump_q_s / 60.0:.1f} min/load wait).",
+                    "fix": "Build an additional dump/stockpile pad or widen crest access.",
+                })
+
+            total_q_s = sum(t.queue_time_s for t in self.trucks)
+            avg_q_s = total_q_s / max(1, self.loads_dumped)
+            n_active_tr = max(1, len([t for t in self.trucks if not t.retire]))
+            avg_cycle_s = (self.env.now * n_active_tr) / max(1, self.loads_dumped)
+            q_share = avg_q_s / max(avg_cycle_s, 1.0)
+            q_warn = self._feedback_cfg("fleet_queue_warn_pct", 0.25)
+            idle_warn = self._feedback_cfg("fleet_idle_warn_pct", 0.35)
+            total_busy_s = sum(float(sl.get("busy_s", 0.0)) for sl in self._excavator_slots)
+            util = total_busy_s / max(self.env.now * max(1, len(self._excavator_slots)), 1.0)
+            if q_share >= q_warn and avg_q_s >= 180.0:
+                alerts.append({
+                    "id": "fleet_overtrucked",
+                    "severity": "info",
+                    "source": "Pit Loading Bays",
+                    "target": "Haul Fleet",
+                    "cause": f"Trucks queueing {avg_q_s / 60.0:.1f} min/load ({q_share * 100:.0f}% of cycle)",
+                    "effect": "Over-trucked fleet idling behind excavator",
+                    "message": f"Fleet Advisor: trucks waiting {avg_q_s / 60.0:.1f} min/load ({q_share * 100:.0f}% of cycle).",
+                    "fix": "Buy an additional Excavator (+$2.5M) or upgrade Bucket (+$0.6M).",
+                })
+            elif util < (1.0 - idle_warn) and self.pit is not None and not self.pit.complete:
+                idle_pct = max(0.0, (1.0 - util) * 100.0)
+                alerts.append({
+                    "id": "fleet_undertrucked",
+                    "severity": "info",
+                    "source": "Haul Fleet",
+                    "target": "Pit Excavators",
+                    "cause": f"Excavators idle {idle_pct:.0f}% waiting for trucks",
+                    "effect": "Under-utilized pit loading capacity",
+                    "message": f"Fleet Advisor: excavators idle {idle_pct:.0f}% waiting for haul trucks.",
+                    "fix": "Buy additional Haul Trucks (+$1.2M) to match excavator capacity.",
                 })
         return alerts
 
@@ -2563,6 +2740,8 @@ class MineSim:
                 s, reverse = (1.0 - frac) * L, True
             elif t.state == "dump":
                 s = L
+            elif t.state == "dump_queue":
+                s = max(0.0, L - 14.0)
             elif t.state == "queue":
                 rank = self.load_queue.index(t) if t in self.load_queue else 0
                 s, reverse = (rank + 1) * spacing, True
@@ -2940,6 +3119,8 @@ class MineSim:
             "cost_per_oz_usd": econ["cost_per_oz_usd"],
             "cashflow_history": list(self.cashflow_history),
             "feedback_alerts": self.feedback_alerts(),
+            "dump_queue_min_per_load": round((self.dump_queue_s / max(1, self.loads_dumped)) / 60.0, 2) if self.loads_dumped > 0 else 0.0,
+            "iron_revenue_penalty_usd": round(sum(p.iron_revenue_penalty_usd for p in self.mine_layout.plants.values()), 2),
             "tsf_solids_t": round(wb["tsf_solids_t"], 1),
             "tsf_pond_m3": round(wb["tsf_pond_m3"], 1),
             "water_ponds_m3": round(wb["water_ponds_m3"], 1),
