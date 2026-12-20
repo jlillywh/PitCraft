@@ -177,6 +177,7 @@ Keep the two in step.
 |---|---|---|
 | dump.x_m, y_m, width_m, length_m | (330, 100), 120 × 100 m | East of the pit; one lift holds the whole starter pit. |
 | dump.lift_height_m | 10 m | Typical dump lift. |
+| dump.repose_deg | 37° | Natural angle of repose (~1.33H:1V) for loose waste dumps and ore stockpiles, forming sloped outer faces instead of vertical cliffs. |
 | *rule* build limits | 10–400 m sides, 1–50 m lifts | Guardrails on proposed dumps in Phase 2. |
 | *rule* placement | fills outward from the tip point, then a new lift on the same footprint | Simple end-tipping advance; no setbacks yet. |
 

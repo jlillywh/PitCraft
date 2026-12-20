@@ -85,6 +85,25 @@ def test_dump_starts_new_lift_when_full(terrain):
     assert np.all(terrain.flat[dump.cells] >= 102.0 - TOL)
 
 
+def test_dump_sloped_repose_angle_conserves_volume_on_place_and_reclaim(terrain):
+    dump = Dump(terrain, 20, 20, 40, 40, lift_height=10, tip_xy=(15, 40), kind="ore", repose_deg=37.0)
+    placed = dump.place(6500.0, tonnes=13000.0, gold_g=19500.0)
+    assert placed == pytest.approx(6500.0, abs=TOL)
+    assert terrain.volume_change(dump.cells) == pytest.approx(6500.0, abs=TOL)
+    # Perimeter cells are capped by 37° slope, strictly lower than interior top cells
+    xs = np.array([terrain.cell_center(int(c))[0] for c in dump.cells])
+    ys = np.array([terrain.cell_center(int(c))[1] for c in dump.cells])
+    zs = terrain.flat[dump.cells]
+    edge_mask = (xs < 22.0) | (xs > 58.0) | (ys < 22.0) | (ys > 58.0)
+    inner_mask = (xs > 32.0) & (xs < 48.0) & (ys > 32.0) & (ys < 48.0)
+    assert zs[edge_mask].max() < zs[inner_mask].max() - 5.0
+    # Reclaim reverses cleanly and preserves exact remaining terrain volume
+    taken_t, taken_g = dump.reclaim(4000.0, density=2.7, swell=1.35)
+    assert taken_t == pytest.approx(4000.0, abs=TOL)
+    assert taken_g == pytest.approx(6000.0, abs=TOL)
+    assert terrain.volume_change(dump.cells) == pytest.approx(dump.placed_loose_m3, abs=TOL)
+
+
 def test_dirty_cells_reported_once(terrain):
     pit = Pit(terrain, 0, 0, 5, 5, depth=2, bench_height=2, start_xy=(0, 0))
     pit.dig(3.0)

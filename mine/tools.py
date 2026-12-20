@@ -1259,6 +1259,7 @@ def confirm_build(world: World) -> dict:
             x0, y0, w, l = rect
             tp = _access_point_for_rect(layout.roads, rect, max_dist, offset, bounds)
             tip_xy = tp if tp is not None else (x0 + w / 2.0, y0 + l / 2.0)
+            repose_deg = float(world.cfg.get("dump", {}).get("repose_deg", 37.0))
             dump = Dump(
                 world.sim.terrain,
                 x0, y0, w, l,
@@ -1266,6 +1267,7 @@ def confirm_build(world: World) -> dict:
                 tip_xy=tip_xy,
                 kind=pad_kind,
                 waste_class=waste_class,
+                repose_deg=repose_deg,
             )
             dump_id = layout.add_dump(dump, tip_point=tp)
             world.pending = None

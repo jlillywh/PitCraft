@@ -590,7 +590,7 @@ class Dump:
 
     def __init__(self, terrain: Terrain, x: float, y: float, width: float, length: float,
                  lift_height: float, tip_xy: tuple[float, float], kind: str = "waste",
-                 waste_class: str | None = None):
+                 waste_class: str | None = None, repose_deg: float = 90.0):
         if kind not in ("waste", "ore", "topsoil"):
             raise ValueError(f"Unknown dump kind {kind!r}; expected 'waste', 'ore', or 'topsoil'")
         if waste_class is None:
@@ -602,6 +602,7 @@ class Dump:
         self.terrain = terrain
         self.rect = (float(x), float(y), float(width), float(length))
         self.lift_height = float(lift_height)
+        self.repose_deg = float(repose_deg)
         self.kind = kind
         self.waste_class = wc
         cells = terrain.cells_in_rect(x, y, width, length)
@@ -610,6 +611,7 @@ class Dump:
         self.cells = cells
         self.order = _order_by_distance(terrain, cells, *tip_xy)
         self.base = terrain.flat[self.order].copy()
+        self.max_height = self._compute_max_heights(self.order)
         self.lift = 0
         self.ptr = 0
         self.placed_loose_m3 = 0.0
@@ -621,6 +623,31 @@ class Dump:
         self.placed_domains: dict[str, float] = {
             "overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0,
         }
+
+    def _compute_max_heights(self, order: np.ndarray) -> np.ndarray:
+        """Per-cell maximum stable fill height above original ground for 37° angle-of-repose slopes."""
+        if self.repose_deg >= 89.5:
+            return np.full(order.size, np.inf, dtype=np.float64)
+        tan_r = math.tan(math.radians(max(15.0, min(85.0, self.repose_deg))))
+        x0, y0, w, l = self.rect
+        i = order % self.terrain.nx
+        j = order // self.terrain.nx
+        cx = (i + 0.5) * self.terrain.cell
+        cy = (j + 0.5) * self.terrain.cell
+        d_edge = np.minimum(
+            np.minimum(cx - x0, (x0 + w) - cx),
+            np.minimum(cy - y0, (y0 + l) - cy),
+        )
+        # Ensure perimeter cells hold a gentle toe slope (>= 0.4 m) and rise cleanly at tan(repose_deg)
+        return np.maximum(0.4, d_edge * tan_r)
+
+    def _cell_lift_bounds(self, k: int, lift: int) -> tuple[float, float]:
+        """Return (floor_z, top_z) for cell k on the given lift respecting angle-of-repose cap."""
+        base_z = float(self.base[k])
+        cap = float(self.max_height[k])
+        floor_h = min(lift * self.lift_height, cap)
+        top_h = min((lift + 1) * self.lift_height, cap)
+        return base_z + floor_h, base_z + top_h
 
     @property
     def avg_grade_gt(self) -> float:
@@ -640,10 +667,15 @@ class Dump:
             return
         self.order = _order_by_distance(self.terrain, self.cells, *tip_xy)
         self.base = self.terrain.flat[self.order].copy()
+        self.max_height = self._compute_max_heights(self.order)
 
     @property
     def lift_capacity_m3(self) -> float:
-        return self.cells.size * self.terrain.cell_area * self.lift_height
+        if self.repose_deg >= 89.5:
+            return self.cells.size * self.terrain.cell_area * self.lift_height
+        lo = np.minimum(self.lift * self.lift_height, self.max_height)
+        hi = np.minimum((self.lift + 1) * self.lift_height, self.max_height)
+        return float(np.sum(np.maximum(0.0, hi - lo)) * self.terrain.cell_area)
 
     def current_cell(self) -> int:
         return int(self.order[self.ptr])
@@ -666,20 +698,24 @@ class Dump:
         while want - put > EPS:
             k = self.ptr
             idx = int(self.order[k])
-            top = self.base[k] + (self.lift + 1) * self.lift_height
-            room = (top - flat[idx]) * area
+            _, top = self._cell_lift_bounds(k, self.lift)
+            room = max(0.0, (top - float(flat[idx])) * area)
             add = min(room, want - put)
             if add > 0:
-                self.terrain.set_flat(idx, flat[idx] + add / area)
+                self.terrain.set_flat(idx, float(flat[idx]) + add / area)
                 put += add
             if room - add <= EPS:
-                if flat[idx] != top:
-                    put += (top - flat[idx]) * area
+                if float(flat[idx]) < top - EPS:
+                    put += (top - float(flat[idx])) * area
                     self.terrain.set_flat(idx, top)
                 self.ptr += 1
                 if self.ptr >= self.order.size:
                     self.ptr = 0
                     self.lift += 1
+                    # Safety guard: if a sloped pyramid reaches its geometric apex, gently raise interior crown
+                    if self.repose_deg < 89.5 and float(np.max(self.max_height)) <= self.lift * self.lift_height + EPS:
+                        peak = max(EPS, float(np.max(self.max_height)))
+                        self.max_height = self.max_height * ((self.lift + 1) * self.lift_height / peak)
         self.placed_loose_m3 += put
         self.placed_tonnes += float(tonnes)
         self.placed_gold_g += float(gold_g)
@@ -725,8 +761,8 @@ class Dump:
         while want_vol - removed > EPS:
             k = self.ptr
             idx = int(self.order[k])
-            floor = self.base[k] + self.lift * self.lift_height
-            avail = (float(flat[idx]) - floor) * area
+            floor, _ = self._cell_lift_bounds(k, self.lift)
+            avail = max(0.0, (float(flat[idx]) - floor) * area)
             if avail <= EPS:
                 if self.ptr > 0:
                     self.ptr -= 1

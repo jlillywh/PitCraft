@@ -75,7 +75,7 @@ const S = {
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null, excavators: new Map(),
-  conveyorBelts: [], dozers: [], loaders: [],
+  conveyorBelts: [], dumpRamps: [], dozers: [], loaders: [],
   dozerPhases: new Map(), loaderPhases: new Map(),
   pitLakeGroup: null, lastStats: null, pinnedInspect: null,
   simTime: 0, passTime: 30, running: false, assigned: false,
@@ -523,6 +523,7 @@ function buildLayout(layout) {
   S.orePadRects = dumps.filter((d) => d.kind === 'ore').map((d) => d.rect);
   S.pafPadRects = dumps.filter((d) => d.waste_class === 'paf').map((d) => d.rect);
   S.topsoilPadRects = dumps.filter((d) => d.kind === 'topsoil').map((d) => d.rect);
+  S.dumpRamps = [];
   S.dozers = [];
   const wasteCount = dumps.filter((d) => d.kind === 'waste' && d.waste_class !== 'paf').length;
   const pafCount = dumps.filter((d) => d.waste_class === 'paf').length;
@@ -561,45 +562,124 @@ function buildLayout(layout) {
     dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, heightAt(dx + dw / 2, dy) + 2));
     g.add(dumpLabel);
 
-    // Tipping zone safety berm, fresh muckpile & tracked spreading dozer on dumps/stockpiles
+    // Engineered gravel access ramp, top multi-bay tipping pad, crest safety berm & spreading dozer
     if (!isTopsoil && (dump.tip_point || dump.tonnes > 0)) {
-      const cx = dx + dw / 2;
-      const cy = dy + dl / 2;
-      const tipX = dump.tip_point ? Number(dump.tip_point[0]) : dx;
-      const tipY = dump.tip_point ? Number(dump.tip_point[1]) : cy;
-      // Entry point just inside the dump edge nearest the truck tip point
-      const edgeX = Math.max(dx + 6, Math.min(dx + dw - 6, tipX));
-      const edgeY = Math.max(dy + 6, Math.min(dy + dl - 6, tipY));
-      let ux = cx - edgeX;
-      let uy = cy - edgeY;
-      const uLen = Math.hypot(ux, uy);
-      if (uLen > 0.1) { ux /= uLen; uy /= uLen; }
-      else { ux = 1; uy = 0; }
-      const lx = -uy, ly = ux; // lateral spread axis
-      const pushDist = Math.min(28, Math.max(12, Math.min(dw, dl) * 0.42));
-      const tipZ = heightAt(edgeX, edgeY);
+      const tipX = dump.tip_point ? Number(dump.tip_point[0]) : dx - 4;
+      const tipY = dump.tip_point ? Number(dump.tip_point[1]) : dy + dl / 2;
+      // Pick clean perpendicular inward normal from whichever rect side the haul road meets
+      const sideDists = [
+        { d: Math.abs(tipX - dx), ux: 1, uy: 0, ex: dx, ey: Math.max(dy + 12, Math.min(dy + dl - 12, tipY)) },
+        { d: Math.abs(tipX - (dx + dw)), ux: -1, uy: 0, ex: dx + dw, ey: Math.max(dy + 12, Math.min(dy + dl - 12, tipY)) },
+        { d: Math.abs(tipY - dy), ux: 0, uy: 1, ex: Math.max(dx + 12, Math.min(dx + dw - 12, tipX)), ey: dy },
+        { d: Math.abs(tipY - (dy + dl)), ux: 0, uy: -1, ex: Math.max(dx + 12, Math.min(dx + dw - 12, tipX)), ey: dy + dl },
+      ];
+      sideDists.sort((a, b) => a.d - b.d);
+      const { ux, uy, ex: edgeX, ey: edgeY } = sideDists[0];
+      const lx = -uy, ly = ux; // lateral axis along the crest
+      const spanIn = ux !== 0 ? dw : dl;
+      const spanLat = ux !== 0 ? dl : dw;
+      const rampYaw = Math.atan2(-uy, ux);
       const loadMat = isOre ? ORE_LOAD : (isPaf ? PAF_LOAD : WASTE_LOAD);
+      const rampRoadMat = new THREE.MeshLambertMaterial({ color: 0x4b5563 });
+      const rampFillMat = new THREE.MeshLambertMaterial({ color: isOre ? 0xb59b5c : (isPaf ? 0x6b5b7b : 0x7c766d) });
+      const bermMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
 
-      // Tipping safety berm & marker bollards at the truck dump apron
-      const bermYaw = Math.atan2(-uy, ux);
-      const berm = new THREE.Mesh(
-        new THREE.BoxGeometry(1.4, 1.3, 12.0),
-        new THREE.MeshLambertMaterial({ color: 0xf59e0b })
+      // Start ramp at surface road end (4 m outside dump toe) and climb onto the active top deck
+      const startX = edgeX - ux * 5.0;
+      const startY = edgeY - uy * 5.0;
+      const roadZ = heightAt(startX, startY);
+      // Sample top lift elevation well inside the dump so the ramp lands cleanly on top of the active deck
+      const sampleIn = Math.min(spanIn * 0.42, 24);
+      const topZ = Math.max(
+        roadZ,
+        heightAt(edgeX + ux * sampleIn, edgeY + uy * sampleIn),
+        heightAt(edgeX + ux * Math.min(spanIn * 0.25, 14), edgeY + uy * Math.min(spanIn * 0.25, 14)),
       );
-      berm.position.copy(toV(edgeX - ux * 2.2, edgeY - uy * 2.2, tipZ + 0.65));
-      berm.rotation.y = bermYaw;
+      const rise = Math.max(0, topZ - roadZ);
+      const rampLen = rise > 0.4
+        ? Math.min(spanIn * 0.48, Math.max(18, rise * 2.1))
+        : 12;
+      const topX = startX + ux * rampLen;
+      const topY = startY + uy * rampLen;
+
+      // 3D sloped gravel haul ramp + earthwork fill embankment underneath + twin safety berms
+      const pStart = toV(startX, startY, roadZ + 0.18);
+      const pTop = toV(topX, topY, topZ + 0.18);
+      const seg = pTop.clone().sub(pStart);
+      const segLen = Math.max(1.0, seg.length());
+      const segMid = pStart.clone().add(pTop).multiplyScalar(0.5);
+      const pitch = Math.asin(Math.max(-0.55, Math.min(0.55, seg.y / segLen)));
+
+      const rampGrp = new THREE.Group();
+      rampGrp.position.copy(segMid);
+      rampGrp.rotation.order = 'YXZ';
+      rampGrp.rotation.y = rampYaw;
+      rampGrp.rotation.z = pitch;
+      // Road running surface (11.5 m wide)
+      rampGrp.add(box(segLen, 0.45, 11.5, rampRoadMat, 0, 0, 0));
+      // Twin yellow shoulder safety berms along ramp edges
+      rampGrp.add(box(segLen, 0.95, 0.85, bermMat, 0, 0.55, -5.85));
+      rampGrp.add(box(segLen, 0.95, 0.85, bermMat, 0, 0.55, 5.85));
+      g.add(rampGrp);
+
+      // Solid earthwork embankment wedge supporting the sloped ramp down to natural ground
+      if (rise > 0.4) {
+        const steps = 6;
+        for (let si = 1; si <= steps; si++) {
+          const frac = si / steps;
+          const fx = startX + ux * (rampLen * (frac - 0.5 / steps));
+          const fy = startY + uy * (rampLen * (frac - 0.5 / steps));
+          const fz = roadZ + rise * frac;
+          const colH = Math.max(0.4, fz - roadZ);
+          const block = new THREE.Mesh(
+            new THREE.BoxGeometry((rampLen / steps) * 1.15, colH, 13.0 + colH * 0.6),
+            rampFillMat
+          );
+          block.position.copy(toV(fx, fy, roadZ + colH * 0.5));
+          block.rotation.y = rampYaw;
+          g.add(block);
+        }
+      }
+
+      // Flat turnaround & multi-bay tipping apron on top of the active lift
+      const padW = Math.min(spanLat - 8, 28);
+      const apronCenterX = topX + ux * 5.0;
+      const apronCenterY = topY + uy * 5.0;
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.35, padW), rampRoadMat);
+      apron.position.copy(toV(apronCenterX, apronCenterY, topZ + 0.12));
+      apron.rotation.y = rampYaw;
+      g.add(apron);
+
+      // Wide yellow crest safety berm along the advancing tipping edge
+      const crestX = topX + ux * 10.2;
+      const crestY = topY + uy * 10.2;
+      const berm = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.25, padW), bermMat);
+      berm.position.copy(toV(crestX, crestY, topZ + 0.65));
+      berm.rotation.y = rampYaw;
       g.add(berm);
 
-      // Freshly tipped muckpile mound waiting to be spread by the dozer
+      // Freshly tipped muckpile mound just past the crest berm ready for dozer spreading
       const moundScale = dump.tonnes > 0 ? 1.0 : 0.45;
-      const mound = new THREE.Mesh(
-        new THREE.ConeGeometry(4.2 * moundScale, 2.2 * moundScale, 10),
-        loadMat
-      );
-      mound.position.copy(toV(edgeX + ux * 2.8, edgeY + uy * 2.8, tipZ + 0.9 * moundScale));
+      const moundX = crestX + ux * 3.8;
+      const moundY = crestY + uy * 3.8;
+      const mound = new THREE.Mesh(new THREE.ConeGeometry(4.0 * moundScale, 2.0 * moundScale, 10), loadMat);
+      mound.position.copy(toV(moundX, moundY, heightAt(moundX, moundY) + 0.8 * moundScale));
       g.add(mound);
 
-      // Tracked spreading bulldozer riding on top of the active dump lift
+      // Record ramp & top-deck tipping bays for smooth truck climbing and non-overlapping bays
+      S.dumpRamps.push({
+        id: dump.id,
+        tipX, tipY,
+        startX, startY, roadZ,
+        topX, topY, topZ,
+        crestX, crestY,
+        ux, uy, lx, ly,
+        rampLen, rampYaw,
+        maxLat: Math.max(6, padW * 0.36),
+      });
+
+      // Tracked spreading bulldozer working on top of the lift past the crest berm
+      const pushDist = Math.min(26, Math.max(10, spanIn - rampLen - 16));
       const dozer = makeDozer(loadMat);
       g.add(dozer.obj);
       const st = S.dozerPhases.get(dump.id) || { phase: (dump.id * 0.31) % 1, slot: 0 };
@@ -610,7 +690,10 @@ function buildLayout(layout) {
         bladePivot: dozer.bladePivot,
         wedge: dozer.wedge,
         mound,
-        edgeX, edgeY, ux, uy, lx, ly, pushDist,
+        edgeX: crestX + ux * 1.5,
+        edgeY: crestY + uy * 1.5,
+        ux, uy, lx, ly,
+        pushDist: Math.max(8, pushDist),
         active: dump.tonnes > 0 || Boolean(dump.tip_point),
         hasMaterial: dump.tonnes > 0,
         state: st,
@@ -791,45 +874,51 @@ function buildLayout(layout) {
       }
       S.conveyorBelts.push({ p1, p2, lumps });
     }
-    // ROM Reclaim Hopper & Articulated Front-End Wheel Loader at conveyor tail (stockpile side)
-    const [hx, hy] = pts[0];
+    // ROM Reclaim Hopper & Articulated Front-End Wheel Loader at natural ground level outside stockpile toe
+    const spObj = dumps.find((d) => d.id === cv.stockpile_id) || dumps.find((d) => d.kind === 'ore');
+    // Outward direction from stockpile toe toward plant along conveyor axis
+    let ox = pts[1][0] - pts[0][0];
+    let oy = pts[1][1] - pts[0][1];
+    const oLen = Math.hypot(ox, oy);
+    if (oLen > 0.1) { ox /= oLen; oy /= oLen; }
+    else { ox = -1; oy = 0; }
+    // Place hopper cleanly on natural ground 14 m outside the stockpile toe (clear room for loader apron)
+    const hx = pts[0][0] + ox * 14.0;
+    const hy = pts[0][1] + oy * 14.0;
     const hz = heightAt(hx, hy);
     const hopGrp = new THREE.Group();
     hopGrp.position.copy(toV(hx, hy, hz));
+    // Flat concrete/gravel reclaim pad apron at ground level
+    const apronMat = new THREE.MeshLambertMaterial({ color: 0x525b66 });
+    hopGrp.add(box(12.0, 0.25, 12.0, apronMat, 0, 0.12, 0));
     // 4 steel support columns + flared steel feed bin + grizzly grate
     for (const [cxOff, czOff] of [[-2.7, -2.7], [2.7, -2.7], [-2.7, 2.7], [2.7, 2.7]]) {
-      hopGrp.add(box(0.55, 3.2, 0.55, trussMat, cxOff, 1.6, czOff));
+      hopGrp.add(box(0.55, 3.0, 0.55, trussMat, cxOff, 1.5, czOff));
     }
-    // Flared hopper walls
-    hopGrp.add(box(6.6, 2.8, 0.45, hopperSteelMat, 0, 4.3, -3.1));
-    hopGrp.add(box(6.6, 2.8, 0.45, hopperSteelMat, 0, 4.3, 3.1));
-    hopGrp.add(box(0.45, 2.8, 6.2, hopperSteelMat, -3.1, 4.3, 0));
-    hopGrp.add(box(0.45, 2.8, 6.2, hopperSteelMat, 3.1, 4.3, 0));
-    hopGrp.add(box(5.6, 1.4, 5.6, hopperSteelMat, 0, 2.5, 0));
-    // Grizzly bars across hopper opening
+    hopGrp.add(box(6.6, 2.6, 0.45, hopperSteelMat, 0, 4.0, -3.1));
+    hopGrp.add(box(6.6, 2.6, 0.45, hopperSteelMat, 0, 4.0, 3.1));
+    hopGrp.add(box(0.45, 2.6, 6.2, hopperSteelMat, -3.1, 4.0, 0));
+    hopGrp.add(box(0.45, 2.6, 6.2, hopperSteelMat, 3.1, 4.0, 0));
+    hopGrp.add(box(5.6, 1.3, 5.6, hopperSteelMat, 0, 2.3, 0));
     for (let gi = -2.4; gi <= 2.41; gi += 0.8) {
-      hopGrp.add(box(6.2, 0.16, 0.18, grizzlyMat, 0, 5.75, gi));
+      hopGrp.add(box(6.2, 0.16, 0.18, grizzlyMat, 0, 5.35, gi));
     }
-    // Dynamic ore level inside the reclaim hopper (pulses up when loader dumps!)
-    const hopOre = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.8, 5.6), ORE_LOAD);
-    hopOre.position.set(0, 4.3, 0);
+    const hopOre = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.7, 5.6), ORE_LOAD);
+    hopOre.position.set(0, 4.0, 0);
     hopGrp.add(hopOre);
     g.add(hopGrp);
 
-    // Direction from hopper into its linked Ore Stockpile
-    const spObj = dumps.find((d) => d.id === cv.stockpile_id) || dumps.find((d) => d.kind === 'ore');
-    let sx = pts[0][0] - pts[1][0];
-    let sy = pts[0][1] - pts[1][1];
-    if (spObj && Array.isArray(spObj.rect)) {
-      const [rx, ry, rw, rl] = spObj.rect;
-      sx = (rx + rw / 2) - hx;
-      sy = (ry + rl / 2) - hy;
-    }
-    const sLen = Math.hypot(sx, sy);
-    if (sLen > 0.1) { sx /= sLen; sy /= sLen; }
-    else { sx = 1; sy = 0; }
+    // Sloped ore toe talus pile right at ground level outside the stockpile base for the wheel loader to scoop from
+    const toeX = pts[0][0] + ox * 1.2;
+    const toeY = pts[0][1] + oy * 1.2;
+    const toeZ = Math.min(hz, heightAt(toeX, toeY));
+    const oreToe = new THREE.Mesh(new THREE.ConeGeometry(6.5, 4.8, 12), ORE_LOAD);
+    oreToe.position.copy(toV(toeX, toeY, toeZ + 2.2));
+    g.add(oreToe);
 
-    // Front-End Wheel Loader cycling between ore pile face and reclaim hopper
+    // Loader works cleanly at natural ground level between ore toe and reclaim hopper (sx, sy points from hopper back to ore toe)
+    const sx = -ox;
+    const sy = -oy;
     const fel = makeWheelLoader();
     g.add(fel.obj);
     const lSt = S.loaderPhases.get(cv.id) || { phase: 0 };
@@ -843,7 +932,7 @@ function buildLayout(layout) {
       pourStream: fel.pourStream,
       pourChunks: fel.pourChunks,
       hopOre,
-      hx, hy, sx, sy,
+      hx, hy, hz, sx, sy,
       hasOre: Number(cv.stockpile_t ?? (spObj ? spObj.tonnes : 0)) > 0,
       running: String(cv.state || '') === 'running',
       state: lSt,
@@ -2201,36 +2290,93 @@ function angleLerp(a, b, f) {
   return a + d * f;
 }
 
+function findNearestDumpRamp(x, y, maxDist = 28.0) {
+  let best = null;
+  let bestD = maxDist;
+  for (const r of (S.dumpRamps || [])) {
+    const d = Math.hypot(x - r.tipX, y - r.tipY);
+    if (d < bestD) {
+      bestD = d;
+      best = r;
+    }
+  }
+  return best;
+}
+
 function visualGoalForEntity(entity, isTruck) {
   const t = entity.target;
   const goal = toV(t.x, t.y, t.z);
-  if (isTruck && S.excavators.size) {
-    const slotId = Number(t.excavator_slot ?? 0) + 1;
-    const exObj = S.excavators.get(slotId) || S.excavator;
-    const ex = exObj && exObj.target;
-    if (ex) {
-      const dEx = Math.hypot(t.x - ex.x, t.y - ex.y);
-      if ((t.state === 'spot' || t.state === 'load') && dEx < 6.0) {
-        const offset = 11.2;
-        goal.x += offset * Math.cos(t.heading);
-        goal.z -= offset * Math.sin(t.heading);
-      } else if (t.state === 'queue' && dEx > 6.0 && dEx < 60.0) {
-        const ux = (t.x - ex.x) / dEx;
-        const uy = (t.y - ex.y) / dEx;
-        goal.x += 10.5 * ux;
-        goal.z -= 10.5 * uy;
+  let desiredHeading = t.heading;
+
+  if (isTruck) {
+    // 1. In-pit excavator loading & queue spacing
+    if (S.excavators.size) {
+      const slotId = Number(t.excavator_slot ?? 0) + 1;
+      const exObj = S.excavators.get(slotId) || S.excavator;
+      const ex = exObj && exObj.target;
+      if (ex) {
+        const dEx = Math.hypot(t.x - ex.x, t.y - ex.y);
+        if ((t.state === 'spot' || t.state === 'load') && dEx < 6.0) {
+          const offset = 11.2;
+          goal.x += offset * Math.cos(t.heading);
+          goal.z -= offset * Math.sin(t.heading);
+        } else if (t.state === 'queue' && dEx > 6.0 && dEx < 60.0) {
+          const ux = (t.x - ex.x) / dEx;
+          const uy = (t.y - ex.y) / dEx;
+          goal.x += 10.5 * ux;
+          goal.z -= 10.5 * uy;
+        }
+      }
+    }
+
+    // 2. Dump/stockpile access ramp climbing & side-by-side multi-bay tipping on top deck
+    if (t.state === 'dump' || t.state === 'haul' || t.state === 'return') {
+      const ramp = findNearestDumpRamp(t.x, t.y, t.state === 'dump' ? 22.0 : 20.0);
+      if (ramp) {
+        if (t.state === 'dump') {
+          // Assign each concurrently dumping truck at this ramp its own side-by-side tipping bay
+          const dumpers = [];
+          for (const [tid, trObj] of S.trucks) {
+            if (trObj.target && trObj.target.state === 'dump') {
+              const dr = findNearestDumpRamp(trObj.target.x, trObj.target.y, 22.0);
+              if (dr && dr.id === ramp.id) dumpers.push(tid);
+            }
+          }
+          dumpers.sort((a, b) => a - b);
+          const rank = Math.max(0, dumpers.indexOf(t.id));
+          const bayPattern = [0, -1, 1, -2, 2];
+          const step = Math.min(8.8, ramp.maxLat);
+          const bayLat = (bayPattern[rank % bayPattern.length] || 0) * step;
+          // Back truck up on top of the active deck so rear tailgate sits right at the yellow crest berm
+          const bx = ramp.crestX - ramp.ux * 5.6 + ramp.lx * bayLat;
+          const by = ramp.crestY - ramp.uy * 5.6 + ramp.ly * bayLat;
+          goal.copy(toV(bx, by, ramp.topZ + 0.35));
+          desiredHeading = ramp.rampYaw + Math.PI; // rear tailgate facing crest berm
+        } else {
+          // Smoothly climb UP (haul) or descend DOWN (return) the gravel access ramp as truck nears tip_point
+          const dTip = Math.hypot(t.x - ramp.tipX, t.y - ramp.tipY);
+          if (dTip < 20.0) {
+            const frac = Math.max(0, Math.min(1, 1.0 - dTip / 20.0));
+            const laneShift = t.state === 'haul' ? -2.4 : 2.4; // keep loaded & empty trucks in separate ramp lanes
+            const rx = ramp.startX + ramp.ux * (ramp.rampLen * frac) + ramp.lx * laneShift;
+            const ry = ramp.startY + ramp.uy * (ramp.rampLen * frac) + ramp.ly * laneShift;
+            const rz = ramp.roadZ + (ramp.topZ - ramp.roadZ) * frac + 0.35;
+            goal.copy(toV(rx, ry, rz));
+            desiredHeading = t.state === 'haul' ? ramp.rampYaw : (ramp.rampYaw + Math.PI);
+          }
+        }
       }
     }
   }
-  return goal;
+
+  return { goal, heading: desiredHeading };
 }
 
 function moveToward(entity, f, isTruck = false) {
   const t = entity.target;
   if (!t) return;
   const o = entity.obj;
-  const goal = visualGoalForEntity(entity, isTruck);
-  const desiredHeading = (isTruck && t.state === 'dump') ? (t.heading + Math.PI) : t.heading;
+  const { goal, heading: desiredHeading } = visualGoalForEntity(entity, isTruck);
   if (o.position.distanceTo(goal) > 40 || !o.userData.placed) {
     o.position.copy(goal);
     o.rotation.y = desiredHeading;
@@ -4474,12 +4620,12 @@ function updateLoadersAnimation(dt) {
       ld.state.phase = (ld.state.phase + dt * 0.11) % 1.0;
     }
     const p = ld.state.phase;
-    // Two stations along stockpile direction (sx, sy) from reclaim hopper (hx, hy):
-    // near hopper: d = 8.8 m facing hopper (-sx, -sy)
-    // ore pile face: d = 22.0 m facing ore pile (+sx, +sy)
+    // Two ground-level stations between reclaim hopper (hx, hy) and sloped ore toe along (sx, sy):
+    // dump stance at hopper: d = 6.2 m facing hopper (-sx, -sy)
+    // scoop stance at ore toe: d = 11.2 m facing ore toe (+sx, +sy)
     const yawToPile = Math.atan2(-ld.sy, ld.sx);
     const yawToHopper = Math.atan2(ld.sy, -ld.sx);
-    let dist = 10.0;
+    let dist = 7.6;
     let yaw = yawToHopper;
     let boomAngle = 0.05;
     let bucketAngle = 0.1;
@@ -4490,9 +4636,9 @@ function updateLoadersAnimation(dt) {
 
     if (active) {
       if (p < 0.28) {
-        // 1. Drive into ore stockpile face & scoop full bucket
+        // 1. Drive into ground-level ore toe pile & scoop full bucket
         const k = smooth(p / 0.28);
-        dist = lerp(13.5, 22.0, k);
+        dist = lerp(8.4, 11.4, k);
         yaw = yawToPile;
         boomAngle = lerp(-0.35, -0.22, k);
         bucketAngle = lerp(-0.15, 0.55, k);
@@ -4500,9 +4646,9 @@ function updateLoadersAnimation(dt) {
         loadScale = Math.min(1, Math.max(0.2, (k - 0.3) / 0.7));
         hopLevel = lerp(0.85, 0.45, k);
       } else if (p < 0.54) {
-        // 2. Back out, pivot toward hopper & lift loaded boom high above grizzly grate
+        // 2. Back out, pivot toward hopper & lift loaded boom clear of grizzly grate
         const k = smooth((p - 0.28) / 0.26);
-        dist = lerp(22.0, 8.6, k);
+        dist = lerp(11.4, 6.4, k);
         yaw = angleLerp(yawToPile, yawToHopper, Math.min(1, k * 1.35));
         boomAngle = lerp(-0.22, 0.72, k);
         bucketAngle = lerp(0.55, 0.15, k);
@@ -4512,7 +4658,7 @@ function updateLoadersAnimation(dt) {
       } else if (p < 0.74) {
         // 3. Tip bucket downward and pour ore into the reclaim hopper grizzly
         const k = smooth((p - 0.54) / 0.20);
-        dist = 8.6;
+        dist = 6.4;
         yaw = yawToHopper;
         boomAngle = 0.72;
         bucketAngle = lerp(0.15, -1.15, k);
@@ -4521,9 +4667,9 @@ function updateLoadersAnimation(dt) {
         pouring = k > 0.12 && k < 0.85;
         hopLevel = lerp(0.30, 0.95, k);
       } else {
-        // 4. Back away from hopper, turn back to pile & lower boom
+        // 4. Back away from hopper, turn back to toe pile & lower boom
         const k = smooth((p - 0.74) / 0.26);
-        dist = lerp(8.6, 13.5, k);
+        dist = lerp(6.4, 8.4, k);
         yaw = angleLerp(yawToHopper, yawToPile, k);
         boomAngle = lerp(0.72, -0.35, k);
         bucketAngle = lerp(-1.15, -0.15, k);
@@ -4531,8 +4677,8 @@ function updateLoadersAnimation(dt) {
         hopLevel = lerp(0.95, 0.85, k);
       }
     } else {
-      // Standby parked neatly near the reclaim hopper
-      dist = 11.0;
+      // Standby parked neatly on the ground-level reclaim apron facing the hopper
+      dist = 7.8;
       yaw = yawToHopper;
       boomAngle = -0.18;
       bucketAngle = 0.15;
@@ -4541,7 +4687,8 @@ function updateLoadersAnimation(dt) {
 
     const lx = ld.hx + ld.sx * dist;
     const ly = ld.hy + ld.sy * dist;
-    const lz = heightAt(lx, ly);
+    // Stay strictly at natural ground apron elevation (never jump up onto a vertical stockpile cliff)
+    const lz = ld.hz != null ? ld.hz : heightAt(lx, ly);
     ld.obj.position.copy(toV(lx, ly, lz));
     ld.obj.rotation.y = yaw;
     ld.boomPivot.rotation.z = boomAngle;

@@ -151,6 +151,7 @@ y_m = 100.0
 width_m = 120.0
 length_m = 100.0
 lift_height_m = 10.0
+repose_deg = 37.0        # natural angle of repose for loose waste dumps & ore stockpiles (~1.33H:1V)
 
 [haul_route]
 # Polyline from the loading point at the pit rim to the dump tip point.

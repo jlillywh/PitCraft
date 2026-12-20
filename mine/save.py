@@ -106,6 +106,7 @@ def _serialize_world(world: World, name: str) -> dict:
                 "waste_class": d.waste_class,
                 "rect": list(d.rect),
                 "lift_height": d.lift_height,
+                "repose_deg": float(d.repose_deg),
                 "tip_point": list(layout.tip_points[did]) if did in layout.tip_points else None,
                 "lift": d.lift,
                 "ptr": d.ptr,
@@ -417,6 +418,7 @@ def _restore_world(world: World, data: dict) -> None:
                 tip_xy=tip_xy,
                 kind=dd.get("kind", "waste"),
                 waste_class=dd.get("waste_class"),
+                repose_deg=float(dd.get("repose_deg", 90.0)),
             )
             dump.base = orig_flat[dump.order].copy()
             dump.lift = int(dd["lift"])
