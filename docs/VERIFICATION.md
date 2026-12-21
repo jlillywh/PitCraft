@@ -10,8 +10,8 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V2** | Staged Construction: dependency order, durations, equipment, cost burn, nothing built early, concurrent expansions | `tests/verify/test_v2_construction.py` | ✅ PASS (2/2) |
 | **V3** | Mining & Haulage: dug = hauled = delivered, grade-limited DEM cycle times, dispatch KPIs | `tests/verify/test_v3_haulage.py` | ✅ PASS (5/5) |
 | **V4** | Processing: recovery, metal & stockpile balances, throughput limits, Kuz-Ram fragmentation | `tests/verify/test_v4_processing.py` | ✅ PASS (5/5) |
-| **V5** | Water & Tailings: per-step closed water balance, TSF capacity vs. tonnage, seasonal hydrology | `tests/verify/test_v5_water_tailings.py` | 🔜 Next |
-| **V6** | Economics, Energy & Carbon: cash flow, NPV/IRR, Scope 1/2 energy & carbon reconciled to physics | `tests/verify/test_v6_economics_energy.py` | ⬜ Pending |
+| **V5** | Water & Tailings: per-step closed water balance, TSF capacity vs. tonnage, seasonal hydrology | `tests/verify/test_v5_water_tailings.py` | ✅ PASS (3/3) |
+| **V6** | Economics, Energy & Carbon: cash flow, NPV/IRR, Scope 1/2 energy & carbon reconciled to physics | `tests/verify/test_v6_economics_energy.py` | 🔜 Next |
 | **V7** | Closure: rehab areas, topsoil salvage/re-spread conservation, closure bond & end state | `tests/verify/test_v7_closure.py` | ⬜ Pending |
 
 ---
@@ -69,3 +69,14 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Kuz-Ram blast fragmentation (`0.18` vs `0.42 kg/t`) → live mill throughput | `copper_flotation` (48 h) | Higher PF → finer P80 → strictly more ore milled & lower kWh/t | `fine > coarse` milled & `P80_fine < P80_coarse` | 0 | ✅ PASS |
 
 - **Real simulation bug caught & fixed during V4:** `MineSim._advance_plant()` in `mine/haulage.py` did not apply `compute_kuz_ram(self.powder_factor)["mill_throughput_mult"]` to live plant feed rate (`want_t`), so changing powder factor had zero effect on milled tonnes. Coupled normalized Kuz-Ram throughput multiplier (`1.00×` at baseline `0.25 kg/t`) into `_advance_plant()` and verified 3/3 existing `test_plant_economics.py` + 5/5 `test_v4_processing.py` green.
+
+---
+
+## Stage V5 — Water & Tailings Verification (`tests/verify/test_v5_water_tailings.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Site-wide water balance every 4 h across 72 h + 100-yr 120 mm storm | `copper_flotation` (`monsoon_tropical`) | `inflows - outflows - storage == 0.0 m³` at all 18 steps | Closed at every step | `< 1e-4 m³` | ✅ PASS |
+| Tailings solids conservation & non-negative storage/freeboard | `copper_flotation` (`monsoon_tropical`) | `solids_err == 0.0 t`, `tsf.solids_t == sim.tailings_solids_t`, storage ≥ 0 | Exact match | `< 1e-4 t` | ✅ PASS |
+| TSF beach rise, pond depth, freeboard & remaining pond capacity vs. hand calc | `100 × 80 m`, `14,000 t @ 1.40 t/m³`, `4,000 m³` pond | Beach `+1.25 m`, pond `+0.50 m`, FB `13.25 m`, max pond `94,000 m³` | `1.25 m`, `0.50 m`, `13.25 m`, `94,000 m³` | `< 1e-6 m` | ✅ PASS |
+| Triangular 100-yr storm hyetograph integral & Arid/Temperate seasonal closure | `dt = 300, 1800, 3600 s`; `arid_desert`, `temperate_seasonal` | Exact `120.0 mm` depth; `< 1e-4 m³` closure | `120.000000000 mm`, `0.0 m³` | `< 1e-9 mm` | ✅ PASS |
