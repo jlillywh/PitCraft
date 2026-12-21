@@ -7413,13 +7413,44 @@ $('active-mode')?.addEventListener('click', () => {
 
 window.addEventListener('keydown', (ev) => {
   const tag = (ev.target && ev.target.tagName) || '';
-  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   if (ev.key === 'Escape') {
+    // Dismiss topmost visible modal/dialog panel first (WCAG 2.1 keyboard accessibility)
+    const modalCloses = [
+      ['event-modal', 'btn-event-close'],
+      ['mentor-panel', 'btn-mentor-close'],
+      ['campaign-panel', 'btn-campaign-close'],
+      ['save-modal', 'btn-save-close'],
+      ['water-diagram-panel', 'btn-wb-close'],
+      ['corelog-panel', 'btn-corelog-close'],
+      ['subsurface-panel', 'btn-sub-close'],
+    ];
+    for (const [panelId, closeId] of modalCloses) {
+      const panel = document.getElementById(panelId);
+      const closeBtn = document.getElementById(closeId);
+      if (panel && !panel.hidden && closeBtn) {
+        closeBtn.click();
+        ev.preventDefault();
+        return;
+      }
+    }
+    const inspClose = document.getElementById('btn-insp-close');
+    if (inspClose && !inspClose.hidden) {
+      inspClose.click();
+      ev.preventDefault();
+      return;
+    }
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
+      ev.target.blur();
+      return;
+    }
     if (document.querySelector('.menu-item.open')) closeAllMenus();
     else if (S.roadDraft.length) clearRoadDraft();
     else if (S.dragStart) clearDragPreview();
     else if (S.tool !== 'orbit') setTool('orbit');
-  } else if (ev.key === 'Enter' && POLYLINE_TOOLS.has(S.tool) && S.roadDraft.length >= 2) {
+    return;
+  }
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if (ev.key === 'Enter' && POLYLINE_TOOLS.has(S.tool) && S.roadDraft.length >= 2) {
     ev.preventDefault();
     finishRoadDraft();
   }

@@ -3,7 +3,7 @@ import json
 import math
 from pathlib import Path
 
-from django.http import HttpResponseBadRequest, JsonResponse
+from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
@@ -346,3 +346,16 @@ def api_dem_upload(request):
             "reset": True,
         }
     )
+
+
+@require_GET
+def api_export_water_csv(request):
+    """Phase 13E: Download closed site water balance, TSF/pond states & seasonal climate as CSV."""
+    from mine.water import export_water_balance_csv
+
+    world = get_world()
+    with world.lock:
+        csv_text = export_water_balance_csv(world.sim)
+    resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_water_balance.csv"'
+    return resp

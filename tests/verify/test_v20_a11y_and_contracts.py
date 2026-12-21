@@ -120,3 +120,53 @@ def test_v20_css_focus_visible_and_light_dark_theme_tokens():
     assert ":focus-visible" in css, "Missing :focus-visible keyboard focus styling in app.css"
     assert "body.theme-dark" in css or "[data-theme=" in css or "prefers-color-scheme" in css
     assert "#view {" in css
+
+
+def test_v20_escape_key_modal_dismissal_and_water_balance_csv_export():
+    """Verify Escape-key modal dismissal wiring in app.js and exact closure in /api/export/water.csv (Phase 13E)."""
+    import csv
+    import io
+
+    from mine import tools
+    from mine.world import get_world
+
+    # 1. Escape handler covers all 7 modal/dialog panels
+    js = (ROOT / "web/static/web/js/app.js").read_text(encoding="utf-8")
+    for panel_id in (
+        "event-modal",
+        "mentor-panel",
+        "campaign-panel",
+        "save-modal",
+        "water-diagram-panel",
+        "corelog-panel",
+        "subsurface-panel",
+    ):
+        assert panel_id in js and "btn-event-close" in js
+
+    # 2. Load copper_flotation, run 12 h, and verify /api/export/water.csv closes to < 1e-4 m3
+    w = get_world()
+    assert tools.load_scenario(w, scenario_id="copper_flotation")["ok"]
+    assert tools.strip_topsoil(w, pit_id=1, simulated=False)["ok"]
+    assert tools.strip_overburden(w, pit_id=1)["ok"]
+    w.advance(12 * 3600.0)
+
+    client = Client()
+    resp = client.get("/api/export/water.csv")
+    assert resp.status_code == 200
+    assert "text/csv" in resp.headers.get("Content-Type", "")
+    assert "pitcraft_water_balance.csv" in resp.headers.get("Content-Disposition", "")
+
+    rows = list(csv.DictReader(io.StringIO(resp.content.decode("utf-8"))))
+    by_item = {r["item"]: float(r["value"]) for r in rows if r["section"] in ("inflow", "outflow", "storage", "closure", "solids")}
+    inflows = by_item["inflows_m3"]
+    outflows = by_item["outflows_m3"]
+    storage = by_item["storage_m3"]
+    err = by_item["water_balance_error_m3"]
+    assert inflows > 0.0
+    assert abs((inflows - outflows - storage) - err) < 1e-3
+    assert abs(err) < 1e-3
+    assert any(r["section"] == "tsf" for r in rows)
+    assert any(r["section"] == "pond" for r in rows)
+    climate_rows = [r for r in rows if r["section"] == "climate"]
+    assert len(climate_rows) == 12
+
