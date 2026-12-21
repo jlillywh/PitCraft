@@ -206,8 +206,8 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 - **16c ✅ — Blasting Fragmentation (Kuz-Ram):** Cunningham Kuz-Ram model (`mine/energy_blast.py`, `set_powder_factor`) coupling ANFO powder factor (`0.15–0.55 kg/t`) to rock P80 (mm), mill throughput multiplier, and grinding specific energy (`kWh/t`).
 - **16d ✅ — Fuel, Energy & Carbon Ledger + Student/Engineer View UI:** Scope 1 diesel + ANFO + Scope 2 route-specific plant electricity (`kWh/t` × grid factor) with student-friendly `A`/`B`/`C` Carbon Rating, Dashboard `Engineering & Sustainability` section with optional `Engineer View` toggle, and visual audit clip (`scripts/record_phase16_audit_clip.mjs`, 0 console/CSP errors).
 
-## 🔜 Phase 17 – Friendly AI Mentor & Blueprint Reviewer *(Next)*
-- Embedded AI mentor reviews a Blueprint before build using deterministic engineering rule checks (e.g., *"dump footprint sits on the orebody"*, *"TSF too small for Year-3 tailings tonnage"*, *"haul road grade > 10%"*, *"pond cannot hold 1-in-100 storm"*), explains **WHY** in plain student-friendly language, and proposes a corrected layout users can accept as a blueprint diff.
+## ✅ Phase 17 – Friendly AI Mentor & Blueprint Reviewer *(Done 2026-12-20)*
+- Deterministic engineering rule engine (`mine/mentor.py`, `review_blueprint`) checking ore sterilization beneath dumps, TSF sizing vs slurry plant tonnage, haul road grades > 10%, 1-in-100-yr storm pond capacity, pit wall FoS < 1.30, and missing topsoil salvage — returning an `A+`–`C` grade, exact engineering facts, friendly student **WHY** explanations, and one-tap Blueprint fix buttons inside `#mentor-panel` (100% safe DOM `textContent`, `tests/test_phase17_blueprint_mentor.py`, visual audit clip `scripts/record_phase17_mentor_clip.mjs`, 0 console/CSP errors).
 
 ## ⏸️ Later / Parked
 - **Phase 12 — Cloud / Heroku Hosting & Multi-User Web Deployment:** Per-session isolated worlds, `Procfile` (`gunicorn`), `WhiteNoise`, persistent saves, cloud LLM rate-limiting/BYOK.

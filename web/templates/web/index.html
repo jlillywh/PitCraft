@@ -190,9 +190,22 @@
     <span id="bp-stage-badge" class="bp-badge">2D BLUEPRINT</span>
     <span id="bp-summary-text" class="bp-text">Click Draw tools to lay out planned footprints (zero upfront CAPEX).</span>
     <div id="bp-prog-wrap" class="bp-prog-wrap" hidden><div id="bp-prog-fill"></div></div>
+    <button id="btn-bp-mentor" type="button" class="bp-exit-btn" title="Run the Friendly AI Blueprint Mentor engineering checks">Mentor Review</button>
     <button id="btn-bp-approve" type="button" class="bp-approve-btn" hidden>Approve &amp; Build</button>
     <button id="btn-bp-exit" type="button" class="bp-exit-btn" hidden>Exit 2D</button>
   </aside>
+
+  <section id="mentor-panel" class="panel mentor-panel" hidden>
+    <div class="panel-hdr">
+      <h2>AI Blueprint Mentor <span id="mentor-grade" class="wb-badge">Grade A+</span></h2>
+      <div class="panel-hdr-btns">
+        <button id="btn-mentor-refresh" type="button" class="sm-btn" title="Re-run engineering checks">Re-check</button>
+        <button id="btn-mentor-close" type="button" aria-label="Close Blueprint Mentor" title="Close Blueprint Mentor">×</button>
+      </div>
+    </div>
+    <div id="mentor-summary" class="mentor-summary">Checking your mine plan…</div>
+    <div id="mentor-findings" class="mentor-findings"></div>
+  </section>
 
   <section id="save-panel" class="panel" hidden>
     <div class="save-row">
@@ -704,6 +717,7 @@
         <button type="button" class="tutor-chip" data-tutor="bottlenecks" title="Ask the live AI tutor why the mine is throttled or halted">Why throttled?</button>
         <button type="button" class="tutor-chip" data-tutor="expansion" title="Get a live mid-run expansion plan">How to expand?</button>
         <button type="button" class="tutor-chip" data-tutor="water" title="Inspect zero-discharge water balance and dewatering">Water check</button>
+        <button id="btn-tutor-mentor" type="button" class="tutor-chip" title="Run the Friendly AI Blueprint Mentor deterministic engineering review with one-tap fixes">Blueprint Review</button>
         <button type="button" class="tutor-chip" data-tutor="geotech" title="Evaluate pit wall Factor of Safety and pore pressure">Wall FoS check</button>
       </div>
       <form id="cmd-form" autocomplete="off">

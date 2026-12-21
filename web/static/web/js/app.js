@@ -6487,6 +6487,75 @@ $('btn-pf-set')?.addEventListener('click', async () => {
   await callTool('set_powder_factor', { powder_factor_kg_t: pf });
 });
 
+// Phase 17: Friendly AI Blueprint Mentor panel & one-tap engineering fixes (100% safe DOM textContent)
+async function openBlueprintMentor() {
+  const panel = $('mentor-panel');
+  const listEl = $('mentor-findings');
+  const sumEl = $('mentor-summary');
+  const gradeEl = $('mentor-grade');
+  if (!panel || !listEl) return;
+  panel.hidden = false;
+  if (sumEl) sumEl.textContent = 'Running deterministic engineering checks on your blueprint…';
+  listEl.replaceChildren();
+  const res = await callTool('review_blueprint', {});
+  const data = res?.result || res || {};
+  if (gradeEl) {
+    gradeEl.textContent = `Grade ${data.grade || 'A'} (${data.score ?? 100}/100)`;
+    gradeEl.className = `wb-badge ${Number(data.score ?? 100) >= 88 ? 'ok' : ''}`;
+  }
+  if (sumEl) sumEl.textContent = String(data.summary || data.message || 'Review complete.');
+  const findings = Array.isArray(data.findings) ? data.findings : [];
+  if (!findings.length) {
+    const okCard = document.createElement('div');
+    okCard.className = 'mentor-card';
+    okCard.textContent = 'Great engineering! No ore sterilization, storm-pond, TSF, slope, or haul-grade issues found.';
+    listEl.appendChild(okCard);
+    return;
+  }
+  for (const f of findings) {
+    const card = document.createElement('div');
+    card.className = `mentor-card ${f.severity === 'crit' ? 'crit' : (f.severity === 'warn' ? 'warn' : '')}`;
+    const hdr = document.createElement('div');
+    hdr.className = 'mentor-card-hdr';
+    const title = document.createElement('span');
+    title.textContent = String(f.title || '');
+    const sev = document.createElement('span');
+    sev.className = 'wb-badge';
+    sev.textContent = String(f.severity || 'tip').toUpperCase();
+    hdr.append(title, sev);
+    const fact = document.createElement('div');
+    fact.className = 'mentor-fact';
+    fact.textContent = `Fact: ${String(f.fact || '')}`;
+    const why = document.createElement('div');
+    why.className = 'mentor-why';
+    why.textContent = `Why it matters: ${String(f.why || '')}`;
+    card.append(hdr, fact, why);
+    if (f.fix_action && f.fix_action.tool) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mentor-fix-btn';
+      btn.dataset.rule = String(f.rule || '');
+      btn.textContent = String(f.fix_label || 'Apply Fix');
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        const r = await callTool(f.fix_action.tool, f.fix_action.args || {});
+        if (r?.ok && String(f.fix_action.tool).startsWith('propose_')) {
+          await callTool('confirm_build', {});
+        }
+        await openBlueprintMentor();
+      });
+      card.appendChild(btn);
+    }
+    listEl.appendChild(card);
+  }
+}
+$('btn-bp-mentor')?.addEventListener('click', openBlueprintMentor);
+$('btn-tutor-mentor')?.addEventListener('click', openBlueprintMentor);
+$('btn-mentor-refresh')?.addEventListener('click', openBlueprintMentor);
+$('btn-mentor-close')?.addEventListener('click', () => {
+  if ($('mentor-panel')) $('mentor-panel').hidden = true;
+});
+
 // Save / Load project panel
 async function refreshSavesList() {
   const sel = $('sel-load-name');
