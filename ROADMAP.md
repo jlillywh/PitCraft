@@ -224,8 +224,13 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 6. ✅ **Performance & Release Hygiene (Quality Gap #6):** Added `scripts/perf_longtask_audit.mjs` (first-load & `< 200 ms` main-thread long-task tracker with Lighthouse-style composite score), `CHANGELOG.md`, `DEPLOY_LOG.md`, and `tests/test_release_hygiene.py`.
 7. ✅ **First-10-Minutes Student Onboarding Playtest:** Automated E2E playtest (`scripts/test_phase15_onboarding_e2e.mjs`) verifying a new student opens Campaign Missions, starts Mission 1 (`AU-EASY-42`, 2D Blueprint Mode), builds and pours `>= 250 oz Au`, sees the 3-star Results Breakdown, and unlocks Mission 2 with zero console/CSP/rejection errors.
 
+## 🔄 Phase 18A – Living Mine News Ticker (Dynamic Market & Weather Events) *(Active — Approved 2026-12-21)*
+- Deterministic, seed-reproducible market & weather events (`mine/events.py`: Gold/Copper/Iron price rallies & dips, diesel fuel spikes, surprise monsoon cloudbursts, haul-truck mechanical breakdowns) with student-friendly decision popups (*Option A vs Option B* real engineering trade-offs), strictly incremental revenue/OPEX accounting, save/load persistence, compact `#news-ticker` HUD + safe-DOM `#event-modal`, pytest suite, and visual audit clip.
+
+## 🔜 Next Candidates (Unranked — Do Not Start Until Approved)
+- **18B — Underground Transition & Decline Portal:** Optional underground decline portal + stope hoisting loop when an open pit reaches high strip ratio.
+- **18C — Interactive Soundscape, Visual Juice & Classroom Report Export:** Optional muted-by-default procedural WebAudio SFX, star-fanfare toast, and 1-click Classroom Engineering Report (PDF/HTML).
+- **18D — Classroom Challenge Codes & Replay Ghost:** Shareable challenge codes (`seed_code + mission_id + target_score`) for classmate/lab comparisons.
+
 ## Open CEO Questions
-- May I push tonight's completed campaign, engineering depth, AI mentor, and 3D performance work to GitHub? I recommend yes.
-  Details: Local `main` (`568d140`, ahead of `origin/main` `2d6ab74`) includes Phases 15–17, Quality Gaps #5–#6, 4-mission × 6-viewport Student Bug-Bash (`2579e8b`), 3D Laptop-GPU Perf Pass (`6ff619a`), and Code Health (`HOW_TO_PLAY.md`, developer `README.md`). Full pytest suite (0 failed, 0 flaky), responsive/security audits, and 3D perf audit (`jsUpdateMsP95=0.5ms`, `0` errors) all green.
-- Which fun student feature should we build next for Phase 18: market/weather events, underground mining, audio + classroom reports, or classroom challenge codes? I recommend market/weather events (18A).
-  Details: (18A) Dynamic Market & Weather Events ("Living Mine News Ticker": gold/copper price rallies/dips, fuel spikes, surprise monsoon cloudbursts, equipment breakdowns with student decision popups); (18B) Underground Transition & Decline Portal (open-pit to underground stope hoisting when strip ratio peaks); (18C) Optional Procedural Audio + Visual Juice + 1-click Classroom Engineering Report (PDF/HTML); (18D) Shareable Classroom Challenge Codes (`seed_code + mission_id + target_score`) for student competitions.
+- *(None — Q1 push and Q2 Phase 18A answered 2026-12-21.)*
