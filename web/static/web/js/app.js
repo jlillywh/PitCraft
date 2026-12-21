@@ -764,7 +764,7 @@ function removeGroup(group, disposeMaterials = true) {
   const mats = new Set();
   group.traverse((o) => {
     if (o.element) o.element.remove();
-    if (o.geometry) o.geometry.dispose();
+    if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose();
     if (disposeMaterials && o.material) {
       if (Array.isArray(o.material)) o.material.forEach((m) => mats.add(m));
       else mats.add(o.material);
@@ -3288,8 +3288,12 @@ function addSafetyBeacon(parent, x, y, z) {
   return b;
 }
 
+const UNIT_BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
+UNIT_BOX_GEO.userData.shared = true;
+
 function box(w, h, d, m, x, y, z) {
-  const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  const b = new THREE.Mesh(UNIT_BOX_GEO, m);
+  b.scale.set(w, h, d);
   b.position.set(x, y, z);
   b.castShadow = true;
   b.receiveShadow = true;
@@ -3329,7 +3333,10 @@ function makeTruck(id, labelPrefix = 'T') {
   bedPivot.add(box(6.6, 2.4, 5.4, YELLOW, 2.9, 1.2, 0));
   // Canopy visor over cab
   bedPivot.add(box(1.8, 0.3, 5.2, YELLOW, 6.2, 2.45, 0));
-  const load = box(6.0, 1.6, 4.8, WASTE_LOAD, 2.9, 2.5, 0);
+  const load = new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.6, 4.8), WASTE_LOAD);
+  load.position.set(2.9, 2.5, 0);
+  load.castShadow = true;
+  load.receiveShadow = true;
   load.visible = false;
   bedPivot.add(load);
   g.add(bedPivot);
@@ -3881,32 +3888,29 @@ function makeExcavator(id = 1) {
 
 function removeExcavator() {
   for (const ex of S.excavators.values()) {
-    ex.obj.traverse((o) => { if (o.element) o.element.remove(); });
-    scene.remove(ex.obj);
+    removeGroup(ex.obj, false);
   }
   S.excavators.clear();
   S.excavator = null;
 }
 
 function clearTopsoilCrew() {
-  for (const d of S.topsoilDozers.values()) { d.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(d.obj); }
+  for (const d of S.topsoilDozers.values()) removeGroup(d.obj, false);
   S.topsoilDozers.clear();
   if (S.topsoilLoader) {
-    S.topsoilLoader.obj.traverse((o) => { if (o.element) o.element.remove(); });
-    scene.remove(S.topsoilLoader.obj);
+    removeGroup(S.topsoilLoader.obj, false);
     S.topsoilLoader = null;
   }
-  for (const t of S.topsoilTrucks.values()) { t.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(t.obj); }
+  for (const t of S.topsoilTrucks.values()) removeGroup(t.obj, false);
   S.topsoilTrucks.clear();
   if (S.topsoilWindrow) {
-    S.topsoilWindrow.obj.traverse((o) => { if (o.element) o.element.remove(); });
-    scene.remove(S.topsoilWindrow.obj);
+    removeGroup(S.topsoilWindrow.obj, false);
     S.topsoilWindrow = null;
   }
 }
 
 function clearEquipment() {
-  for (const t of S.trucks.values()) { t.obj.traverse((o) => { if (o.element) o.element.remove(); }); scene.remove(t.obj); }
+  for (const t of S.trucks.values()) removeGroup(t.obj, false);
   S.trucks.clear();
   removeExcavator();
   clearTopsoilCrew();
@@ -3944,8 +3948,7 @@ function updateTopsoilCrewTargets(ops) {
   }
   for (const [id, d] of S.topsoilDozers) {
     if (!seenDz.has(id)) {
-      d.obj.traverse((o) => { if (o.element) o.element.remove(); });
-      scene.remove(d.obj);
+      removeGroup(d.obj, false);
       S.topsoilDozers.delete(id);
     }
   }
@@ -4013,8 +4016,7 @@ function updateTopsoilCrewTargets(ops) {
   }
   for (const [id, tr] of S.topsoilTrucks) {
     if (!seenTr.has(id)) {
-      tr.obj.traverse((o) => { if (o.element) o.element.remove(); });
-      scene.remove(tr.obj);
+      removeGroup(tr.obj, false);
       S.topsoilTrucks.delete(id);
     }
   }
@@ -4039,8 +4041,7 @@ function setTargets(state) {
   }
   for (const [id, tr] of S.trucks) {
     if (!seen.has(id)) {
-      tr.obj.traverse((o) => { if (o.element) o.element.remove(); });
-      scene.remove(tr.obj);
+      removeGroup(tr.obj, false);
       S.trucks.delete(id);
     }
   }
@@ -4058,8 +4059,7 @@ function setTargets(state) {
   }
   for (const [eid, ex] of S.excavators) {
     if (!seenEx.has(eid)) {
-      ex.obj.traverse((o) => { if (o.element) o.element.remove(); });
-      scene.remove(ex.obj);
+      removeGroup(ex.obj, false);
       S.excavators.delete(eid);
     }
   }

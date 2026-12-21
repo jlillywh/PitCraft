@@ -24,6 +24,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V16** | Multi-Excavator Fleet Stress, Conveyor/Pipeline Gating & Living-Mine Feedback: `needs_conveyor`/`needs_pipeline` gating, 4-EX/12-truck CAPEX/conservation, 80%/100%/96% hysteresis, all 5 Phase 18A events & Cloudburst dewatering fix | `tests/verify/test_v16_fleet_gating_events_robustness.py` | ✅ PASS (4/4) |
 | **V17** | Campaign Missions (M1–M4), Starter Scenarios & Live Star-Scoring Integrity: live `wall_fos` enforcement fix, 0–3★ rubrics, M1→M4 unlock chain & all 3 starters 48 h conservation | `tests/verify/test_v17_campaign_missions_robustness.py` | ✅ PASS (9/9) |
 | **V18** | Typed Command Parser, AI Agent Tool-Use Harness & Web API Security: malformed-command fuzzing, zero spoiler leakage, `max_turns` guard, non-dict JSON & NaN/Inf HTTP 400 guards, CSP & CSRF | `tests/verify/test_v18_commands_agent_security_robustness.py` | ✅ PASS (3/3) |
+| **V19** | Full-Suite Release Security, 6-Stage Modeler Visual Audit & 3D Laptop-GPU Perf Gate: fixed WebGL geometry leak (`393 → 38`, 10.3× cut), 0 errors, refreshed `latest.png` + `demo.webm` | `scripts/release_security_audit.py` + `modeler_audit.mjs` + `test_3d_experience_perf.mjs` | ✅ PASS |
 
 ---
 
@@ -274,3 +275,17 @@ Every mine-building stage is verified against strict conservation invariants, in
 - **Real API robustness bugs caught & fixed during V18 (`web/views.py`):**
   1. `api_tick()` and `api_command()` previously called `.get(...)` on `json.loads(...)` without checking `isinstance(body, dict)`, raising `AttributeError` (HTTP 500) on valid non-dict JSON bodies (`[]`, `123`, `null`).
   2. `api_tick()`, `api_click()`, and `api_orebody()` previously accepted `NaN` / `Infinity` (and `bool` for `real_dt`) without `math.isfinite()` validation. Fixed all 4 endpoints to return clean HTTP 400 (`18/18` V18 + agent + CSP + rate-limit + owner tests green).
+
+---
+
+## Stage V19 — Full-Suite Release Security, 6-Stage Modeler Visual Audit & 3D Laptop-GPU Perf Gate (`release_security_audit.py` + `modeler_audit.mjs` + `test_3d_experience_perf.mjs`)
+
+| Check | Scope | Expected / Budget | Observed | Result |
+|---|---|---|---|---|
+| Release security & dependency audit | `scripts/release_security_audit.py` | Zero tracked `.env` secrets, pinned `requirements.txt` | Clean (`6` direct packages, `0` secrets) | ✅ PASS |
+| 6-Stage Modeler Journey & 3D Visual Physics Audit | `scripts/modeler_audit.mjs` | Zero overlaps/buried equipment/console errors, exact Day 1 rewind | `Day 3: 188,239 t dug`, `100%` above grade, `0` errors | ✅ PASS |
+| 3D Experience & Laptop-GPU Perf Audit + Preview Refresh | `scripts/test_3d_experience_perf.mjs` | `jsUpdateMsP95 <= 5.0 ms`, `drawCalls <= 420`, `triangles <= 450k`, `geometries <= 300`, `0` errors | `jsUpdateMsP95 = 0.5 ms`, `geometries = 38` (was `393`!), `mass_err = -2.4e-8 t`, `water_err = -3.3e-10 m³`, `demo.webm` (675 KB) + `latest.png` refreshed | ✅ PASS |
+
+- **Real Three.js WebGL GPU geometry leak caught & fixed during V19 (`web/static/web/js/app.js`):**
+  1. `box(w, h, d, m, x, y, z)` previously allocated a new `THREE.BoxGeometry(w, h, d)` on every call (~200+ static boxes across trucks, excavators, plants, and site props), AND `removeExcavator()`, `clearTopsoilCrew()`, `clearEquipment()`, `updateTopsoilCrewTargets()`, and `setTargets()` called `scene.remove(obj)` without disposing geometries — pushing WebGL `geometries` to **`393`** (failing the `<= 300` leak budget).
+  2. Switched `box()` to share a single `UNIT_BOX_GEO` (`userData.shared = true`, scaled via `b.scale.set(w, h, d)`, keeping `load` on its own unscaled geometry), guarded `removeGroup()` against disposing shared geometries, and routed all equipment/topsoil-crew teardown through `removeGroup(obj, false)` — cutting WebGL geometries **10.3×** from **`393 → 38`** (`30` during construction, `38` during full operations) with zero visual regressions verified in rendered screenshots.
