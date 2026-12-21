@@ -239,6 +239,7 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - ✅ **V8 — Unbroken Lifecycle & Browser-to-Engine HUD E2E:** single-run V1 → V7 greenfield-to-closure trace + save/load (`tests/verify/test_v8_full_lifecycle_trace.py`) and live Chromium HUD-vs-engine reconciliation across all 7 stages (`scripts/test_v1_v7_browser_e2e.mjs`, `jsUpdateMsP95=1.0ms`, `geometries=66`, `0` errors; upgraded Dashboard `#s-rehab-pct` to show `100% dumps (site %)`).
 - ✅ **V9 — TSF Robustness Verification:** independent plain-Python reference model (`tests/verify/tsf_reference_model.py`), per-TSF `tsf.flux` ledger (`mine/water.py`, `mine/haulage.py`, `mine/save.py`), 22-year multi-raise run, `dt` convergence, 365-day drought, 100-yr storm, randomized property-based stress (`tests/verify/test_v9_tsf_robustness.py`), plain-English report in `docs/VERIFICATION.md`, and Sim-vs-Reference SVG/PNG plots (`previews/pitcraft/v9_tsf_robustness.{svg,png}`).
 - ✅ **V10 — Physical TSF Wet-Pool Evaporation & Full-Site Water Network Robustness:** upgraded TSF evaporation to conical wet supernatant pool (`1.0×`) + moist tailings beach (`0.25×`) (`mine/water.py`, `mine/haulage.py`, `pitcraft.toml`, `ASSUMPTIONS.md`), verified against hand calculations, 5-year interconnected multi-pond/pipe/channel/setpoint/TSF stress run, diversion channel 50% runoff cut, and PAF/ARD hydrated lime stoichiometry (`tests/verify/test_v10_site_water_network_robustness.py`).
+- 🔄 **V11 — Geotechnical Slope Stability, Wall FoS & Pit Pushback Robustness:** independent reference check of slope geometry & pore-water FoS physics (`mine/geotech.py`), live FoS throttle/halt interlock verification, mid-run slope-flattening redesign recovery, and randomized geotech stress runs.
 
 ## ⏸️ Later / Parked
 - **18B — Underground Transition & Decline Portal:** Optional underground decline portal + stope hoisting loop when an open pit reaches high strip ratio.
@@ -246,5 +247,4 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - **18D — Classroom Challenge Codes & Replay Ghost:** Shareable challenge codes (`seed_code + mission_id + target_score`) for classmate/lab comparisons.
 
 ## Open CEO Questions
-- May I push Stage V10 (wet-pool vs. moist-beach TSF evaporation upgrade and 5-year full-site water network verification) to GitHub? I recommend yes.
-  Details: Local `main` upgrades TSF evaporation from naive full-basin pan rate to conical wet-pool (`1.0×`) + moist tailings beach (`0.25×`) in `mine/water.py`/`haulage.py`/`pitcraft.toml`/`ASSUMPTIONS.md`, adds `tests/verify/test_v10_site_water_network_robustness.py` (`3/3` pass) + `docs/VERIFICATION.md` V10 table, and passes `18/18` V10+V9+water+hydrology+owner tests (`0` regressions). Phase 18B/18C/18D stay parked.
+- *(None — V10 push approved in batch 52b8533e; Phase 18B/18C/18D remain parked.)*
