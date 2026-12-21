@@ -770,6 +770,10 @@ function dashedLine(pts, colour) {
   return line;
 }
 
+function bpStatusOf(ref) {
+  return S.lastBlueprint?.facility_status?.[ref] || 'built';
+}
+
 function buildLayout(layout) {
   removeGroup(S.layout);
   const g = new THREE.Group();
@@ -1308,6 +1312,7 @@ function buildLayout(layout) {
   const plsMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.20, metalness: 0.15 });
   const ironMat = new THREE.MeshStandardMaterial({ color: 0x994e3d, map: TEX.steel, roughness: 0.55, metalness: 0.32 });
   for (const pl of plants) {
+    if (bpStatusOf(`plant:${pl.id}`) !== 'built') continue;
     const rt = pl.route || 'cil';
     g.add(outline(pl.rect, rt === 'heap_leach' ? 0xf59e0b : (rt === 'beneficiation' ? 0xf97316 : 0x26c6da)));
     const [px, py, pw, plLen] = pl.rect;
@@ -1417,6 +1422,7 @@ function buildLayout(layout) {
   const pondMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.16, metalness: 0.18, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
   const slurryFoamMat = new THREE.MeshBasicMaterial({ color: 0xe2d9c8, transparent: true, opacity: 0.68, depthWrite: false });
   for (const tsf of tsfs) {
+    if (bpStatusOf(`tsf:${tsf.id}`) !== 'built') continue;
     const fb = Number(tsf.freeboard_m ?? 10);
     const tsfOutlineCol = fb < 0.5 ? 0xef4444 : (fb < 2.0 ? 0xf59e0b : 0x38bdf8);
     g.add(outline(tsf.rect, tsfOutlineCol));
@@ -1781,6 +1787,7 @@ function buildLayout(layout) {
   const fbWarnMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
   const fbCritMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
   for (const wp of layout.water_ponds || []) {
+    if (bpStatusOf(`pond:${wp.id}`) !== 'built') continue;
     const isEvap = wp.kind === 'evap_pond';
     const isSed = wp.kind === 'sediment_pond';
     const col = isEvap ? 0x22d3ee : (isSed ? 0x2dd4bf : 0x0ea5e9);
@@ -1994,6 +2001,7 @@ function buildLayout(layout) {
   const pumpBodyMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
   const pumpTopMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
   for (const pm of layout.pumps || []) {
+    if (bpStatusOf(`pump:${pm.id}`) !== 'built') continue;
     const pz = heightAt(pm.x, pm.y);
     const pg = new THREE.Group();
     pg.position.copy(toV(pm.x, pm.y, pz));
@@ -2772,11 +2780,221 @@ function updateLayout(layout) {
   updateDrillholes(layout.drillholes);
   renderCoreLog();
   const { drillholes: _dh, ...rest } = layout;
-  const key = JSON.stringify(rest);
+  const bpStat = S.lastBlueprint?.facility_status || {};
+  const key = JSON.stringify({ rest, bpStat });
   if (key === S.layoutKey) return;
   S.layoutKey = key;
   buildLayout(layout);
   refreshAssignOptions();
+}
+
+// ------------------------------------------------ Phase 14: 2D Blueprint & 3D Staged Construction
+let _bpVisualKey = '';
+let _bpPrevMode = false;
+
+function updateBlueprintVisuals(bp) {
+  S.lastBlueprint = bp || null;
+  const modeOn = Boolean(bp?.mode);
+  const btn = $('btn-blueprint-mode');
+  if (btn) btn.classList.toggle('active', modeOn);
+
+  // Smoothly switch between 2D Top-Down Blueprint view and 3D Operations view on mode transitions
+  if (modeOn !== _bpPrevMode && S.heights) {
+    _bpPrevMode = modeOn;
+    const cx = (S.nx * S.cell) / 2;
+    const cy = (S.ny * S.cell) / 2;
+    if (modeOn) {
+      controls.target.set(cx, 0, -cy);
+      camera.position.set(cx, 480, -cy + 4);
+      controls.update();
+    } else {
+      controls.target.set(cx - 25, 0, -cy + 10);
+      camera.position.set(cx - 105, 185, -cy + 235);
+      controls.update();
+    }
+  }
+
+  // Update Blueprint Schedule & Approval HUD Bar
+  const bar = $('blueprint-bar');
+  const badge = $('bp-stage-badge');
+  const txt = $('bp-summary-text');
+  const progWrap = $('bp-prog-wrap');
+  const progFill = $('bp-prog-fill');
+  const btnApp = $('btn-bp-approve');
+  const btnExit = $('btn-bp-exit');
+  const tasks = Array.isArray(bp?.tasks) ? bp.tasks : [];
+  const unapproved = Number(bp?.unapproved_tasks || 0);
+  const active = bp?.active_task || null;
+  const hasPending = tasks.some((t) => t.status !== 'built');
+  if (bar) {
+    const showBar = modeOn || unapproved > 0 || Boolean(active);
+    bar.hidden = !showBar;
+    if (showBar) {
+      const fb = $('feedback-strip');
+      const fbH = (fb && !fb.hidden) ? Math.min(115, Math.ceil(fb.getBoundingClientRect().height) + 8) : 0;
+      bar.style.top = fbH > 0 ? `calc(var(--top-offset) + ${fbH}px)` : '';
+      if (active) {
+        if (badge) { badge.textContent = `STAGE ${active.stage}`; badge.classList.add('building'); }
+        if (txt) {
+          txt.textContent = `${active.label} (${Math.round(active.progress * 100)}% · ${active.equipment_label}) — ${bp.built_tasks}/${bp.total_tasks} built · ${Number(bp.remaining_hours || 0).toFixed(1)} h left`;
+        }
+        if (progWrap) progWrap.hidden = false;
+        if (progFill) progFill.style.width = `${Math.round(Number(bp.overall_progress || 0) * 100)}%`;
+      } else {
+        if (badge) { badge.textContent = '2D BLUEPRINT'; badge.classList.remove('building'); }
+        if (txt) {
+          txt.textContent = unapproved > 0
+            ? `${unapproved} planned item(s) · Est. CAPEX $${fmt(bp.total_capex_usd || 0)} · ${Number(bp.remaining_hours || 0).toFixed(0)} h build — nothing exists until approved`
+            : '2D Blueprint Mode: pick Draw tools on the left to lay out planned footprints ($0 upfront CAPEX).';
+        }
+        if (progWrap) progWrap.hidden = true;
+      }
+      if (btnApp) btnApp.hidden = !(unapproved > 0);
+      if (btnExit) btnExit.hidden = !modeOn;
+    }
+  }
+
+  // Build 3D/2D architectural overlays (grid, dashed cyan planned footprints, amber building scaffolding, early works)
+  const key = JSON.stringify({
+    mode: modeOn,
+    ew: bp?.early_works || null,
+    tasks: tasks.filter((t) => t.status !== 'built').map((t) => [t.id, t.status, Math.round(t.progress * 20), t.geometry]),
+    ewBuilt: tasks.filter((t) => t.stage === 1).map((t) => [t.kind, t.status, Math.round(t.progress * 10)]),
+  });
+  if (key === _bpVisualKey) return;
+  _bpVisualKey = key;
+
+  if (S.blueprintGroup) {
+    removeGroup(S.blueprintGroup);
+    S.blueprintGroup = null;
+  }
+  if (!S.heights || (!modeOn && !hasPending && !bp?.early_works)) return;
+
+  const g = new THREE.Group();
+  const mapW = S.nx * S.cell;
+  const mapH = S.ny * S.cell;
+
+  // 1. Crisp architectural cyan blueprint grid in 2D Blueprint Mode
+  if (modeOn) {
+    const grid = new THREE.GridHelper(Math.max(mapW, mapH), 20, 0x38bdf8, 0x0c4a6e);
+    grid.position.set(mapW / 2, 0.35, -mapH / 2);
+    grid.material.transparent = true;
+    grid.material.opacity = 0.45;
+    g.add(grid);
+  }
+
+  // 2. Stage 1 Early Works 3D assets (Laydown Stockyard, Site Office Trailer, Initial Access Road)
+  const ew = bp?.early_works;
+  if (ew && ew.status !== 'planned') {
+    const lay = ew.laydown_rect;
+    if (Array.isArray(lay) && lay.length === 4) {
+      const [lx, ly, lw, ll] = lay;
+      const lz = heightAt(lx + lw / 2, ly + ll / 2);
+      const padMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.92 });
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(lw, 0.35, ll), padMat);
+      pad.position.copy(toV(lx + lw / 2, ly + ll / 2, lz + 0.18));
+      g.add(pad);
+      // Support shipping containers / laydown stock
+      const cMat1 = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.6 });
+      const cMat2 = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.6 });
+      const c1 = new THREE.Mesh(new THREE.BoxGeometry(10, 2.8, 3.2), cMat1);
+      c1.position.copy(toV(lx + 10, ly + 8, lz + 1.6)); g.add(c1);
+      const c2 = new THREE.Mesh(new THREE.BoxGeometry(10, 2.8, 3.2), cMat2);
+      c2.position.copy(toV(lx + 24, ly + 8, lz + 1.6)); g.add(c2);
+      const ewTag = label('Early Works: Laydown Yard', 'label label-facility');
+      ewTag.position.copy(toV(lx + lw / 2, ly - 3, lz + 4.2));
+      g.add(ewTag);
+    }
+    const off = ew.office_rect;
+    if (Array.isArray(off) && off.length === 4) {
+      const [ox, oy, ow, ol] = off;
+      const oz = heightAt(ox + ow / 2, oy + ol / 2);
+      const trMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.55 });
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.5 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(ow * 0.85, 3.4, ol * 0.72), trMat);
+      body.position.copy(toV(ox + ow / 2, oy + ol / 2, oz + 1.9)); g.add(body);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(ow * 0.88, 0.45, ol * 0.76), roofMat);
+      roof.position.copy(toV(ox + ow / 2, oy + ol / 2, oz + 3.8)); g.add(roof);
+      const oTag = label('Site Office Trailer', 'label label-facility');
+      oTag.position.copy(toV(ox + ow / 2, oy - 2, oz + 5.2));
+      g.add(oTag);
+    }
+    const acc = ew.access_points;
+    if (Array.isArray(acc) && acc.length >= 2) {
+      const rMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.95 });
+      for (let i = 0; i < acc.length - 1; i++) {
+        const [x1, y1] = acc[i], [x2, y2] = acc[i + 1];
+        const segLen = Math.hypot(x2 - x1, y2 - y1);
+        if (segLen < 0.5) continue;
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        const mz = heightAt(mx, my);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(segLen, 0.28, 7.5), rMat);
+        strip.position.copy(toV(mx, my, mz + 0.16));
+        strip.rotation.y = Math.atan2(y2 - y1, x2 - x1);
+        g.add(strip);
+      }
+    }
+  }
+
+  // 3. Planned (dashed cyan) & Building (amber scaffolding + progress) overlays
+  for (const t of tasks) {
+    if (t.status === 'built') continue;
+    const isBld = t.status === 'building';
+    const col = isBld ? 0xf59e0b : 0x38bdf8;
+    const geom = t.geometry || {};
+    const statusTag = isBld ? `BUILDING ${Math.round(t.progress * 100)}%` : 'PLANNED';
+
+    if (Array.isArray(geom.rect) && geom.rect.length === 4) {
+      const [rx, ry, rw, rl] = geom.rect;
+      const rz = heightAt(rx + rw / 2, ry + rl / 2);
+      // Translucent architectural footprint fill
+      const fill = new THREE.Mesh(
+        new THREE.PlaneGeometry(rw, rl),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: isBld ? 0.24 : 0.16, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      fill.rotation.x = -Math.PI / 2;
+      fill.position.copy(toV(rx + rw / 2, ry + rl / 2, rz + 0.55));
+      g.add(fill);
+      g.add(outline(geom.rect, col));
+      if (isBld) {
+        // Rising amber construction wireframe scaled by build progress!
+        const scH = Math.max(2.0, (2.0 + 10.0 * t.progress));
+        const wire = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(rw * 0.92, scH, rl * 0.92)),
+          new THREE.LineBasicMaterial({ color: 0xfbbf24 }),
+        );
+        wire.position.copy(toV(rx + rw / 2, ry + rl / 2, rz + scH / 2 + 0.3));
+        g.add(wire);
+      }
+      const tag = label(`[${statusTag}] ${t.label}`, 'label label-facility');
+      tag.position.copy(toV(rx + rw / 2, ry + rl / 2, rz + (isBld ? 11.0 : 5.5)));
+      g.add(tag);
+    } else if (Array.isArray(geom.points) && geom.points.length >= 2) {
+      const pts3 = geom.points.map(([px, py]) => toV(px, py, heightAt(px, py) + 1.1));
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts3);
+      const lineMat = new THREE.LineDashedMaterial({ color: col, dashSize: 4, gapSize: 2.5 });
+      const line = new THREE.Line(lineGeo, lineMat);
+      line.computeLineDistances();
+      g.add(line);
+      const mid = geom.points[Math.floor(geom.points.length / 2)];
+      const tag = label(`[${statusTag}] ${t.label}`, 'label label-facility');
+      tag.position.copy(toV(mid[0], mid[1], heightAt(mid[0], mid[1]) + 4.5));
+      g.add(tag);
+    } else if (Array.isArray(geom.point) && geom.point.length === 2) {
+      const [px, py] = geom.point;
+      const pz = heightAt(px, py);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(3.5, 5.0, 20),
+        new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.copy(toV(px, py, pz + 0.7));
+      g.add(ring);
+    }
+  }
+
+  scene.add(g);
+  S.blueprintGroup = g;
 }
 
 // ---------------------------------------------------------------- clicks & proposals
@@ -4570,19 +4788,23 @@ function renderInspectorActions(hit, pinned) {
     refreshPitPrev();
     refreshPbPrev();
     $('btn-ed-pit-apply')?.addEventListener('click', async () => {
-      await callTool('modify_pit', {
-        pit_id: hit.id,
+      await callTool('draft_blueprint_expansion', {
+        kind: 'pit_redesign',
+        target_id: hit.id,
         depth_m: Number($('ed-pit-depth').value),
         batter_angle_deg: Number($('ed-pit-batter').value),
         berm_width_m: Number($('ed-pit-berm').value),
+        approve_now: false,
       });
       lastInspActionKey = '';
     });
     $('btn-ed-pit-pushback')?.addEventListener('click', async () => {
-      await callTool('pushback_pit', {
-        pit_id: hit.id,
+      await callTool('draft_blueprint_expansion', {
+        kind: 'pit_pushback',
+        target_id: hit.id,
         direction: $('ed-pb-dir').value,
         expand_m: Number($('ed-pb-m').value),
+        approve_now: false,
       });
       lastInspActionKey = '';
     });
@@ -4625,7 +4847,12 @@ function renderInspectorActions(hit, pinned) {
     }
     refreshExtPrev();
     $('btn-ed-dump-lift')?.addEventListener('click', async () => {
-      await callTool('expand_dump_capacity', { dump_id: hit.id, extra_lifts: 1 });
+      await callTool('draft_blueprint_expansion', {
+        kind: 'dump_lift',
+        target_id: hit.id,
+        extra_lifts: 1,
+        approve_now: false,
+      });
       lastInspActionKey = '';
     });
     $('btn-ed-dump-rehab')?.addEventListener('click', async () => {
@@ -4633,10 +4860,12 @@ function renderInspectorActions(hit, pinned) {
       lastInspActionKey = '';
     });
     $('btn-ed-dump-ext')?.addEventListener('click', async () => {
-      await callTool('expand_dump_footprint', {
-        dump_id: hit.id,
+      await callTool('draft_blueprint_expansion', {
+        kind: 'dump_footprint',
+        target_id: hit.id,
         direction: $('ed-ext-dir').value,
         expand_m: Number($('ed-ext-m').value),
+        approve_now: false,
       });
       lastInspActionKey = '';
     });
@@ -4657,7 +4886,12 @@ function renderInspectorActions(hit, pinned) {
     box.hidden = false;
     fetchDeltaPreview('ed-tsf-preview', { kind: 'tsf_raise', target_id: hit.id, raise_m: 3.0 });
     $('btn-ed-tsf-raise')?.addEventListener('click', async () => {
-      await callTool('raise_tsf_dam', { tsf_id: hit.id, raise_m: 3.0, staged: true });
+      await callTool('draft_blueprint_expansion', {
+        kind: 'tsf_raise',
+        target_id: hit.id,
+        raise_m: 3.0,
+        approve_now: false,
+      });
       lastInspActionKey = '';
     });
     $('btn-ed-tsf-sp')?.addEventListener('click', async () => {
@@ -5989,6 +6223,16 @@ const triggerStormClick = () => callTool('trigger_storm_event', { depth_mm: 120.
 $('btn-wb-storm')?.addEventListener('click', triggerStormClick);
 $('btn-dash-storm')?.addEventListener('click', triggerStormClick);
 $('btn-reset').addEventListener('click', () => command('reset'));
+$('btn-blueprint-mode')?.addEventListener('click', async () => {
+  const next = !Boolean(S.lastBlueprint?.mode);
+  await callTool('set_blueprint_mode', { enabled: next });
+});
+$('btn-bp-approve')?.addEventListener('click', async () => {
+  await callTool('approve_blueprint', { start_sim: true });
+});
+$('btn-bp-exit')?.addEventListener('click', async () => {
+  await callTool('set_blueprint_mode', { enabled: false });
+});
 $('btn-truck-plus')?.addEventListener('click', () => callTool('buy_equipment', { kind: 'truck', count: 1 }));
 $('btn-truck-minus')?.addEventListener('click', () => {
   const cur = Number($('s-truck-count')?.textContent || 0);
@@ -6978,6 +7222,7 @@ async function loadFull() {
       badge.classList.toggle('warn', !full.agent.ready);
     }
   }
+  updateBlueprintVisuals(full.blueprint);
   updateLayout(full.layout);
   updateClicks(full.clicks);
   updatePending(full.pending);
@@ -7068,6 +7313,7 @@ async function poll(force = false) {
       S.simTime = state.time;
       try {
         applyTerrainDiff(state.terrain_diff);
+        updateBlueprintVisuals(state.blueprint);
         updateLayout(state.layout);
         updateClicks(state.clicks);
         updatePending(state.pending);

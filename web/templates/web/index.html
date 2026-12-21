@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PitCraft</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23161b22'/%3E%3Cpath d='M5 23L16 7l11 16z' fill='%23f2b632'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="{% static 'web/css/app.css' %}?v={{ asset_v }}">
   <script type="importmap" nonce="{{ request.csp_nonce }}">
     {
@@ -174,6 +175,7 @@
       <span class="bar-sep" aria-hidden="true"></span>
 
       <div class="action-group">
+        <button id="btn-blueprint-mode" type="button" title="Toggle 2D Blueprint Planning Mode: lay out footprints first, then approve to build in dependency order">Blueprint 2D</button>
         <button id="btn-corelog" type="button" title="Inspect geological strata, rock quality (RQD), and downhole assays from your drillholes">Core Log</button>
         <button id="btn-subsurface" type="button" title="Visualize the 3D subsurface orebody interpolated from your drillholes">Subsurface 3D</button>
       </div>
@@ -183,6 +185,13 @@
   </header>
 
   <aside id="feedback-strip" class="feedback-strip" aria-live="polite" hidden></aside>
+  <aside id="blueprint-bar" class="blueprint-bar" aria-live="polite" hidden>
+    <span id="bp-stage-badge" class="bp-badge">2D BLUEPRINT</span>
+    <span id="bp-summary-text" class="bp-text">Click Draw tools to lay out planned footprints (zero upfront CAPEX).</span>
+    <div id="bp-prog-wrap" class="bp-prog-wrap" hidden><div id="bp-prog-fill"></div></div>
+    <button id="btn-bp-approve" type="button" class="bp-approve-btn" hidden>Approve &amp; Build</button>
+    <button id="btn-bp-exit" type="button" class="bp-exit-btn" hidden>Exit 2D</button>
+  </aside>
 
   <section id="save-panel" class="panel" hidden>
     <div class="save-row">
