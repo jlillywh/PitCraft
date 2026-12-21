@@ -324,6 +324,8 @@ class MineSim:
         self.last_water_rates: dict[str, float] = {}
         self.rainfall_mm_day = float(wt.get("rainfall_mm_day", 2.5))
         self.evaporation_mm_day = float(wt.get("evaporation_mm_day", 4.5))
+        self.tsf_beach_evap_factor = max(0.0, min(1.0, float(wt.get("tsf_beach_evap_factor", 0.25))))
+        self.tsf_full_pool_depth_m = max(0.2, float(wt.get("tsf_full_pool_depth_m", 1.6)))
         self.tsf_seepage_m3_day = float(wt.get("tsf_seepage_m3_day", 30.0))
         self.pit_inflow_m3_day_per_m = float(wt.get("pit_inflow_m3_day_per_m", 25.0))
         self.dewatering_capacity_m3_day = float(wt.get("dewatering_capacity_m3_day", 2000.0))
@@ -941,7 +943,11 @@ class MineSim:
             tsf.flux["rain_in_m3"] += rain
             self.water.rainfall_m3 += rain
 
-            evap = min(tsf.pond_volume_m3, evap_m * tsf.area_m2)
+            eff_evap_area = tsf.effective_evap_area_m2(
+                self.tsf_beach_evap_factor,
+                self.tsf_full_pool_depth_m,
+            )
+            evap = min(tsf.pond_volume_m3, evap_m * eff_evap_area)
             tsf.pond_volume_m3 -= evap
             tsf.flux["evap_out_m3"] += evap
             self.water.evaporation_m3 += evap

@@ -366,6 +366,26 @@ class TailingsFacility:
         avail_h = max(0.0, self.crest_elevation_m - self.min_freeboard_m - self.beach_elevation_m)
         return avail_h * self.area_m2
 
+    def wet_pool_fraction(self, full_pool_depth_m: float = 1.6) -> float:
+        """Fraction of TSF basin covered by open supernatant pool (0..1, conical area-volume scaling)."""
+        if self.pond_volume_m3 <= EPS or self.area_m2 <= EPS:
+            return 0.0
+        full_vol = max(1.0, self.area_m2 * max(0.2, float(full_pool_depth_m)))
+        v_frac = max(0.0, min(1.0, self.pond_volume_m3 / full_vol))
+        return min(1.0, v_frac ** 0.5)
+
+    def effective_evap_area_m2(
+        self,
+        beach_evap_factor: float = 0.25,
+        full_pool_depth_m: float = 1.6,
+    ) -> float:
+        """Effective pan-evaporation area: 100% over wet supernatant pool + beach_evap_factor over exposed moist beach."""
+        if self.pond_volume_m3 <= EPS or self.area_m2 <= EPS:
+            return 0.0
+        wet = self.wet_pool_fraction(full_pool_depth_m)
+        bf = max(0.0, min(1.0, float(beach_evap_factor)))
+        return self.area_m2 * (wet + (1.0 - wet) * bf)
+
     def deposit_solids(self, solids_t: float, dry_density_t_m3: float) -> float:
         """Deposit ``solids_t`` of settled tailings, raising the TSF beach cells uniformly."""
         s = max(0.0, float(solids_t))
@@ -394,6 +414,7 @@ class TailingsFacility:
             "pond_volume_m3": round(self.pond_volume_m3, 1),
             "pond_depth_m": round(self.pond_depth_m, 2),
             "pond_elevation_m": round(self.pond_elevation_m, 2),
+            "wet_pool_pct": round(self.wet_pool_fraction() * 100.0, 1),
             "freeboard_m": round(self.freeboard_m, 2),
             "target_freeboard_m": None if self.target_freeboard_m is None else round(self.target_freeboard_m, 2),
             "setpoint_status": self.setpoint_status,

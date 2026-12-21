@@ -15,6 +15,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V7** | Closure: rehab areas, topsoil salvage/re-spread conservation, closure bond & end state | `tests/verify/test_v7_closure.py` | ✅ PASS (2/2) |
 | **V8** | Unbroken Full Lifecycle & Browser HUD E2E: V1→V7 single-run + live HUD reconciliation | `tests/verify/test_v8_full_lifecycle_trace.py` + `scripts/test_v1_v7_browser_e2e.mjs` | ✅ PASS |
 | **V9** | TSF Robustness: independent reference model, 20+ yr multi-raise run, dt convergence, storm/drought & random stress | `tests/verify/test_v9_tsf_robustness.py` + `tsf_reference_model.py` | ✅ PASS (5/5) |
+| **V10** | Site Water Network & Physical TSF Evaporation: wet-pool vs. moist-beach evap, 5-yr multi-pond/pipe/channel/setpoint & PAF/ARD stoichiometry | `tests/verify/test_v10_site_water_network_robustness.py` | ✅ PASS (3/3) |
 | **V8** | Unbroken Greenfield-to-Closure Lifecycle & Browser HUD Reconciliation (V1–V7 live in Chromium) | `tests/verify/test_v8_full_lifecycle_trace.py` + `scripts/test_v1_v7_browser_e2e.mjs` | ✅ PASS (1/1 + E2E) |
 
 ---
@@ -138,4 +139,16 @@ Every mine-building stage is verified against strict conservation invariants, in
 
 - **Instrumentation added in V9:** Added per-TSF cumulative `tsf.flux` ledger in `mine/water.py` & `mine/haulage.py` (persisted in `mine/save.py`) tracking every inflow/outflow (`slurry_water_in`, `rain_in`, `runoff_in`, `dewater_in`, `transfer_in`, `entrained_out`, `evap_out`, `seepage_out`, `reclaim_out`, `transfer_out`, `overflow_out`, `discharge_out`) so any external auditor or reference model can reconcile TSF storage independently.
 - **Physical realism note for future refinement:** Evaporation currently applies across the full TSF footprint area (clamped by available pond volume so pond never goes negative); for detailed arid-climate pond-area modelling in a future civil-engineering pass, scaling evaporation by wet supernatant pool area vs. moist beach evaporation coefficient would be a natural upgrade.
+
+---
+
+## Stage V10 — Physical TSF Wet-Pool Evaporation & Site-Wide Water Network Robustness (`tests/verify/test_v10_site_water_network_robustness.py`)
+
+**Upgrade Implemented (`mine/water.py`, `mine/haulage.py`, `pitcraft.toml`, `ASSUMPTIONS.md`):** Upgraded TSF evaporation from naive full-basin pan rate to physically grounded **wet supernatant pool (`1.0×`) + exposed moist tailings beach (`tsf_beach_evap_factor = 0.25×`)** using conical area-volume scaling (`A_wet = A * sqrt(V / (A * 1.6 m))`, `0 m²` when dry).
+
+| Check | Scenario / Stress | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Wet-pool vs. moist-beach TSF evaporation law | `100 × 80 m` TSF (`0%`, `25%`, `100%` ref vol; `10 mm/d` pan) | Dry `0.0 m³`; `25%` vol → `5,000 m²` eff area → `50.0 m³/d` (vs naive `80.0 m³`); full → `8,000 m²` | Exact match (`50.000000 m³`) | `< 1e-6 m³` | ✅ PASS |
+| 5-year (1,830-day) full interconnected site water network | `copper_flotation` + Evap Pond + Water Pipe + Contact Pond `2.0 m` setpoint + Diversion Channel + 120 mm storm + Arid drought + TSF raises | Zero-discharge (`0.0 m³` river), zero negative ponds/NaN, site water & TSF flux vs `ReferenceTSFState` closed every 30 d | All 61 steps closed & matched reference | `< 1e-3 m³`, `< 1e-4 m` | ✅ PASS |
+| Diversion channel 50% runoff cut & PAF/ARD lime stoichiometry | `8,000 m²` pad (`72.0 m³` gross runoff); `2 kt` unseg + `10 kt` seg PAF × `5 d` | `36.0 m³` diverted + `36.0 m³` runoff; `60.0 kg` acid neutralized by `44.4 kg` hydrated lime | `36.0 m³`, `60.0 kg`, `44.4 kg` | `< 1e-3` | ✅ PASS |
 | Live Chromium V1–V7 HUD-vs-engine reconciliation & GPU budget | Headless Chromium (`1280×800`, SwiftShader) | Clock, cash, dug, P80, ticker & `100% dumps` rehab match `/api/state`; `0` NaN/console/CSP errors; `jsUpdateMsP95 <= 5.0 ms` | Reconciled across all stages; `jsUpdateMsP95=1.0ms`, `geometries=66`, `0` errors | `0` errors | ✅ PASS |

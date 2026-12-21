@@ -167,6 +167,8 @@ Keep the two in step.
 |---|---|---|
 | water.rainfall_mm_day | 2.5 mm/day | Constant average daily precipitation (~912 mm/yr) onto pits and TSF. |
 | water.evaporation_mm_day | 4.5 mm/day | Constant average daily open-water evaporation (~1,642 mm/yr). |
+| water.tsf_beach_evap_factor | 0.25 | Moist tailings beach evaporation factor relative to pan rate (`1.0×` over open supernatant pool, `0.25×` over exposed moist beach). |
+| water.tsf_full_pool_depth_m | 1.6 m | Reference mean supernatant pond depth at which the wet decant pool spans 100% of the TSF basin footprint (`A_wet = A * sqrt(V / V_full)`). |
 | water.tsf_seepage_m3_day | 30 m³/day | Basal liner seepage loss when the TSF pond holds water. |
 | water.pit_inflow_m3_day_per_m | 25 m³/day/m | Groundwater seepage into excavated pits per metre of depth below original ground. |
 | water.dewatering_capacity_m3_day | 2,000 m³/day | Pit sump dewatering pump capacity (pumps to TSF if built, else treated river discharge). |
