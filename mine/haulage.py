@@ -273,6 +273,7 @@ class MineSim:
         self._dump_bay_resources: dict[int, simpy.Resource] = {}
         self.dump_queue_s: float = 0.0
         self.active_scenario: str = ""
+        self.active_mission_id: str | None = None
         self.expansion_actions_count: int = 0
         # Phase 13C: Progressive rehabilitation, closure bonding & shift availability
         cl_cfg = cfg.get("closure", {})
@@ -3950,6 +3951,7 @@ class MineSim:
             "cashflow_history": list(self.cashflow_history),
             "feedback_alerts": self.feedback_alerts(),
             "active_scenario": self.active_scenario,
+            "active_mission_id": self.active_mission_id,
             "expansion_actions_count": int(self.expansion_actions_count),
             "dump_queue_min_per_load": round((self.dump_queue_s / max(1, self.loads_dumped)) / 60.0, 2) if self.loads_dumped > 0 else 0.0,
             "iron_revenue_penalty_usd": round(sum(p.iron_revenue_penalty_usd for p in self.mine_layout.plants.values()), 2),

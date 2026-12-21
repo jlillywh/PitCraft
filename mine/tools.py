@@ -3911,6 +3911,79 @@ def reroute_water_pipe(
     }
 
 
+def list_campaign_missions(world: World) -> dict:
+    """Phase 15: List all 4 student campaign missions with unlock status, goals, and best star scores."""
+    from .missions import list_missions_status
+    with world.lock:
+        active_id = getattr(world.sim, "active_mission_id", None)
+    missions = list_missions_status(active_mission_id=active_id)
+    summary = "; ".join(
+        f"M{m['number']} {m['title']} ({'ACTIVE' if m['active'] else ('UNLOCKED' if m['unlocked'] else 'LOCKED')}, {m['best_stars']}/3*)"
+        for m in missions
+    )
+    return {"ok": True, "missions": missions, "active_mission_id": active_id, "message": f"Campaign Missions: {summary}"}
+
+
+def start_campaign_mission(world: World, mission_id: str, force_unlock: bool = False) -> dict:
+    """Phase 15: Launch a student campaign mission with its seeded geology, climate, budget, and Blueprint Mode."""
+    from .geology import DEPOSIT_PRESETS, decode_seed_code
+    from .missions import MISSIONS_BY_ID, load_campaign_progress
+
+    mid = str(mission_id or "").strip().lower()
+    m = MISSIONS_BY_ID.get(mid)
+    if m is None:
+        return {"ok": False, "message": f"Unknown mission {mission_id!r}. Choose from: {', '.join(MISSIONS_BY_ID)}"}
+    prog = load_campaign_progress()
+    if not force_unlock and mid not in set(prog.get("unlocked") or []):
+        return {"ok": False, "message": f"Mission {m.number} ({m.title}) is locked. Complete the previous mission first!"}
+
+    parsed = decode_seed_code(m.seed_code)
+    preset = DEPOSIT_PRESETS[parsed["deposit"]]
+    world.reset({
+        "scenario": {"start": "bare"},
+        "geology": {
+            "deposit": parsed["deposit"],
+            "difficulty": parsed["difficulty"],
+            "seed": parsed["seed"],
+            "cutoff_grade_gt": float(preset["default_cutoff"]),
+        },
+        "plant": {"route": str(preset["default_route"])},
+        "economics": {"investor_budget_usd": float(m.budget_usd)},
+    })
+    with world.lock:
+        world.sim.set_climate_profile(m.climate_profile)
+        world.sim.zero_discharge = True
+        world.sim.blueprint.mode = bool(m.blueprint_start)
+        world.sim.active_mission_id = m.id
+        world.sim.active_scenario = f"mission:{m.id}"
+        world.sim.record_cashflow_point(force=True)
+    return {
+        "ok": True,
+        "reset": True,
+        "mission_id": m.id,
+        "number": m.number,
+        "title": m.title,
+        "seed_code": m.seed_code,
+        "primary_goal": m.primary_goal_text,
+        "student_tip": m.student_tip,
+        "message": (
+            f"Started Mission {m.number}: {m.title} ({m.seed_code}, {m.climate_profile}, "
+            f"Budget ${m.budget_usd / 1e6:.0f}M, 2D Blueprint Mode ON). Goal: {m.primary_goal_text}"
+        ),
+    }
+
+
+def evaluate_campaign_mission(world: World) -> dict:
+    """Phase 15: Score the active campaign mission (3-star Cost/Time/Safety rubric) and unlock next mission on completion."""
+    from .missions import evaluate_mission
+    with world.lock:
+        mid = getattr(world.sim, "active_mission_id", None)
+        if not mid:
+            return {"ok": False, "message": "No active campaign mission. Start one with start_campaign_mission."}
+        st = world.sim.stats()
+    return evaluate_mission(mid, st, persist=True)
+
+
 def set_geology_seed(
     world: World,
     seed: int | None = None,
@@ -4165,6 +4238,9 @@ TOOLS: dict[str, Callable] = {
     "reroute_haul_road": reroute_haul_road,
     "reroute_water_pipe": reroute_water_pipe,
     "set_geology_seed": set_geology_seed,
+    "list_campaign_missions": list_campaign_missions,
+    "start_campaign_mission": start_campaign_mission,
+    "evaluate_campaign_mission": evaluate_campaign_mission,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -5209,6 +5285,31 @@ TOOL_SPECS: list[dict] = [
             },
             "required": [],
         },
+    },
+    {
+        "name": "list_campaign_missions",
+        "description": "List all student campaign missions with goals, 3-star criteria, unlock state, and best star scores.",
+        "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "start_campaign_mission",
+        "description": "Start a student campaign mission on top of Blueprint Mode and seeded procedural geology.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "mission_id": {
+                    "type": "string",
+                    "enum": ["first_gold_pour", "wet_season_zero_discharge", "fleet_throughput_challenge", "positive_npv_closure"],
+                },
+                "force_unlock": {"type": "boolean"},
+            },
+            "required": ["mission_id"],
+        },
+    },
+    {
+        "name": "evaluate_campaign_mission",
+        "description": "Evaluate live progress and 3-star Cost/Time/Safety scoring for the active campaign mission.",
+        "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
         "name": "engineering_tutor",

@@ -352,6 +352,9 @@ def test_tool_specs_match_callable_tools():
         "reroute_haul_road",
         "reroute_water_pipe",
         "set_geology_seed",
+        "list_campaign_missions",
+        "start_campaign_mission",
+        "evaluate_campaign_mission",
         "engineering_tutor",
         "message_developer",
     }
