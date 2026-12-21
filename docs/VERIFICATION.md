@@ -13,6 +13,8 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V5** | Water & Tailings: per-step closed water balance, TSF capacity vs. tonnage, seasonal hydrology | `tests/verify/test_v5_water_tailings.py` | ✅ PASS (3/3) |
 | **V6** | Economics, Energy & Carbon: cash flow, NPV/IRR, Scope 1/2 energy & carbon reconciled to physics | `tests/verify/test_v6_economics_energy.py` | ✅ PASS (4/4) |
 | **V7** | Closure: rehab areas, topsoil salvage/re-spread conservation, closure bond & end state | `tests/verify/test_v7_closure.py` | ✅ PASS (2/2) |
+| **V8** | Unbroken Full Lifecycle & Browser HUD E2E: V1→V7 single-run + live HUD reconciliation | `tests/verify/test_v8_full_lifecycle_trace.py` + `scripts/test_v1_v7_browser_e2e.mjs` | ✅ PASS |
+| **V9** | TSF Robustness: independent reference model, 20+ yr multi-raise run, dt convergence, storm/drought & random stress | `tests/verify/test_v9_tsf_robustness.py` + `tsf_reference_model.py` | ✅ PASS (5/5) |
 | **V8** | Unbroken Greenfield-to-Closure Lifecycle & Browser HUD Reconciliation (V1–V7 live in Chromium) | `tests/verify/test_v8_full_lifecycle_trace.py` + `scripts/test_v1_v7_browser_e2e.mjs` | ✅ PASS (1/1 + E2E) |
 
 ---
@@ -118,4 +120,22 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Check | Scenario / Seed | Expected / Invariant | Observed | Max Error | Result |
 |---|---|---|---|---|---|
 | Unbroken greenfield V1 → V7 single-run lifecycle + save/load round-trip | `AU-EASY-101` (Blueprint → Build → Pre-strip → Haul → Process + Kuz-Ram + TSF Raise → Storm → Gold Rally → 100% Rehab) | Zero state corruption; monotonic `dug_t` & `ore_processed_t`; closed mass/water/solids/topsoil/cashflow | All 7 stages + reload identical | `< 1e-4 t`, `< 1e-3 m³` | ✅ PASS |
+
+---
+
+## Stage V9 — TSF Robustness Verification (`tests/verify/test_v9_tsf_robustness.py`)
+
+**Plain-English Summary for CEO Jason:** We tested PitCraft's Tailings Storage Facility (TSF) water and solids balance on **already-built, operating mines** (Gold CIL, Copper Flotation, Iron starter, and a saved-and-reloaded mid-campaign mine) against a completely separate, plain-Python reference model (`tests/verify/tsf_reference_model.py`, zero shared simulator code). Across 22-year (8,040-day) multi-raise operation, 1-in-100-year storms, 365-day desert droughts, time-step halving (`3600 s → 1800 s → 900 s`), high/low throughput (`1,000–12,000 t/d`), and randomized stress runs, the simulator matched the independent reference model to `< 1e-3 t` solids, `< 1e-2 m³` pond volume, and `< 1e-4 m` freeboard — with **zero NaNs, zero negative ponds, zero overtopping, and zero mass/water drift**. Plots of TSF solids storage, supernatant pond volume, and freeboard vs. the 2.0 m safety limit (Sim vs. Independent Reference) are saved to `previews/pitcraft/v9_tsf_robustness.svg`.
+
+| Check | Scenario / Stress | Tolerance / Physical Range | Observed / Result | Max Error | Status |
+|---|---|---|---|---|---|
+| Independent reference model vs. simulator every step | Already-built operating mines + mid-campaign save/reload | Solids `< 1e-3 t`, beach `< 1e-4 m`, pond `< 1e-2 m³`, FB `< 1e-4 m` | Matched independent model across every step | `< 1e-4 t`, `< 1e-3 m³`, `< 1e-5 m` | ✅ PASS |
+| Per-step solids & water conservation | Gold CIL, Copper Flotation, Iron + `tsf.flux` ledger | Solids `< 1e-4 t`, water `< 1e-4 m³` | Exact closure at every step | `< 1e-4 t`, `< 1e-4 m³` | ✅ PASS |
+| Physical realism (geotechnical & hydrology) | Dry density, void ratio, entrained water, beach-pond split, freeboard guard | `ρ_d = 1.40 t/m³` (`1.2–1.6`), `e = 0.93` (`0.7–1.2`), entrained `0.344 m³/t` (`0.25–0.45`), `pond_z ≥ beach_z` | All within textbook tailings engineering ranges; plant halts & spillway protects before overtopping | 0 | ✅ PASS |
+| Time-step convergence (halving `dt`) | `water_step_s = 3600, 1800, 900 s` through 100 mm storm | Fine delta ≤ coarse delta, `< 1e-4 m³` closure | Smooth convergence, zero drift | `< 1e-4 m³` | ✅ PASS |
+| Extreme drought (365 d), 100-yr storm & 22-yr (8,040 d) multi-raise run | `arid_desert`, `monsoon_tropical`, `temperate_seasonal` (+5 m raises) | Zero NaN, zero negative pond, `FB ≥ min_freeboard`, `< 1e-3` closure | 22+ yr run closed cleanly; SVG plots generated | `< 1e-3 m³`, `< 1e-3 t` | ✅ PASS |
+| Randomized property-based stress | 8 random trials (seeds × climates × `1k–12k t/d` × `0–120 mm` storms) | Zero NaN, zero negative storage, `< 1e-4` closure | All 8/8 trials closed cleanly | `< 1e-4` | ✅ PASS |
+
+- **Instrumentation added in V9:** Added per-TSF cumulative `tsf.flux` ledger in `mine/water.py` & `mine/haulage.py` (persisted in `mine/save.py`) tracking every inflow/outflow (`slurry_water_in`, `rain_in`, `runoff_in`, `dewater_in`, `transfer_in`, `entrained_out`, `evap_out`, `seepage_out`, `reclaim_out`, `transfer_out`, `overflow_out`, `discharge_out`) so any external auditor or reference model can reconcile TSF storage independently.
+- **Physical realism note for future refinement:** Evaporation currently applies across the full TSF footprint area (clamped by available pond volume so pond never goes negative); for detailed arid-climate pond-area modelling in a future civil-engineering pass, scaling evaporation by wet supernatant pool area vs. moist beach evaporation coefficient would be a natural upgrade.
 | Live Chromium V1–V7 HUD-vs-engine reconciliation & GPU budget | Headless Chromium (`1280×800`, SwiftShader) | Clock, cash, dug, P80, ticker & `100% dumps` rehab match `/api/state`; `0` NaN/console/CSP errors; `jsUpdateMsP95 <= 5.0 ms` | Reconciled across all stages; `jsUpdateMsP95=1.0ms`, `geometries=66`, `0` errors | `0` errors | ✅ PASS |

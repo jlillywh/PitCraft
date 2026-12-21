@@ -273,6 +273,21 @@ class TailingsFacility:
         self.solids_t = 0.0
         self.beach_volume_m3 = 0.0
         self.pond_volume_m3 = 0.0
+        # Stage V9: Per-TSF cumulative flux ledger for independent reference-model verification
+        self.flux: dict[str, float] = {
+            "slurry_water_in_m3": 0.0,
+            "rain_in_m3": 0.0,
+            "runoff_in_m3": 0.0,
+            "dewater_in_m3": 0.0,
+            "transfer_in_m3": 0.0,
+            "entrained_out_m3": 0.0,
+            "evap_out_m3": 0.0,
+            "seepage_out_m3": 0.0,
+            "reclaim_out_m3": 0.0,
+            "transfer_out_m3": 0.0,
+            "overflow_out_m3": 0.0,
+            "discharge_out_m3": 0.0,
+        }
         # Phase 11.1: Active operator freeboard setpoint & Phase 11.3 staged embankment raises
         self.target_freeboard_m: float | None = None
         self.setpoint_status: str = "none"  # "none" | "holding" | "pumping" | "blocked"

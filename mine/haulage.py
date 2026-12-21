@@ -761,6 +761,7 @@ class MineSim:
         reclaim_cap = self.reclaim_pump_m3_day * dt_days if dt_days > 0 else slurry_water_m3
         reclaim = min(slurry_water_m3, tsf.pond_volume_m3, reclaim_cap)
         tsf.pond_volume_m3 -= reclaim
+        tsf.flux["reclaim_out_m3"] += reclaim
         self.water.reclaim_m3 += reclaim
 
         # Also reclaim captured contact/sediment pond water before drawing fresh make-up water
@@ -785,6 +786,8 @@ class MineSim:
         entrained = min(slurry_water_m3, beach_vol * porosity)
         supernatant = slurry_water_m3 - entrained
         self.water.entrained_m3 += entrained
+        tsf.flux["slurry_water_in_m3"] += slurry_water_m3
+        tsf.flux["entrained_out_m3"] += entrained
         tsf.pond_volume_m3 += supernatant
         if dt_days > EPS:
             self.last_water_rates["slurry_m3_day"] = round(slurry_water_m3 / dt_days, 1)
@@ -835,6 +838,7 @@ class MineSim:
             self.mine_layout.water_ponds[sid_i].volume_m3 -= moved
         elif sk == "tsf" and sid_i in self.mine_layout.tsfs:
             self.mine_layout.tsfs[sid_i].pond_volume_m3 -= moved
+            self.mine_layout.tsfs[sid_i].flux["transfer_out_m3"] += moved
         else:
             return 0.0
 
@@ -846,6 +850,9 @@ class MineSim:
             self.mine_layout.tsfs[did_i].pond_volume_m3 += moved
             if sk == "pit":
                 self.water.dewater_to_tsf_m3 += moved
+                self.mine_layout.tsfs[did_i].flux["dewater_in_m3"] += moved
+            else:
+                self.mine_layout.tsfs[did_i].flux["transfer_in_m3"] += moved
         return moved
 
     def _deposit_to_pond_or_pit(
@@ -877,6 +884,7 @@ class MineSim:
                 take = min(rem, spare)
                 if take > EPS:
                     tsf.pond_volume_m3 += take
+                    tsf.flux["transfer_in_m3"] += take
                     rem -= take
                 if rem <= EPS:
                     return 0.0
@@ -930,14 +938,17 @@ class MineSim:
         for _, tsf in sorted(self.mine_layout.tsfs.items()):
             rain = rain_m * tsf.area_m2
             tsf.pond_volume_m3 += rain
+            tsf.flux["rain_in_m3"] += rain
             self.water.rainfall_m3 += rain
 
             evap = min(tsf.pond_volume_m3, evap_m * tsf.area_m2)
             tsf.pond_volume_m3 -= evap
+            tsf.flux["evap_out_m3"] += evap
             self.water.evaporation_m3 += evap
 
             seep = min(tsf.pond_volume_m3, self.tsf_seepage_m3_day * dt_days)
             tsf.pond_volume_m3 -= seep
+            tsf.flux["seepage_out_m3"] += seep
             self.water.seepage_m3 += seep
 
         # 2. Direct rainfall, evaporation & seepage on Water Management Ponds
@@ -1012,6 +1023,7 @@ class MineSim:
                                 self.mine_layout.water_ponds[did_i].volume_m3 += flow
                             elif dk == "tsf" and did_i in self.mine_layout.tsfs:
                                 self.mine_layout.tsfs[did_i].pond_volume_m3 += flow
+                                self.mine_layout.tsfs[did_i].flux["runoff_in_m3"] += flow
                             else:
                                 self.water.pit_water_m3 += flow
                             self.water.channel_flow_m3 += flow
@@ -1126,6 +1138,7 @@ class MineSim:
                     dis = min(excess, cap_m3)
                     if dis > EPS:
                         tsf.pond_volume_m3 -= dis
+                        tsf.flux["discharge_out_m3"] += dis
                         self.water.river_discharge_m3 += dis
                         moved_out += dis
                         excess -= dis
@@ -1178,6 +1191,7 @@ class MineSim:
                         if take > EPS:
                             self.water.pit_water_m3 -= take
                             tsf.pond_volume_m3 += take
+                            tsf.flux["dewater_in_m3"] += take
                             self.water.dewater_to_tsf_m3 += take
                             rem -= take
                     elif not self.zero_discharge:
@@ -1206,12 +1220,14 @@ class MineSim:
             if excess > EPS:
                 tsf.pond_volume_m3 -= excess
                 if self.zero_discharge:
+                    tsf.flux["overflow_out_m3"] += excess
                     self._deposit_to_pond_or_pit(
                         excess,
                         preferred_kinds=("evap_pond", "contact_pond", "sediment_pond"),
                         allow_tsf=False,
                     )
                 else:
+                    tsf.flux["discharge_out_m3"] += excess
                     self.water.river_discharge_m3 += excess
 
         # 9. Acid Rock Drainage (ARD) generation from exposed PAF waste & lime neutralization

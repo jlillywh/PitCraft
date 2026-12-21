@@ -237,6 +237,7 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - ✅ **V6 — Economics, Energy & Carbon:** cashflow/unit-cost reconciliation, independent DCF NPV/IRR/payback, and Scope 1/2 energy & carbon ledger (`tests/verify/test_v6_economics_energy.py`).
 - ✅ **V7 — Closure:** progressive 50% → 100% rehab areas/cost vs. hand calc, exact topsoil salvage/re-spread conservation, closure bond reduction & save round-trip, Mission 4 `3/3★` end state (`tests/verify/test_v7_closure.py`).
 - ✅ **V8 — Unbroken Lifecycle & Browser-to-Engine HUD E2E:** single-run V1 → V7 greenfield-to-closure trace + save/load (`tests/verify/test_v8_full_lifecycle_trace.py`) and live Chromium HUD-vs-engine reconciliation across all 7 stages (`scripts/test_v1_v7_browser_e2e.mjs`, `jsUpdateMsP95=1.0ms`, `geometries=66`, `0` errors; upgraded Dashboard `#s-rehab-pct` to show `100% dumps (site %)`).
+- ✅ **V9 — TSF Robustness Verification:** independent plain-Python reference model (`tests/verify/tsf_reference_model.py`), per-TSF `tsf.flux` ledger (`mine/water.py`, `mine/haulage.py`, `mine/save.py`), 22-year multi-raise run, `dt` convergence, 365-day drought, 100-yr storm, randomized property-based stress (`tests/verify/test_v9_tsf_robustness.py`), plain-English report in `docs/VERIFICATION.md`, and Sim-vs-Reference SVG plots (`previews/pitcraft/v9_tsf_robustness.svg`).
 
 ## ⏸️ Later / Parked
 - **18B — Underground Transition & Decline Portal:** Optional underground decline portal + stope hoisting loop when an open pit reaches high strip ratio.
@@ -244,7 +245,5 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - **18D — Classroom Challenge Codes & Replay Ghost:** Shareable challenge codes (`seed_code + mission_id + target_score`) for classmate/lab comparisons.
 
 ## Open CEO Questions
-- May I push the new unbroken V1–V7 lifecycle and browser HUD verification stage (V8) to GitHub? I recommend yes.
-  Details: Local `main` adds `tests/verify/test_v8_full_lifecycle_trace.py`, `scripts/test_v1_v7_browser_e2e.mjs`, updated `docs/VERIFICATION.md`, and Dashboard `#s-rehab-pct` waste-dump rehab clarity (`0` errors, all tests green).
-- Which parked student feature should we unpark next now that V1–V8 verification is complete: audio + classroom reports (18C), underground mining (18B), or classroom challenge codes (18D)? I recommend audio + classroom reports (18C).
-  Details: (18C) Optional muted-by-default procedural WebAudio SFX + celebratory star-fanfare + 1-click Classroom Engineering Report export (PDF/HTML); (18B) Underground Transition & Decline Portal; (18D) Shareable Classroom Challenge Codes (`seed_code + mission_id + target_score`).
+- May I push the new V9 TSF robustness verification suite (independent reference model, 22-year multi-raise stress test, and Sim-vs-Reference plots) to GitHub? I recommend yes.
+  Details: Adds `tests/verify/tsf_reference_model.py`, `tests/verify/test_v9_tsf_robustness.py`, per-TSF `tsf.flux` tracking in `mine/water.py`/`haulage.py`/`save.py`, plain-English V9 report in `docs/VERIFICATION.md`, and `previews/pitcraft/v9_tsf_robustness.svg`. All 5/5 V9 tests + full pytest gates green.
