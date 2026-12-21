@@ -11,8 +11,8 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V3** | Mining & Haulage: dug = hauled = delivered, grade-limited DEM cycle times, dispatch KPIs | `tests/verify/test_v3_haulage.py` | ✅ PASS (5/5) |
 | **V4** | Processing: recovery, metal & stockpile balances, throughput limits, Kuz-Ram fragmentation | `tests/verify/test_v4_processing.py` | ✅ PASS (5/5) |
 | **V5** | Water & Tailings: per-step closed water balance, TSF capacity vs. tonnage, seasonal hydrology | `tests/verify/test_v5_water_tailings.py` | ✅ PASS (3/3) |
-| **V6** | Economics, Energy & Carbon: cash flow, NPV/IRR, Scope 1/2 energy & carbon reconciled to physics | `tests/verify/test_v6_economics_energy.py` | 🔜 Next |
-| **V7** | Closure: rehab areas, topsoil salvage/re-spread conservation, closure bond & end state | `tests/verify/test_v7_closure.py` | ⬜ Pending |
+| **V6** | Economics, Energy & Carbon: cash flow, NPV/IRR, Scope 1/2 energy & carbon reconciled to physics | `tests/verify/test_v6_economics_energy.py` | ✅ PASS (4/4) |
+| **V7** | Closure: rehab areas, topsoil salvage/re-spread conservation, closure bond & end state | `tests/verify/test_v7_closure.py` | 🔜 Next |
 
 ---
 
@@ -80,3 +80,13 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Tailings solids conservation & non-negative storage/freeboard | `copper_flotation` (`monsoon_tropical`) | `solids_err == 0.0 t`, `tsf.solids_t == sim.tailings_solids_t`, storage ≥ 0 | Exact match | `< 1e-4 t` | ✅ PASS |
 | TSF beach rise, pond depth, freeboard & remaining pond capacity vs. hand calc | `100 × 80 m`, `14,000 t @ 1.40 t/m³`, `4,000 m³` pond | Beach `+1.25 m`, pond `+0.50 m`, FB `13.25 m`, max pond `94,000 m³` | `1.25 m`, `0.50 m`, `13.25 m`, `94,000 m³` | `< 1e-6 m` | ✅ PASS |
 | Triangular 100-yr storm hyetograph integral & Arid/Temperate seasonal closure | `dt = 300, 1800, 3600 s`; `arid_desert`, `temperate_seasonal` | Exact `120.0 mm` depth; `< 1e-4 m³` closure | `120.000000000 mm`, `0.0 m³` | `< 1e-9 mm` | ✅ PASS |
+
+---
+
+## Stage V6 — Economics, Energy & Carbon Verification (`tests/verify/test_v6_economics_energy.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Revenue, mining, haul, blast, G&A & cash balance vs. physical quantities | `gold_heap_leach`, `copper_flotation` (48 h) | `budget + rev - opex - capex == cash_balance` | Exact reconciliation across all 8 steps | `< $0.10` | ✅ PASS |
+| Independent 1-yr DCF NPV (@8%), IRR & payback vs. hand calc | `$10M` CAPEX, `$50k/d`, `$100k` bond | `NPV +$6,805,556`, `IRR 81.5%`, `Payback 200.0 d` | Matches hand DCF | `< $50` / `< 0.2%` | ✅ PASS |
+| Scope 1 (diesel + ANFO) & Scope 2 (plant kWh) CO₂e ledger vs. hand calc | `100 kt` dug, `50k tkm @ 5%`, `25 t` ANFO, `40 kt` CIL | `diesel = 20,700 L`, `kWh = 1,040 MWh`, exact Scope 1 + 2 | Exact match | `< 0.05 t CO₂e` | ✅ PASS |

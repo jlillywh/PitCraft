@@ -234,8 +234,8 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - ✅ **V3 — Mining & Haulage:** tonnes mined = hauled = delivered, pit bank-volume conservation, grade-limited DEM cycle times vs. hand calc, dispatch KPIs (`tests/verify/test_v3_haulage.py`).
 - ✅ **V4 — Processing:** metal/stockpile conservation, hand-calc recovery & throughput cap, Kuz-Ram fragmentation coupled to live mill rate (`tests/verify/test_v4_processing.py`; fixed missing Kuz-Ram throughput coupling in `mine/haulage.py`).
 - ✅ **V5 — Water & Tailings:** per-step closed water & tailings solids balance through 100-yr storm, TSF beach/freeboard hand-calc, seasonal hydrology (`tests/verify/test_v5_water_tailings.py`).
-- 🔄 **V6 — Economics, Energy & Carbon:** cash flow, NPV/IRR, and Scope 1/2 energy & carbon ledger reconciled against physical quantities.
-- ⬜ **V7 — Closure:** rehab areas, topsoil salvage/re-spread conservation, closure bond & end state.
+- ✅ **V6 — Economics, Energy & Carbon:** cashflow/unit-cost reconciliation, independent DCF NPV/IRR/payback, and Scope 1/2 energy & carbon ledger (`tests/verify/test_v6_economics_energy.py`).
+- 🔄 **V7 — Closure:** rehab areas, topsoil salvage/re-spread conservation, closure bond & end state.
 
 ## ⏸️ Later / Parked
 - **18B — Underground Transition & Decline Portal:** Optional underground decline portal + stope hoisting loop when an open pit reaches high strip ratio.
