@@ -8,7 +8,8 @@ Runs:
 """
 from __future__ import annotations
 
-import shutil
+import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -32,14 +33,15 @@ def main() -> int:
         return 1
     print("[secrets] Zero .env files tracked in git.")
 
-    # Run pip-audit if available
-    pip_audit = ROOT / ".venv" / "bin" / "pip-audit"
-    exe = str(pip_audit) if pip_audit.exists() else shutil.which("pip-audit")
-    if exe:
-        print(f"[pip-audit] Running {exe} -r requirements.txt ...")
-        r = subprocess.run([exe, "-r", str(req)], cwd=ROOT)
+    # Run pip-audit via the active interpreter (works in any venv or CI without PATH/symlink issues)
+    if importlib.util.find_spec("pip_audit") is not None:
+        print(f"[pip-audit] Running {sys.executable} -m pip_audit -r requirements.txt ...")
+        r = subprocess.run([sys.executable, "-m", "pip_audit", "-r", str(req)], cwd=ROOT)
         return r.returncode
-    print("[pip-audit] Not installed in .venv yet (install with: .venv/bin/pip install pip-audit before staging release).")
+    if os.environ.get("CI"):
+        print("FAIL: pip-audit must be installed in CI.", file=sys.stderr)
+        return 1
+    print("[pip-audit] Not installed locally (install with: .venv/bin/pip install pip-audit before staging release).")
     return 0
 
 

@@ -359,6 +359,9 @@ def test_tool_specs_match_callable_tools():
         "optimize_pit_and_cutoff",
         "set_dispatch_mode",
         "review_blueprint",
+        "trigger_market_event",
+        "respond_market_event",
+        "set_news_events",
         "engineering_tutor",
         "message_developer",
     }

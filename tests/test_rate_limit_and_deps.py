@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import django
@@ -59,7 +60,7 @@ def test_rate_limiting_blocks_flood_with_429_and_retry_after(monkeypatch):
 
 def test_release_security_audit_script_passes():
     r = subprocess.run(
-        [str(ROOT / ".venv" / "bin" / "python"), str(ROOT / "scripts" / "release_security_audit.py")],
+        [sys.executable, str(ROOT / "scripts" / "release_security_audit.py")],
         cwd=ROOT,
         capture_output=True,
         text=True,

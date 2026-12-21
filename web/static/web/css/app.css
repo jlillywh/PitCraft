@@ -1074,7 +1074,7 @@ body.hide-dh-labels .label-ore { display: none !important; }
   box-shadow: 0 16px 38px rgba(0, 0, 0, 0.58);
 }
 .event-hdr-left { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-.event-hdr-left h2 { font-size: 13px; margin: 0; color: var(--text); line-height: 1.25; overflow-wrap: anywhere; }
+.event-hdr-left h2 { font-size: 13px; margin: 0; color: var(--text); line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
 .event-modal .head-btns { flex-shrink: 0; gap: 6px; }
 #btn-event-mute { white-space: nowrap; flex-shrink: 0; }
 .event-body { display: flex; flex-direction: column; gap: 9px; margin-top: 6px; }

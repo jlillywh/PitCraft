@@ -14,6 +14,6 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt pip-audit
       - run: python manage.py check
       - run: python -m pytest -v
