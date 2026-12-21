@@ -5592,10 +5592,18 @@ function formatUsage(usage) {
   return `Tokens: ${fmt(inp)} in / ${fmt(out)} out (${fmt(total)} total)`;
 }
 
+function syncClockFromResponse(r) {
+  if (r && typeof r.sim_time_s === 'number' && Number.isFinite(r.sim_time_s)) {
+    S.simTime = r.sim_time_s;
+    if ($('clock')) $('clock').textContent = clock(r.sim_time_s);
+  }
+}
+
 async function command(text) {
   log(`> ${text}`, 'you');
   try {
     const r = await post('/api/command', { text });
+    syncClockFromResponse(r);
     if (r.reply) log(r.reply);
     if (text.trim().toLowerCase() === 'confirm' && r.ok !== false && SINGLE_BUILD_TOOLS.has(S.tool)) {
       const builtTool = S.tool;
@@ -5623,6 +5631,7 @@ async function command(text) {
 async function callTool(name, args = {}) {
   try {
     const r = await post('/api/tool', { name, args });
+    syncClockFromResponse(r);
     if (r.reply) log(r.reply);
     if (r.reset) await loadFull();
     else await pollNow();
@@ -5639,6 +5648,7 @@ async function say(text) {
   try {
     const r = await post('/api/say', { text });
     thinking.remove();
+    syncClockFromResponse(r);
     const isAgent = r.source === 'agent';
     if (isAgent && Array.isArray(r.tool_calls) && r.tool_calls.length) {
       for (const tc of r.tool_calls) {

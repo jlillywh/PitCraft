@@ -76,7 +76,11 @@ def api_command(request):
     world = get_world()
     before = world.scenario
     reply = run_command(world, text)
-    return JsonResponse({"reply": reply, "reset": world.scenario != before})
+    return JsonResponse({
+        "reply": reply,
+        "reset": world.scenario != before,
+        "sim_time_s": round(float(world.sim.env.now), 2),
+    })
 
 
 @require_POST
@@ -99,6 +103,7 @@ def api_say(request):
                 "reply": res.get("reply", ""),
                 "source": "agent",
                 "reset": world.scenario != before,
+                "sim_time_s": round(float(world.sim.env.now), 2),
                 "tool_calls": res.get("tool_calls", []),
                 "usage": res.get("usage"),
             }
@@ -108,6 +113,7 @@ def api_say(request):
             "reply": reply,
             "source": "command",
             "reset": world.scenario != before,
+            "sim_time_s": round(float(world.sim.env.now), 2),
         }
     )
 
@@ -175,6 +181,7 @@ def api_tool(request):
             "reply": str(res.get("message", "")),
             "result": res,
             "reset": world.scenario != before,
+            "sim_time_s": round(float(world.sim.env.now), 2),
         }
     )
 
