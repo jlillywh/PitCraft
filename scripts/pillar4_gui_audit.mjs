@@ -136,6 +136,9 @@ async function main() {
     await cdp.send('Network.enable');
 
     cdp.on('Runtime.exceptionThrown', (p) => errors.push(`JS Exception: ${p.exceptionDetails?.exception?.description || p.exceptionDetails?.text}`));
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `window.__PITCRAFT_REJECTIONS__ = []; window.addEventListener('unhandledrejection', (e) => { window.__PITCRAFT_REJECTIONS__.push(String(e.reason?.message || e.reason || 'unhandledrejection')); });`,
+    });
     cdp.on('Runtime.consoleAPICalled', (p) => {
       if (p.type === 'error') errors.push(`Console error: ${(p.args || []).map((a) => a.value ?? a.description ?? '').join(' ')}`);
     });

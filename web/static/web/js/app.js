@@ -17,23 +17,33 @@ function csrf() {
   return m ? decodeURIComponent(m[1]) : '';
 }
 async function post(url, body) {
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
-    body: JSON.stringify(body),
-  });
+  let r;
+  try {
+    r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(`Unable to reach PitCraft server (${url}) — verify the server is running and reload.`);
+  }
   if (!r.ok) {
     let detail = '';
     try {
       const txt = await r.text();
       try {
         const j = JSON.parse(txt);
-        detail = j.error || j.reply || j.message || txt;
+        detail = j.error || j.reply || j.message || '';
       } catch {
-        detail = txt;
+        detail = txt && !txt.trim().startsWith('<') ? txt.trim().slice(0, 220) : '';
       }
     } catch {}
-    throw new Error(detail ? `${url}: HTTP ${r.status} — ${detail}` : `${url}: HTTP ${r.status}`);
+    const hint = r.status === 403
+      ? 'Session/CSRF token expired — reload the browser page.'
+      : (r.status >= 500
+        ? 'Internal server error — check the PitCraft server log.'
+        : 'Invalid request — check your inputs or restart PitCraft if updated.');
+    throw new Error(detail ? `${detail} (${url})` : `${hint} (${url}, HTTP ${r.status})`);
   }
   return r.json();
 }
