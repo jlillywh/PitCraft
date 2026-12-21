@@ -255,5 +255,4 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - **18D — Classroom Challenge Codes & Replay Ghost:** Shareable challenge codes (`seed_code + mission_id + target_score`) for classmate/lab comparisons.
 
 ## Open CEO Questions
-- **Push Stage V19 (3D WebGL memory leak fix) to GitHub?** Stage V19 caught and fixed a 10× Three.js GPU geometry leak (`393 → 38` geometries) with all visual, performance, and owner checks green — recommend approving a push to GitHub.
-  - Details: Local commit fixes `web/static/web/js/app.js` (shared `UNIT_BOX_GEO` + `removeGroup(obj, false)` equipment disposal), passes `modeler_audit.mjs` (6/6) + `test_3d_experience_perf.mjs` (`jsUpdateMsP95=0.5ms`, `geometries=38`, `0` errors), and refreshes `previews/pitcraft/{latest.png,demo.webm}`; Phase 18B/18C/18D remain parked.
+- *(None — V19 push approved in batch ca557eed; post-release work continues on `feat/pitcraft-next-after-1221`; Phase 12 & Phase 18B/18C/18D remain deferred/parked.)*
