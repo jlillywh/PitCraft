@@ -5452,8 +5452,10 @@ function updateHud(state) {
   if ($('s-closure-bond')) $('s-closure-bond').textContent = fmtUsd(Number(s.closure_bond_usd ?? 0));
   if ($('s-rehab-pct')) {
     const rp = Number(s.rehab_pct ?? 0);
-    $('s-rehab-pct').textContent = `${rp.toFixed(1)}%`;
-    $('s-rehab-pct').className = rp > 0 ? 'pos' : '';
+    const wr = Number(s.waste_rehab_pct ?? rp);
+    const hasWaste = Number(s.waste_dump_area_m2 ?? 0) > 0;
+    $('s-rehab-pct').textContent = hasWaste ? `${wr.toFixed(0)}% dumps (${rp.toFixed(1)}% site)` : `${rp.toFixed(1)}%`;
+    $('s-rehab-pct').className = (rp > 0 || wr > 0) ? 'pos' : '';
   }
   // Phase 16: Engineering & Sustainability HUD + Engineer View + 3D Optimised Pit Shell
   if ($('s-carbon-rating')) {

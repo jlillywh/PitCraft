@@ -13,6 +13,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V5** | Water & Tailings: per-step closed water balance, TSF capacity vs. tonnage, seasonal hydrology | `tests/verify/test_v5_water_tailings.py` | ✅ PASS (3/3) |
 | **V6** | Economics, Energy & Carbon: cash flow, NPV/IRR, Scope 1/2 energy & carbon reconciled to physics | `tests/verify/test_v6_economics_energy.py` | ✅ PASS (4/4) |
 | **V7** | Closure: rehab areas, topsoil salvage/re-spread conservation, closure bond & end state | `tests/verify/test_v7_closure.py` | ✅ PASS (2/2) |
+| **V8** | Unbroken Greenfield-to-Closure Lifecycle & Browser HUD Reconciliation (V1–V7 live in Chromium) | `tests/verify/test_v8_full_lifecycle_trace.py` + `scripts/test_v1_v7_browser_e2e.mjs` | ✅ PASS (1/1 + E2E) |
 
 ---
 
@@ -108,3 +109,13 @@ Every mine-building stage is verified against strict conservation invariants, in
 1. **V1 (`mine/construction.py`):** Removed duplicate `BlueprintPlan.building_and_early_works_capex_spent_usd()` method definition.
 2. **V2 (`mine/tools.py`):** Added missing `dump_lift` / `dump_capacity` branch to `preview_modification()` and `draft_blueprint_expansion()`, which previously rejected every Blueprint dump-lift expansion.
 3. **V4 (`mine/haulage.py`):** Coupled normalized Cunningham Kuz-Ram blast fragmentation multiplier (`compute_kuz_ram(self.powder_factor)["mill_throughput_mult"]`, `1.00×` at baseline `0.25 kg/t`) into `MineSim._advance_plant()` so powder factor genuinely governs live mill throughput.
+4. **V8 (`web/static/web/js/app.js`):** Upgraded Dashboard `#s-rehab-pct` to display waste-dump reclamation alongside whole-site disturbance (`100% dumps (19.3% site)`), aligning the live Dashboard with Mission 4's reclamation target.
+
+---
+
+## Stage V8 — Unbroken Full-Lifecycle & Browser HUD Verification (`test_v8_full_lifecycle_trace.py` + `test_v1_v7_browser_e2e.mjs`)
+
+| Check | Scenario / Seed | Expected / Invariant | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Unbroken greenfield V1 → V7 single-run lifecycle + save/load round-trip | `AU-EASY-101` (Blueprint → Build → Pre-strip → Haul → Process + Kuz-Ram + TSF Raise → Storm → Gold Rally → 100% Rehab) | Zero state corruption; monotonic `dug_t` & `ore_processed_t`; closed mass/water/solids/topsoil/cashflow | All 7 stages + reload identical | `< 1e-4 t`, `< 1e-3 m³` | ✅ PASS |
+| Live Chromium V1–V7 HUD-vs-engine reconciliation & GPU budget | Headless Chromium (`1280×800`, SwiftShader) | Clock, cash, dug, P80, ticker & `100% dumps` rehab match `/api/state`; `0` NaN/console/CSP errors; `jsUpdateMsP95 <= 5.0 ms` | Reconciled across all stages; `jsUpdateMsP95=1.0ms`, `geometries=66`, `0` errors | `0` errors | ✅ PASS |
