@@ -227,7 +227,7 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 ## ✅ Phase 18A – Living Mine News Ticker (Dynamic Market & Weather Events) *(Done 2026-12-21)*
 - Deterministic, seed-reproducible market & weather events (`mine/events.py`: Gold/Copper/Iron price rallies & dips, diesel fuel spikes, surprise 85 mm/12 h monsoon cloudbursts, haul-truck mechanical breakdowns) with student-friendly decision popups (*Option A vs Option B* real engineering trade-offs), strictly incremental revenue/OPEX accounting, save/load persistence (`mine/save.py`), tools (`trigger_market_event`, `respond_market_event`, `set_news_events`), compact `#news-ticker` HUD + safe-DOM `#event-modal`, pytest suite (`tests/test_phase18a_news_events.py`), and visual audit clip (`scripts/record_phase18a_events_clip.mjs`, 0 console/CSP errors).
 
-## 🔄 Phase 19 – End-to-End Simulation Verification Suite (V1–V7) *(Active — Top Priority, 2026-12-21)*
+## ✅ Phase 19 – End-to-End Simulation Verification Suite (V1–V7) *(Done 2026-12-21)*
 Systematic stage-by-stage verification of every mine-building process with per-step machine-readable traces (`mine/trace.py`), deterministic seeded scenarios (Gold, Copper, Iron + campaign missions), strict conservation invariants + independent hand calculations, and a collected verification report in `docs/VERIFICATION.md`:
 - ✅ **V1 — Blueprint:** layout validation (bounds, overlaps, road crossing, ore sterilization), CAPEX & schedule preview vs. hand calculations, seeded determinism (`tests/verify/test_v1_blueprint.py`, `mine/trace.py`, `docs/VERIFICATION.md`).
 - ✅ **V2 — Staged Construction:** dependency order, durations, equipment, cost burn, nothing exists before built, and concurrent mid-run expansions (`tests/verify/test_v2_construction.py`; fixed missing `dump_lift` preview branch in `mine/tools.py`).
@@ -235,7 +235,7 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - ✅ **V4 — Processing:** metal/stockpile conservation, hand-calc recovery & throughput cap, Kuz-Ram fragmentation coupled to live mill rate (`tests/verify/test_v4_processing.py`; fixed missing Kuz-Ram throughput coupling in `mine/haulage.py`).
 - ✅ **V5 — Water & Tailings:** per-step closed water & tailings solids balance through 100-yr storm, TSF beach/freeboard hand-calc, seasonal hydrology (`tests/verify/test_v5_water_tailings.py`).
 - ✅ **V6 — Economics, Energy & Carbon:** cashflow/unit-cost reconciliation, independent DCF NPV/IRR/payback, and Scope 1/2 energy & carbon ledger (`tests/verify/test_v6_economics_energy.py`).
-- 🔄 **V7 — Closure:** rehab areas, topsoil salvage/re-spread conservation, closure bond & end state.
+- ✅ **V7 — Closure:** progressive 50% → 100% rehab areas/cost vs. hand calc, exact topsoil salvage/re-spread conservation, closure bond reduction & save round-trip, Mission 4 `3/3★` end state (`tests/verify/test_v7_closure.py`).
 
 ## ⏸️ Later / Parked
 - **18B — Underground Transition & Decline Portal:** Optional underground decline portal + stope hoisting loop when an open pit reaches high strip ratio.

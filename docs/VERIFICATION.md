@@ -12,7 +12,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V4** | Processing: recovery, metal & stockpile balances, throughput limits, Kuz-Ram fragmentation | `tests/verify/test_v4_processing.py` | ✅ PASS (5/5) |
 | **V5** | Water & Tailings: per-step closed water balance, TSF capacity vs. tonnage, seasonal hydrology | `tests/verify/test_v5_water_tailings.py` | ✅ PASS (3/3) |
 | **V6** | Economics, Energy & Carbon: cash flow, NPV/IRR, Scope 1/2 energy & carbon reconciled to physics | `tests/verify/test_v6_economics_energy.py` | ✅ PASS (4/4) |
-| **V7** | Closure: rehab areas, topsoil salvage/re-spread conservation, closure bond & end state | `tests/verify/test_v7_closure.py` | 🔜 Next |
+| **V7** | Closure: rehab areas, topsoil salvage/re-spread conservation, closure bond & end state | `tests/verify/test_v7_closure.py` | ✅ PASS (2/2) |
 
 ---
 
@@ -90,3 +90,21 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Revenue, mining, haul, blast, G&A & cash balance vs. physical quantities | `gold_heap_leach`, `copper_flotation` (48 h) | `budget + rev - opex - capex == cash_balance` | Exact reconciliation across all 8 steps | `< $0.10` | ✅ PASS |
 | Independent 1-yr DCF NPV (@8%), IRR & payback vs. hand calc | `$10M` CAPEX, `$50k/d`, `$100k` bond | `NPV +$6,805,556`, `IRR 81.5%`, `Payback 200.0 d` | Matches hand DCF | `< $50` / `< 0.2%` | ✅ PASS |
 | Scope 1 (diesel + ANFO) & Scope 2 (plant kWh) CO₂e ledger vs. hand calc | `100 kt` dug, `50k tkm @ 5%`, `25 t` ANFO, `40 kt` CIL | `diesel = 20,700 L`, `kWh = 1,040 MWh`, exact Scope 1 + 2 | Exact match | `< 0.05 t CO₂e` | ✅ PASS |
+
+---
+
+## Stage V7 — Closure Verification (`tests/verify/test_v7_closure.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Progressive 50% → 100% waste dump rehab area & cost vs. hand calc | `copper_flotation` | `area * frac * $8.50/m²`; `waste_rehab_pct == 100.0%` | Exact match; duplicate rehab rejected | `< $2.00` / `< 0.1%` | ✅ PASS |
+| Topsoil salvage/re-spread mass conservation | `copper_flotation` (pre, 50%, 100%) | `topsoil_stripped_t == on_piles + topsoil_rehab_t` | Exact closure at all 3 stages | `< 1e-2 t` | ✅ PASS |
+| Closure bond liability reduction & save/load round-trip | `copper_flotation` | `bond == (disturbed - rehab) * $4.00/m²`; identical after reload | Exact match | `< $2.00` | ✅ PASS |
+| Campaign Mission 4 responsible closure end state | `CU-EASY-404` (`m4_positive_npv_closure`) | `completed == True`, `3/3 stars`, `NPV > 0`, `100% waste rehab`, `FoS ≥ 1.30`, `0 m³` discharge | `3/3 stars`, `0.0` mass/water error | `< 1e-4` | ✅ PASS |
+
+---
+
+## Summary of Real Simulation Bugs Caught & Fixed (V1–V7)
+1. **V1 (`mine/construction.py`):** Removed duplicate `BlueprintPlan.building_and_early_works_capex_spent_usd()` method definition.
+2. **V2 (`mine/tools.py`):** Added missing `dump_lift` / `dump_capacity` branch to `preview_modification()` and `draft_blueprint_expansion()`, which previously rejected every Blueprint dump-lift expansion.
+3. **V4 (`mine/haulage.py`):** Coupled normalized Cunningham Kuz-Ram blast fragmentation multiplier (`compute_kuz_ram(self.powder_factor)["mill_throughput_mult"]`, `1.00×` at baseline `0.25 kg/t`) into `MineSim._advance_plant()` so powder factor genuinely governs live mill throughput.
