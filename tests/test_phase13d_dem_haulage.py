@@ -61,15 +61,23 @@ def test_flat_vs_sloped_dem_rimpull_travel_time_and_exact_balances():
     assert st["mass_balance_error_t"] == pytest.approx(0.0, abs=1e-5)
     assert st["water_balance_error_m3"] == pytest.approx(0.0, abs=1e-4)
 
-    # 4. Reroute haul road + water pipe
+    # 4. Reroute haul road + water pipe through Blueprint flow (staged -> approved -> built)
     rr = tools.reroute_haul_road(w, road_id=1, points=[[225.0, 180.0], [270.0, 200.0], [315.0, 250.0]])
-    assert rr["ok"], rr
+    assert rr["ok"] and rr["staged"] is True, rr
     assert tools.propose_water_pond(w, x=240.0, y=60.0, width=40.0, length=40.0, kind="contact_pond")["ok"]
     assert tools.confirm_build(w)["ok"]
     assert tools.propose_water_pipe(w, points=[[185.0, 150.0], [250.0, 100.0]])["ok"]
     assert tools.confirm_build(w)["ok"]
+    old_pipe_pts = list(w.layout.water_pipes[1]["points"])
     rp = tools.reroute_water_pipe(w, pipe_id=1, points=[[185.0, 150.0], [220.0, 125.0], [250.0, 100.0]])
-    assert rp["ok"], rp
+    assert rp["ok"] and rp["staged"] is True, rp
+    assert w.layout.water_pipes[1]["points"] == old_pipe_pts, "Pipe mutated before Blueprint approval!"
+
+    assert tools.approve_blueprint(w, start_sim=False)["ok"]
+    w.advance(24 * 3600)
+    assert len(w.layout.water_pipes[1]["points"]) == 3
+    assert w.sim.mass_balance()["error_t"] == pytest.approx(0.0, abs=1e-5)
+    assert w.sim.water_balance()["water_balance_error_m3"] == pytest.approx(0.0, abs=1e-4)
 
 
 def test_dem_upload_validates_magic_bytes_extension_and_loads_asc_and_npy():

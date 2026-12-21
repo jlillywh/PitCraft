@@ -533,6 +533,30 @@ class MineSim:
             if tsf is not None:
                 tsf.raise_embankment(float(pl.get("raise_m", 3.0)), staged=False)
                 self.expansion_actions_count += 1
+        elif k == "road_reroute":
+            pts = [(float(p[0]), float(p[1])) for p in (pl.get("points") or [])]
+            if len(pts) >= 2 and tid in self.mine_layout.roads.roads:
+                from .roads import RoadNetwork
+                rn = self.mine_layout.roads
+                other_polys = [
+                    [rn.nodes[n] for n in nids if n in rn.nodes]
+                    for other_id, nids in sorted(rn.roads.items())
+                    if other_id != tid
+                ]
+                new_rn = RoadNetwork(snap_m=rn.snap_m)
+                for poly in other_polys:
+                    if len(poly) >= 2:
+                        new_rn.add_road(poly)
+                new_rn.add_road(pts)
+                self.mine_layout.roads = new_rn
+                self.expansion_actions_count += 1
+        elif k == "pipe_reroute":
+            pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in (pl.get("points") or [])]
+            wp = self.mine_layout.water_pipes.get(tid)
+            if wp is not None and len(pts) >= 2:
+                wp["points"] = pts
+                wp["length_m"] = round(sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])), 1)
+                self.expansion_actions_count += 1
 
     def _advance_construction(self, dt: float) -> None:
         if dt <= EPS or not self.blueprint.has_pending_approved():

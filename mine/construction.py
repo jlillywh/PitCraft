@@ -48,6 +48,8 @@ DEFAULT_DURATIONS_H: dict[str, float] = {
     "dump_extension": 10.0,
     "dump_lift": 8.0,
     "tsf_raise": 18.0,
+    "road_reroute": 6.0,
+    "pipe_reroute": 5.0,
 }
 
 EQUIPMENT_LABELS: dict[str, str] = {
@@ -73,6 +75,8 @@ EQUIPMENT_LABELS: dict[str, str] = {
     "dump_extension": "Clearing Dozer + Grader",
     "dump_lift": "Dozer + Compactor",
     "tsf_raise": "Rockfill Haul + Compactor",
+    "road_reroute": "Motor Grader + Civil Crew",
+    "pipe_reroute": "Trencher + Pipe Crew",
 }
 
 

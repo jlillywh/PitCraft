@@ -3760,8 +3760,13 @@ def draft_blueprint_expansion(
     }
 
 
-def reroute_haul_road(world: World, road_id: int, points: list[list[float]]) -> dict:
-    """Phase 13D: Replace an existing haul road polyline with new waypoints (with pit-crossing guard & CAPEX delta)."""
+def reroute_haul_road(
+    world: World,
+    road_id: int,
+    points: list[list[float]],
+    staged_blueprint: bool = True,
+) -> dict:
+    """Phase 13D + Phase 14: Reroute an existing haul road (staged through Blueprint flow by default)."""
     if not isinstance(points, list) or len(points) < 2:
         return {"ok": False, "message": "Provide at least 2 [x, y] waypoints."}
     pts = [(float(p[0]), float(p[1])) for p in points]
@@ -3787,7 +3792,35 @@ def reroute_haul_road(world: World, road_id: int, points: list[list[float]]) -> 
             if a in rn.nodes and b in rn.nodes
         )
         new_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
-        # Rebuild road network preserving all other roads
+        delta_len = max(0.0, new_len - old_len)
+        capex_delta = estimate_road_capex_usd(world.cfg, delta_len)
+
+        if staged_blueprint:
+            task = world.sim.blueprint.add_task(
+                "road_reroute",
+                f"Reroute Haul Road {rid} ({new_len:.0f} m)",
+                target_id=rid,
+                geometry={"points": [[round(x, 2), round(y, 2)] for x, y in pts]},
+                capex_usd=capex_delta,
+                length_m=new_len,
+                payload={"points": [[round(x, 2), round(y, 2)] for x, y in pts]},
+                approved=False,
+            )
+            return {
+                "ok": True,
+                "staged": True,
+                "road_id": rid,
+                "length_m": round(new_len, 1),
+                "capex_delta_usd": round(capex_delta, 2),
+                "task": task.to_dict(),
+                "blueprint": world.sim.blueprint.snapshot(),
+                "message": (
+                    f"Haul Road {rid} reroute drafted in Blueprint ({new_len:.0f} m, CAPEX delta ${capex_delta:,.0f}, "
+                    f"build time {task.duration_s / 3600.0:.0f} h — approve to build)."
+                ),
+            }
+
+        # Direct immediate reroute (only when staged_blueprint=False)
         other_polylines = [
             (other_id, [rn.nodes[n] for n in nids if n in rn.nodes])
             for other_id, nids in sorted(rn.roads.items())
@@ -3801,14 +3834,13 @@ def reroute_haul_road(world: World, road_id: int, points: list[list[float]]) -> 
         new_rid = new_rn.add_road(pts)
         layout.roads = new_rn
         _refresh_access_points(world)
-        delta_len = max(0.0, new_len - old_len)
-        capex_delta = estimate_road_capex_usd(world.cfg, delta_len)
         if capex_delta > 0.0:
             world.sim.earthworks_capex_usd += capex_delta
             world.sim.record_cashflow_point(force=True)
         gm = world.sim.route_grade_metrics()
     return {
         "ok": True,
+        "staged": False,
         "road_id": new_rid,
         "length_m": round(new_len, 1),
         "capex_delta_usd": round(capex_delta, 2),
@@ -3820,8 +3852,13 @@ def reroute_haul_road(world: World, road_id: int, points: list[list[float]]) -> 
     }
 
 
-def reroute_water_pipe(world: World, pipe_id: int, points: list[list[float]]) -> dict:
-    """Phase 13D: Update waypoints of an existing water transfer pipe (preserving endpoint connections & balances)."""
+def reroute_water_pipe(
+    world: World,
+    pipe_id: int,
+    points: list[list[float]],
+    staged_blueprint: bool = True,
+) -> dict:
+    """Phase 13D + Phase 14: Reroute an existing water transfer pipe (staged through Blueprint flow by default)."""
     if not isinstance(points, list) or len(points) < 2:
         return {"ok": False, "message": "Provide at least 2 [x, y] waypoints."}
     pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in points]
@@ -3831,15 +3868,42 @@ def reroute_water_pipe(world: World, pipe_id: int, points: list[list[float]]) ->
             return {"ok": False, "message": f"Unknown water pipe {pipe_id}."}
         old_len = float(wp.get("length_m", 0.0))
         new_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
-        wp["points"] = pts
-        wp["length_m"] = round(new_len, 1)
         delta_len = max(0.0, new_len - old_len)
         capex_delta = estimate_water_pipe_capex_usd(world.cfg, delta_len)
+
+        if staged_blueprint:
+            task = world.sim.blueprint.add_task(
+                "pipe_reroute",
+                f"Reroute Water Pipe {pipe_id} ({new_len:.0f} m)",
+                target_id=int(pipe_id),
+                geometry={"points": pts},
+                capex_usd=capex_delta,
+                length_m=new_len,
+                payload={"points": pts},
+                approved=False,
+            )
+            return {
+                "ok": True,
+                "staged": True,
+                "pipe_id": int(pipe_id),
+                "length_m": round(new_len, 1),
+                "capex_delta_usd": round(capex_delta, 2),
+                "task": task.to_dict(),
+                "blueprint": world.sim.blueprint.snapshot(),
+                "message": (
+                    f"Water Pipe {pipe_id} reroute drafted in Blueprint ({new_len:.0f} m, CAPEX delta ${capex_delta:,.0f}, "
+                    f"build time {task.duration_s / 3600.0:.0f} h — approve to build)."
+                ),
+            }
+
+        wp["points"] = pts
+        wp["length_m"] = round(new_len, 1)
         if capex_delta > 0.0:
             world.sim.earthworks_capex_usd += capex_delta
             world.sim.record_cashflow_point(force=True)
     return {
         "ok": True,
+        "staged": False,
         "pipe_id": int(pipe_id),
         "length_m": round(new_len, 1),
         "capex_delta_usd": round(capex_delta, 2),
