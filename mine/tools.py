@@ -4039,6 +4039,38 @@ def set_geology_seed(
     }
 
 
+def optimize_pit_and_cutoff(
+    world: World,
+    max_depth_m: float = 40.0,
+    apply_cutoff: bool = False,
+) -> dict:
+    """Phase 16a: Compute 3D optimised pit shells (starter + ultimate) and Lane-style NPV cutoff grade curve."""
+    from .optimize import optimize_cutoff_grade, optimize_pit_shell
+
+    with world.lock:
+        bm = world.sim.block_model
+        pit_res = optimize_pit_shell(world.sim.block_model, world.cfg, cutoff_gt=world.sim.cutoff_grade_gt, max_depth_m=float(max_depth_m))
+        ult = pit_res["ultimate_shell"]
+        co_res = optimize_cutoff_grade(bm, world.cfg, pit_rect=tuple(ult["rect"]), depth_m=float(ult["depth_m"]))
+        world.sim.optimal_pit_shell = {
+            "starter": pit_res["starter_shell"],
+            "ultimate": ult,
+            "optimal_cutoff": co_res["optimal_cutoff"],
+            "optimal_npv_usd": co_res["optimal_npv_usd"],
+            "unit": bm.unit,
+        }
+        applied_note = ""
+        if apply_cutoff:
+            world.sim.cutoff_grade_gt = float(co_res["optimal_cutoff"])
+            applied_note = f" Applied optimal cutoff {co_res['optimal_cutoff']:.2f} {bm.unit}."
+    return {
+        "ok": True,
+        "pit_optimization": pit_res,
+        "cutoff_optimization": co_res,
+        "message": f"{pit_res['student_why']} {co_res['student_why']}{applied_note}",
+    }
+
+
 def set_powder_factor(world: World, powder_factor_kg_t: float) -> dict:
     """Phase 16c: Adjust blasting powder factor (0.15-0.55 kg/t ANFO) to trade explosives cost for finer Kuz-Ram P80."""
     from .energy_blast import compute_kuz_ram
@@ -4262,6 +4294,7 @@ TOOLS: dict[str, Callable] = {
     "start_campaign_mission": start_campaign_mission,
     "evaluate_campaign_mission": evaluate_campaign_mission,
     "set_powder_factor": set_powder_factor,
+    "optimize_pit_and_cutoff": optimize_pit_and_cutoff,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -5341,6 +5374,18 @@ TOOL_SPECS: list[dict] = [
                 "powder_factor_kg_t": {"type": "number"},
             },
             "required": ["powder_factor_kg_t"],
+        },
+    },
+    {
+        "name": "optimize_pit_and_cutoff",
+        "description": "Compute 3D optimised pit shells (starter RF 0.65 & ultimate RF 1.0) and a Lane-style NPV cutoff grade curve on the block model.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "max_depth_m": {"type": "number"},
+                "apply_cutoff": {"type": "boolean"},
+            },
+            "required": [],
         },
     },
     {

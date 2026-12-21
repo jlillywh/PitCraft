@@ -290,6 +290,9 @@ class MineSim:
         self.active_mission_id: str | None = None
         self.unlocked_missions: list[str] = ["m1_first_gold"]
         self.mission_best_stars: dict[str, int] = {}
+        # Phase 16a & 16b: Optimised pit shell overlay & truck dispatch mode
+        self.optimal_pit_shell: dict | None = None
+        self.dispatch_mode: str = "fixed"  # "fixed" | "queue_aware"
         self._construction_process_started: bool = False
 
         pl = cfg.get("plant", {})
@@ -3978,6 +3981,8 @@ class MineSim:
             "active_mission_id": self.active_mission_id,
             "unlocked_missions": list(self.unlocked_missions),
             "mission_best_stars": dict(self.mission_best_stars),
+            "dispatch_mode": self.dispatch_mode,
+            "optimal_pit_shell": self.optimal_pit_shell,
             **self.route_grade_metrics(),
             **self.energy_and_blast_metrics(),
             "cashflow_history": list(self.cashflow_history),
