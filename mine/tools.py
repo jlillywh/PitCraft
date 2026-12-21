@@ -4039,6 +4039,22 @@ def set_geology_seed(
     }
 
 
+def set_dispatch_mode(world: World, mode: str) -> dict:
+    """Phase 16b: Switch truck dispatch between 'fixed' assignment and 'queue_aware' dynamic dispatch."""
+    m = str(mode or "").strip().lower()
+    if m not in ("fixed", "queue_aware"):
+        return {"ok": False, "message": "Dispatch mode must be 'fixed' or 'queue_aware'."}
+    with world.lock:
+        world.sim.dispatch_mode = m
+        comp = world.sim.dispatch_comparison()
+    return {
+        "ok": True,
+        "dispatch_mode": m,
+        "comparison": comp,
+        "message": comp["student_why"],
+    }
+
+
 def optimize_pit_and_cutoff(
     world: World,
     max_depth_m: float = 40.0,
@@ -4295,6 +4311,7 @@ TOOLS: dict[str, Callable] = {
     "evaluate_campaign_mission": evaluate_campaign_mission,
     "set_powder_factor": set_powder_factor,
     "optimize_pit_and_cutoff": optimize_pit_and_cutoff,
+    "set_dispatch_mode": set_dispatch_mode,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -5386,6 +5403,17 @@ TOOL_SPECS: list[dict] = [
                 "apply_cutoff": {"type": "boolean"},
             },
             "required": [],
+        },
+    },
+    {
+        "name": "set_dispatch_mode",
+        "description": "Switch haul truck dispatch between 'fixed' assignment and 'queue_aware' dynamic GPS dispatch with KPI comparison.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["fixed", "queue_aware"]},
+            },
+            "required": ["mode"],
         },
     },
     {

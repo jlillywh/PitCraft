@@ -357,6 +357,7 @@ def test_tool_specs_match_callable_tools():
         "evaluate_campaign_mission",
         "set_powder_factor",
         "optimize_pit_and_cutoff",
+        "set_dispatch_mode",
         "engineering_tutor",
         "message_developer",
     }
