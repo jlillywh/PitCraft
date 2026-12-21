@@ -8,8 +8,8 @@ Every mine-building stage is verified against strict conservation invariants, in
 |---|---|---|---|
 | **V1** | Blueprint: placement rules, overlaps, ore sterilization, CAPEX & schedule vs. hand calc, seeded determinism | `tests/verify/test_v1_blueprint.py` | ✅ PASS (5/5) |
 | **V2** | Staged Construction: dependency order, durations, equipment, cost burn, nothing built early, concurrent expansions | `tests/verify/test_v2_construction.py` | ✅ PASS (2/2) |
-| **V3** | Mining & Haulage: dug = hauled = delivered, grade-limited DEM cycle times, dispatch KPIs | `tests/verify/test_v3_haulage.py` | 🔜 Next |
-| **V4** | Processing: recovery, metal & stockpile balances, throughput limits, Kuz-Ram fragmentation | `tests/verify/test_v4_processing.py` | ⬜ Pending |
+| **V3** | Mining & Haulage: dug = hauled = delivered, grade-limited DEM cycle times, dispatch KPIs | `tests/verify/test_v3_haulage.py` | ✅ PASS (5/5) |
+| **V4** | Processing: recovery, metal & stockpile balances, throughput limits, Kuz-Ram fragmentation | `tests/verify/test_v4_processing.py` | 🔜 Next |
 | **V5** | Water & Tailings: per-step closed water balance, TSF capacity vs. tonnage, seasonal hydrology | `tests/verify/test_v5_water_tailings.py` | ⬜ Pending |
 | **V6** | Economics, Energy & Carbon: cash flow, NPV/IRR, Scope 1/2 energy & carbon reconciled to physics | `tests/verify/test_v6_economics_energy.py` | ⬜ Pending |
 | **V7** | Closure: rehab areas, topsoil salvage/re-spread conservation, closure bond & end state | `tests/verify/test_v7_closure.py` | ⬜ Pending |
@@ -43,3 +43,15 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Concurrent Stage 5 expansions (pit pushback, dump lift, TSF raise) | `copper_flotation` | Live geometry unchanged pre-approval; mine operates while building; exact `+10 m`, `+1 lift`, `+3 m` on finish | All 3 applied progressively while mining continued | `< 1e-4 t`, `< 1e-3 m³` | ✅ PASS |
 
 - **Real simulation bug caught & fixed during V2:** `preview_modification()` and `draft_blueprint_expansion()` in `mine/tools.py` were missing the `dump_lift` / `dump_capacity` preview branch, causing every mid-run Blueprint dump-lift expansion to fail with `Unknown preview kind 'dump_lift'`. Fixed with regression coverage in `tests/verify/test_v2_construction.py`.
+
+---
+
+## Stage V3 — Mining & Haulage Verification (`tests/verify/test_v3_haulage.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Mass conservation (`dug == trucks + delivered`) every 4 h for 48 h | `gold_heap_leach`, `copper_flotation`, `iron_beneficiation` | `error_t == 0.0` | `0.0 t` across all 36 steps | `< 1e-5 t` | ✅ PASS |
+| Ore/waste split + pad/stockpile reconciliation | Gold, Copper, Iron starters | `dug == ore + waste + loading`; `ore_dumped == pads + milled`; `waste_dumped == pads` | Exact reconciliation, zero negative stocks | `< 1e-3 t` | ✅ PASS |
+| Pit bank-volume conservation | Gold, Copper, Iron starters | `in_situ + blasted + removed + topsoil == design_m3`; `removed * 2.7 == dug_t` | Exact match | `< 1e-2 m³` | ✅ PASS |
+| Flat & 8% uphill DEM rimpull/retarder travel time vs. hand calc | 200 m flat & `+16.0 m` 8% ramp | `flat = L/v`; `8% = hypot(200,16) / (v / (1 + k*0.08))` | Exact flat; 8% within 2% discretization | `< 1e-6 s` (flat) | ✅ PASS |
+| Queue-Aware GPS Dispatch vs. Fixed Assignment KPIs | `iron_beneficiation` (2 EX, 6 trucks) | `queue_aware` ≥ `fixed` throughput, positive gain %, `0.0 t` error | `queue_aware` ≥ `fixed`, `0.0 t` error | `< 1e-5 t` | ✅ PASS |
