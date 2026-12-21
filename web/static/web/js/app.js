@@ -4270,6 +4270,45 @@ let dewaterPending = false;
 let ardTreatPending = false;
 let zeroDischargePending = false;
 
+// ------------------------------------------------ Phase 16a 3D Optimised Pit Shell Overlay
+let lastOptShellKey = '';
+function updateOptimalPitShellVisual(shell) {
+  const key = shell && shell.ultimate ? JSON.stringify(shell.ultimate.rect) + ':' + shell.ultimate.depth_m : 'none';
+  if (key === lastOptShellKey) return;
+  lastOptShellKey = key;
+  if (S.optShellGroup) {
+    removeGroup(S.optShellGroup);
+    S.optShellGroup = null;
+  }
+  if (!shell || !shell.ultimate || !S.heights) return;
+  const g = new THREE.Group();
+  const addShell = (sh, col, lblTxt, labelNorth) => {
+    if (!sh || !sh.rect) return;
+    const [x, y, w, l] = sh.rect;
+    const d = Number(sh.depth_m || 20);
+    const zTop = heightAt(x + w * 0.5, y + l * 0.5) + 0.6;
+    const zBot = zTop - d;
+    const boxGeo = new THREE.BoxGeometry(w, d, l);
+    const edges = new THREE.EdgesGeometry(boxGeo);
+    const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.92 }));
+    line.position.copy(toV(x + w * 0.5, y + l * 0.5, zBot + d * 0.5));
+    g.add(line);
+    const fill = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.08, depthWrite: false }));
+    fill.position.copy(line.position);
+    g.add(fill);
+    const tag = label(lblTxt);
+    const ly = labelNorth ? (y + l + 4.0) : (y - 4.0);
+    tag.position.copy(toV(x + w * 0.5, ly, zTop + 2.5));
+    g.add(tag);
+  };
+  addShell(shell.ultimate, 0xe879f9, `Ultimate Pit (${shell.ultimate.depth_m}m · $${(shell.ultimate.net_value_usd / 1e6).toFixed(1)}M)`, true);
+  if (shell.starter) {
+    addShell(shell.starter, 0x38bdf8, `Starter Shell (${shell.starter.depth_m}m)`, false);
+  }
+  scene.add(g);
+  S.optShellGroup = g;
+}
+
 // ------------------------------------------------ 3D pit lake & map inspector
 let lastPitLakeKey = '';
 function updatePitLakeVisual(s) {
@@ -5307,6 +5346,22 @@ function updateHud(state) {
     $('s-rehab-pct').textContent = `${rp.toFixed(1)}%`;
     $('s-rehab-pct').className = rp > 0 ? 'pos' : '';
   }
+  // Phase 16: Engineering & Sustainability HUD + Engineer View + 3D Optimised Pit Shell
+  if ($('s-carbon-rating')) {
+    const cr = String(s.carbon_rating || 'A (Low Carbon)');
+    $('s-carbon-rating').textContent = cr;
+    $('s-carbon-rating').className = cr.startsWith('A') ? 'pos' : (cr.startsWith('C') ? 'neg' : 'warn');
+  }
+  if ($('s-blast-p80')) $('s-blast-p80').textContent = `${Number(s.blast_p80_mm ?? 185).toFixed(0)} mm`;
+  if ($('sel-dispatch-mode') && document.activeElement !== $('sel-dispatch-mode') && s.dispatch_mode) {
+    $('sel-dispatch-mode').value = s.dispatch_mode;
+  }
+  if ($('s-co2-total')) $('s-co2-total').textContent = `${fmt(s.total_co2_t ?? 0, 1)} t`;
+  if ($('s-co2-s12')) $('s-co2-s12').textContent = `${fmt(s.scope1_co2_t ?? 0, 1)} / ${fmt(s.scope2_co2_t ?? 0, 1)} t`;
+  if ($('s-diesel')) $('s-diesel').textContent = `${fmt(s.diesel_total_l ?? 0, 0)} L`;
+  if ($('s-mill-kwh')) $('s-mill-kwh').textContent = `${fmt(s.mill_kwh_per_t ?? 0, 1)} kWh/t`;
+  if ($('s-max-grade')) $('s-max-grade').textContent = `${Number(s.max_route_grade_pct ?? 0).toFixed(1)}%`;
+  updateOptimalPitShellVisual(s.optimal_pit_shell || null);
   renderCashflowChart(s.cashflow_history, budget, cashBal, fmtUsdM);
 
   const pStEl = $('s-plant-state');
@@ -6415,6 +6470,21 @@ $('btn-budget-set')?.addEventListener('click', async () => {
 });
 $('btn-invest-5m')?.addEventListener('click', async () => {
   await callTool('set_budget', { amount_usd: 5000000, add: true });
+});
+// Phase 16 UI controls (Optimal Pit & Cutoff, Queue-Aware Dispatch, Engineer View, Powder Factor)
+$('btn-opt-pit')?.addEventListener('click', async () => {
+  await callTool('optimize_pit_and_cutoff', { max_depth_m: 35, apply_cutoff: false });
+});
+$('chk-eng-view')?.addEventListener('change', (e) => {
+  const det = $('eng-view-details');
+  if (det) det.hidden = !e.target.checked;
+});
+$('sel-dispatch-mode')?.addEventListener('change', async (e) => {
+  await callTool('set_dispatch_mode', { mode: e.target.value });
+});
+$('btn-pf-set')?.addEventListener('click', async () => {
+  const pf = Number($('inp-pf')?.value || 0.25);
+  await callTool('set_powder_factor', { powder_factor_kg_t: pf });
 });
 
 // Save / Load project panel

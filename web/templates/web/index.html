@@ -623,6 +623,38 @@
         <label class="toggle stats-toggle"><input id="chk-dewater" type="checkbox" checked> Pit dewatering</label>
         <label class="toggle stats-toggle"><input id="chk-ard-treat" type="checkbox" checked> ARD lime treatment</label>
       </details>
+      <details id="sec-eng-depth" class="stats-sec">
+        <summary>Engineering &amp; Sustainability</summary>
+        <div class="clim-actions" style="margin:4px 0 6px 0;">
+          <button id="btn-opt-pit" type="button" class="wb-launch-btn" title="Compute 3D Starter &amp; Ultimate Pit Shells + Lane optimal cutoff grade">Optimal Pit &amp; Cutoff</button>
+          <label class="stats-toggle" style="margin:0;"><input id="chk-eng-view" type="checkbox"> Engineer View</label>
+        </div>
+        <dl>
+          <dt>Dispatch</dt>
+          <dd>
+            <select id="sel-dispatch-mode" aria-label="Truck dispatch mode" style="width:120px;padding:1px 4px;font-size:11px;">
+              <option value="fixed">Fixed</option>
+              <option value="queue_aware">Queue-Aware</option>
+            </select>
+          </dd>
+          <dt>Carbon rating</dt><dd id="s-carbon-rating">A (Low Carbon)</dd>
+          <dt>Blast P80</dt><dd id="s-blast-p80">185 mm</dd>
+        </dl>
+        <div id="eng-view-details" hidden>
+          <dl>
+            <dt>Total CO₂e</dt><dd id="s-co2-total">0 t</dd>
+            <dt>Scope 1 / 2</dt><dd id="s-co2-s12">0 / 0 t</dd>
+            <dt>Diesel used</dt><dd id="s-diesel">0 L</dd>
+            <dt>Mill power</dt><dd id="s-mill-kwh">0 kWh/t</dd>
+            <dt>Max road grade</dt><dd id="s-max-grade">0.0%</dd>
+            <dt>Powder factor</dt>
+            <dd>
+              <input id="inp-pf" type="number" value="0.25" min="0.15" max="0.55" step="0.05" aria-label="Blasting powder factor kg per tonne" style="width:58px;padding:1px 4px;font-size:11px;">
+              <button id="btn-pf-set" type="button" style="padding:1px 6px;font-size:11px;">Set</button>
+            </dd>
+          </dl>
+        </div>
+      </details>
       <details open class="stats-sec">
         <summary>Fleet</summary>
         <div class="fleet-controls">
