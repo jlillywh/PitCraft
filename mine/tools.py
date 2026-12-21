@@ -4039,6 +4039,26 @@ def set_geology_seed(
     }
 
 
+def set_powder_factor(world: World, powder_factor_kg_t: float) -> dict:
+    """Phase 16c: Adjust blasting powder factor (0.15-0.55 kg/t ANFO) to trade explosives cost for finer Kuz-Ram P80."""
+    from .energy_blast import compute_kuz_ram
+    pf = float(powder_factor_kg_t)
+    if not (0.15 <= pf <= 0.55):
+        return {"ok": False, "message": "Powder factor must be between 0.15 and 0.55 kg/t."}
+    with world.lock:
+        world.sim.powder_factor = pf
+        kr = compute_kuz_ram(pf, density_t_m3=world.sim.density)
+    return {
+        "ok": True,
+        **kr,
+        "message": (
+            f"Powder factor set to {pf:.2f} kg/t ANFO -> Kuz-Ram P80 = {kr['p80_mm']:.0f} mm "
+            f"({kr['fragmentation_label']}, mill throughput {kr['mill_throughput_mult']:.2f}x, "
+            f"energy {kr['mill_energy_mult']:.2f}x)."
+        ),
+    }
+
+
 def closure_economics_summary(world: World) -> dict:
     """Phase 13C: Summarize progressive rehabilitation, closure bond liability, NPV (@8%), IRR & payback."""
     with world.lock:
@@ -4241,6 +4261,7 @@ TOOLS: dict[str, Callable] = {
     "list_campaign_missions": list_campaign_missions,
     "start_campaign_mission": start_campaign_mission,
     "evaluate_campaign_mission": evaluate_campaign_mission,
+    "set_powder_factor": set_powder_factor,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -5310,6 +5331,17 @@ TOOL_SPECS: list[dict] = [
         "name": "evaluate_campaign_mission",
         "description": "Evaluate live progress and 3-star Cost/Time/Safety scoring for the active campaign mission.",
         "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "set_powder_factor",
+        "description": "Tune blasting explosive powder factor (0.15-0.55 kg/t ANFO) to control Kuz-Ram rock fragmentation (P80 mm), mill throughput, and grinding energy (kWh/t).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "powder_factor_kg_t": {"type": "number"},
+            },
+            "required": ["powder_factor_kg_t"],
+        },
     },
     {
         "name": "engineering_tutor",

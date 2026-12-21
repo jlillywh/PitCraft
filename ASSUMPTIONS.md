@@ -302,3 +302,11 @@ Keep the two in step.
 |---|---|---|
 | geology.difficulty | `"standard"` | Preserves exact Phase 4 baseline for `seed = 42`; `"easy"` generates a compact, shallow high-grade oxide core (2.5 m overburden, 24 m oxide base, 1.35× peak grade) for beginner success; `"hard"` generates deeper, dispersed lenses with thicker overburden (6 m) and shallower sulfide/PAF (12 m). |
 | Seed code format | `<DEP>-<DIFF>-<SEED>` | Human-readable shareable seed codes (e.g., `AU-EASY-42`, `CU-STD-1337`, `FE-HARD-9001`, `AUCU-EASY-77`) guaranteeing deterministic 3D block model reproducibility. |
+
+## Blasting Fragmentation (Kuz-Ram) & Energy/Carbon Ledger (Phase 16c & 16d)
+| Key | Value | Reason |
+|---|---|---|
+| Kuz-Ram baseline P80 | 180 mm | Cunningham empirical fragmentation at `0.25 kg/t` ANFO (`A = 7.0`, `n = 1.35`); higher powder factor reduces P80, boosting mill throughput & lowering mill `kWh/t`. |
+| energy.diesel_haul_l_per_tkm | 0.045 L/t·km | Rigid 90 t haul truck diesel consumption scaled by `+4%` per 1% max road grade (Scope 1 @ `2.68 kg CO2e/L`). |
+| energy.diesel_dig_l_per_t | 0.18 L/t | Hydraulic excavator + bench support diesel burn per tonne mined (Scope 1). |
+| energy.grid_kg_co2_per_kwh | 0.42 kg/kWh | Scope 2 grid electricity emission factor applied to route-specific mill power (`CIL 26`, `Flotation 22`, `Iron 12`, `Heap Leach 6 kWh/t`). |

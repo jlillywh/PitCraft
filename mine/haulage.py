@@ -17,6 +17,7 @@ import simpy
 
 from .config import bucket_payload_t, kmh_to_ms
 from .construction import BlueprintPlan, STAGE_EXPANSION
+from .energy_blast import compute_energy_carbon_ledger, compute_kuz_ram
 from .geology import TROY_OZ_G, BlockModel, Drillhole, grams_to_oz
 from .geotech import evaluate_pit_stability
 from .layout import MineLayout
@@ -3740,6 +3741,29 @@ class MineSim:
         poses = self.excavator_poses()
         return poses[0] if poses else None
 
+    def energy_and_blast_metrics(self, gm: dict | None = None) -> dict:
+        """Phase 16c & 16d: Kuz-Ram fragmentation & Scope 1/2 energy/carbon ledger."""
+        g_m = self.route_grade_metrics() if gm is None else gm
+        kr = compute_kuz_ram(self.powder_factor, density_t_m3=self.density)
+        primary_pl = next(iter(self.mine_layout.plants.values()), None)
+        en = compute_energy_carbon_ledger(
+            self.cfg,
+            dug_t=self.dug_t,
+            haul_tkm=self.haul_tkm,
+            explosives_kg=self.explosives_kg,
+            ore_processed_t=self.ore_processed_t,
+            plant_route=(primary_pl.route if primary_pl is not None else "cil"),
+            max_route_grade_pct=g_m["max_route_grade_pct"],
+            mill_energy_mult=kr["mill_energy_mult"],
+        )
+        return {
+            "powder_factor_kg_t": kr["powder_factor_kg_t"],
+            "blast_p80_mm": kr["p80_mm"],
+            "blast_frag_label": kr["fragmentation_label"],
+            "mill_throughput_mult": kr["mill_throughput_mult"],
+            **en,
+        }
+
     def stats(self) -> dict:
         hours = self.env.now / 3600.0
         mb = self.mass_balance()
@@ -3955,6 +3979,7 @@ class MineSim:
             "unlocked_missions": list(self.unlocked_missions),
             "mission_best_stars": dict(self.mission_best_stars),
             **self.route_grade_metrics(),
+            **self.energy_and_blast_metrics(),
             "cashflow_history": list(self.cashflow_history),
             "feedback_alerts": self.feedback_alerts(),
             "active_scenario": self.active_scenario,

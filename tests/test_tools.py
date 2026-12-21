@@ -355,6 +355,7 @@ def test_tool_specs_match_callable_tools():
         "list_campaign_missions",
         "start_campaign_mission",
         "evaluate_campaign_mission",
+        "set_powder_factor",
         "engineering_tutor",
         "message_developer",
     }

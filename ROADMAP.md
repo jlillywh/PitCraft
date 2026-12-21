@@ -200,11 +200,11 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 - **15a ✅ — Seeded Procedural Geology:** Reproducible stochastic orebody generator with shareable seed codes (`AU-EASY-42`, `CU-STD-1337`, `FE-HARD-9001`, `AUCU-EASY-77`) and difficulty presets (*Easy* = compact, shallow high-grade oxide core so beginners succeed; *Standard* = Phase 4 baseline; *Hard* = dispersed deeper lenses with thicker overburden & shallower sulfide/PAF), `set_geology_seed` tool, UI seed picker, and full reproducibility tests (`tests/test_phase15a_seeded_geology.py`).
 - **15 ✅ — Student Campaign Missions:** 4-mission student campaign on top of the Blueprint core loop (`First Gold Pour Under Budget`, `Zero-Discharge Wet Season`, `Fleet Throughput Target`, `Positive-NPV Responsible Closure`) with 3-star Cost/Time/Safety scoring, plain-English *why* breakdown results screen, persistent unlock progression (`mine/missions.py`, `#campaign-panel`, `list_campaign_missions`, `start_campaign_mission`, `evaluate_campaign_mission`), unit tests (`tests/test_phase15_campaign_missions.py`), and First-10-Minutes Onboarding Playtest E2E (`scripts/test_phase15_onboarding_e2e.mjs`).
 
-## ⬜ Phase 16 – Mining Engineering Depth *(Visual, Playful Systems + Optional "Engineer View")*
-- **16a — Block Model Pit & Cutoff Optimisation:** Lerchs-Grossmann / pseudoflow optimised pit shells and Lane-style cutoff grade optimisation visualised clearly in 3D (with optional Engineer View detail).
-- **16b — Truck Dispatch Optimisation:** Queue-aware dynamic truck dispatch vs fixed assignment with side-by-side KPI comparison.
-- **16c — Blasting Fragmentation (Kuz-Ram):** Powder factor / fragmentation P80 coupling directly to crusher/mill throughput and specific energy.
-- **16d — Fuel, Energy & Carbon Ledger:** Diesel per haul cycle, mill kWh/t, and Scope 1/2 CO2e tracking on the dashboard.
+## 🔄 Phase 16 – Mining Engineering Depth *(Visual, Playful Systems + Optional "Engineer View")*
+- **16a 🔜 — Block Model Pit & Cutoff Optimisation:** Lerchs-Grossmann / pseudoflow optimised pit shells and Lane-style cutoff grade optimisation visualised clearly in 3D (with optional Engineer View detail).
+- **16b ⬜ — Truck Dispatch Optimisation:** Queue-aware dynamic truck dispatch vs fixed assignment with side-by-side KPI comparison.
+- **16c ✅ — Blasting Fragmentation (Kuz-Ram):** Cunningham Kuz-Ram model (`mine/energy_blast.py`, `set_powder_factor`) coupling ANFO powder factor (`0.15–0.55 kg/t`) to rock P80 (mm), mill throughput multiplier, and grinding specific energy (`kWh/t`).
+- **16d ✅ — Fuel, Energy & Carbon Ledger:** Scope 1 diesel (grade-scaled haul `L/t·km` + digging `L/t` @ `2.68 kg CO2e/L`) + ANFO emissions + Scope 2 route-specific plant electricity (`kWh/t` × grid factor) with student-friendly Carbon Rating (`A`/`B`/`C`) (`tests/test_phase16_energy_and_blast.py`).
 
 ## ⬜ Phase 17 – Friendly AI Mentor & Blueprint Reviewer *(After Phase 16)*
 - Embedded AI mentor reviews a Blueprint before build using deterministic engineering rule checks (e.g., *"dump footprint sits on the orebody"*, *"TSF too small for Year-3 tailings tonnage"*, *"haul road grade > 10%"*, *"pond cannot hold 1-in-100 storm"*), explains **WHY** in plain student-friendly language, and proposes a corrected layout users can accept as a blueprint diff.

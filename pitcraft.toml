@@ -233,3 +233,8 @@ model = "claude-sonnet-5-5"       # used when provider = "anthropic"
 gemini_model = "gemini-3.8-flash" # used when provider = "gemini"
 max_turns = 8                     # max tool-use round trips per user message
 max_tokens = 1024                 # max response tokens per API call
+
+[energy]
+diesel_haul_l_per_tkm = 0.045     # rigid haul truck diesel burn per tonne-km (scaled by road grade)
+diesel_dig_l_per_t = 0.18         # hydraulic excavator + auxiliary diesel burn per tonne mined
+grid_kg_co2_per_kwh = 0.42        # Scope 2 electricity grid emission intensity (kg CO2e/kWh)
