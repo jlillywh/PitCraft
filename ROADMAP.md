@@ -179,8 +179,8 @@ Planned future scope:
 4. ⬜ **13D — Grade-Limited Real DEM Haulage & Custom GeoTIFF Site Import:** Couple rimpull-limited truck speeds to actual 3D terrain slope on sloped DEM haul roads (`data/sample_valley.asc` + GeoTIFF upload) and add interactive haul-road/pipe waypoint re-routing.
 
 ## Quality gaps (`WEB_APP_STANDARDS.md` audit — close 1 gap/shift with automated check)
-1. **Strict CSP header + automated enforcement test:** Add `Content-Security-Policy` middleware (no inline scripts beyond importmap/nonce) and a pytest verifying CSP headers on all HTML/API responses.
-2. **`innerHTML` escaping audit (30 call sites in `app.js`):** Audit and replace any dynamic/user-interpolated `innerHTML` writes with `textContent` or safe DOM builders, plus a regression check.
+1. ✅ **Strict CSP header + automated enforcement test:** Added `web/middleware.py` (`ContentSecurityPolicyMiddleware` with per-request cryptographic nonce, zero `'unsafe-inline'`/`'unsafe-eval'` in `script-src`, `object-src 'none'`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`) + `tests/test_csp_security.py`.
+2. 🔜 **`innerHTML` escaping audit (30 call sites in `app.js`):** Audit and replace any dynamic/user-interpolated `innerHTML` writes with `textContent` or safe DOM builders, plus a regression check.
 3. **Reliability — Unhandled promise rejections & human fetch errors:** Assert zero `unhandledrejection` / `pageerror` events in `pillar4_gui_audit.mjs` and ensure every `fetch()` error surfaces a clear human message.
 4. **Accessibility (WCAG 2.1 AA) — `axe-core` gate, `:focus-visible` rings & `aria-label` coverage:** Add consistent keyboard focus rings, verify ≥ 4.5:1 contrast in dark & light themes, and wire an automated `axe-core` check (zero serious/critical violations) into the browser audit.
 5. **Security hardening (pre-staging):** Add rate limiting on `/api/say`, `/api/command`, `/api/tool`; magic-byte + size validation on DEM uploads; auth/session gating before Phase 12 cloud staging; and `pip-audit` release check.
