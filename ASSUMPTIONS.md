@@ -287,3 +287,12 @@ Keep the two in step.
 |---|---|---|
 | blueprint.duration_scale | 1.0 | Multiplier on dependency-ordered construction task durations (Early Works 6–8 h, Roads/Pipes ~6 h/100 m, Pads 8–14 h, Plant/TSF 28–30 h, Expansions 8–18 h). |
 | blueprint.step_s | 600 s | SimPy integration cadence for progressive construction progress & CAPEX burn (flushed exactly on `run_for`). |
+
+## Grade-Limited Real DEM Haulage (Phase 13D)
+| Key | Value | Reason |
+|---|---|---|
+| trucks.grade_uphill_loaded_k | 10.0 | Rimpull-limited loaded climb: `v = v_loaded / (1 + k * grade)` gives 10 km/h at +10% grade (50% of 20 km/h flat speed). |
+| trucks.grade_downhill_loaded_k | 4.0 | Retarder-limited loaded descent on downhill haul grades. |
+| trucks.grade_uphill_empty_k | 5.0 | Empty return climb speed derate on sloped DEMs. |
+| trucks.grade_downhill_empty_k | 2.0 | Empty return descent speed derate. |
+| trucks.max_recommended_grade_pct | 10.0 % | Standard open-pit surface haul road grade threshold before Fleet Advisor flags rimpull/reroute warning. |

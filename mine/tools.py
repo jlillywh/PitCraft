@@ -3760,6 +3760,93 @@ def draft_blueprint_expansion(
     }
 
 
+def reroute_haul_road(world: World, road_id: int, points: list[list[float]]) -> dict:
+    """Phase 13D: Replace an existing haul road polyline with new waypoints (with pit-crossing guard & CAPEX delta)."""
+    if not isinstance(points, list) or len(points) < 2:
+        return {"ok": False, "message": "Provide at least 2 [x, y] waypoints."}
+    pts = [(float(p[0]), float(p[1])) for p in points]
+    with world.lock:
+        layout = world.layout
+        rn = layout.roads
+        rid = int(road_id)
+        if rid not in rn.roads:
+            return {"ok": False, "message": f"Unknown haul road {rid}."}
+        bounds = _map_bounds(world)
+        for x, y in pts:
+            if not (0.0 <= x <= bounds[0] and 0.0 <= y <= bounds[1]):
+                return {"ok": False, "message": f"Waypoint ({x:.1f}, {y:.1f}) is outside map bounds."}
+        for pid, pit in layout.pits.items():
+            for a, b in zip(pts, pts[1:]):
+                if _segment_crosses_rect(a, b, pit.rect):
+                    return {"ok": False, "message": f"Rerouted haul road crosses pit {pid} footprint."}
+
+        old_nids = rn.roads[rid]
+        old_len = sum(
+            math.hypot(rn.nodes[b][0] - rn.nodes[a][0], rn.nodes[b][1] - rn.nodes[a][1])
+            for a, b in zip(old_nids, old_nids[1:])
+            if a in rn.nodes and b in rn.nodes
+        )
+        new_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+        # Rebuild road network preserving all other roads
+        other_polylines = [
+            (other_id, [rn.nodes[n] for n in nids if n in rn.nodes])
+            for other_id, nids in sorted(rn.roads.items())
+            if other_id != rid
+        ]
+        from .roads import RoadNetwork
+        new_rn = RoadNetwork(snap_m=rn.snap_m)
+        for _, poly in other_polylines:
+            if len(poly) >= 2:
+                new_rn.add_road(poly)
+        new_rid = new_rn.add_road(pts)
+        layout.roads = new_rn
+        _refresh_access_points(world)
+        delta_len = max(0.0, new_len - old_len)
+        capex_delta = estimate_road_capex_usd(world.cfg, delta_len)
+        if capex_delta > 0.0:
+            world.sim.earthworks_capex_usd += capex_delta
+            world.sim.record_cashflow_point(force=True)
+        gm = world.sim.route_grade_metrics()
+    return {
+        "ok": True,
+        "road_id": new_rid,
+        "length_m": round(new_len, 1),
+        "capex_delta_usd": round(capex_delta, 2),
+        **gm,
+        "message": (
+            f"Rerouted haul road {rid} -> {new_rid} ({new_len:.0f} m, max grade {gm['max_route_grade_pct']:.1f}%, "
+            f"CAPEX delta ${capex_delta:,.0f})."
+        ),
+    }
+
+
+def reroute_water_pipe(world: World, pipe_id: int, points: list[list[float]]) -> dict:
+    """Phase 13D: Update waypoints of an existing water transfer pipe (preserving endpoint connections & balances)."""
+    if not isinstance(points, list) or len(points) < 2:
+        return {"ok": False, "message": "Provide at least 2 [x, y] waypoints."}
+    pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in points]
+    with world.lock:
+        wp = world.layout.water_pipes.get(int(pipe_id))
+        if wp is None:
+            return {"ok": False, "message": f"Unknown water pipe {pipe_id}."}
+        old_len = float(wp.get("length_m", 0.0))
+        new_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+        wp["points"] = pts
+        wp["length_m"] = round(new_len, 1)
+        delta_len = max(0.0, new_len - old_len)
+        capex_delta = estimate_water_pipe_capex_usd(world.cfg, delta_len)
+        if capex_delta > 0.0:
+            world.sim.earthworks_capex_usd += capex_delta
+            world.sim.record_cashflow_point(force=True)
+    return {
+        "ok": True,
+        "pipe_id": int(pipe_id),
+        "length_m": round(new_len, 1),
+        "capex_delta_usd": round(capex_delta, 2),
+        "message": f"Rerouted water pipe {pipe_id} ({new_len:.0f} m, CAPEX delta ${capex_delta:,.0f}).",
+    }
+
+
 def closure_economics_summary(world: World) -> dict:
     """Phase 13C: Summarize progressive rehabilitation, closure bond liability, NPV (@8%), IRR & payback."""
     with world.lock:
@@ -3956,6 +4043,8 @@ TOOLS: dict[str, Callable] = {
     "blueprint_summary": blueprint_summary,
     "approve_blueprint": approve_blueprint,
     "draft_blueprint_expansion": draft_blueprint_expansion,
+    "reroute_haul_road": reroute_haul_road,
+    "reroute_water_pipe": reroute_water_pipe,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -4952,6 +5041,36 @@ TOOL_SPECS: list[dict] = [
                 "approve_now": {"type": "boolean"},
             },
             "required": ["kind"],
+        },
+    },
+    {
+        "name": "reroute_haul_road",
+        "description": "Reroute an existing haul road along new [x, y] waypoints (for example to flatten steep DEM grades <= 10%).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "road_id": {"type": "integer"},
+                "points": {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": "number"}},
+                },
+            },
+            "required": ["road_id", "points"],
+        },
+    },
+    {
+        "name": "reroute_water_pipe",
+        "description": "Reroute an existing water transfer pipe along new [x, y] waypoints.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pipe_id": {"type": "integer"},
+                "points": {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": "number"}},
+                },
+            },
+            "required": ["pipe_id", "points"],
         },
     },
     {

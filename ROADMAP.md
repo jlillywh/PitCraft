@@ -194,8 +194,8 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 - **Inbox #7 (Day counter bug after 30-day fast-forward):** Fixed in `app.js` (`updateHud(state)` runs before `applyTerrainDiff`/`updateLayout` inside a guarded try/catch); add an explicit `advance 30 d` → `Day 31` regression assertion in the browser audit.
 - **Inbox #8 (Stockpile tipping / dozer spreading / FEL reclaim hopper animations):** Core 3D elements are in place (multi-bay dump-crest tipping, stockpile spreading dozer, ROM wheel loader + reclaim hopper); schedule a focused choreography polish pass to make the dozer push-across-lift and FEL scoop-to-hopper cycles unmistakably legible in close-up.
 
-## ⬜ Phase 13D – Grade-Limited Real DEM Haulage & Custom GeoTIFF Site Import *(Queued after Phase 14)*
-- Couple rimpull-limited truck speeds to actual 3D terrain slope on sloped DEM haul roads (`data/sample_valley.asc` + GeoTIFF upload) and add interactive haul-road/pipe waypoint re-routing.
+## ✅ Phase 13D – Grade-Limited Real DEM Haulage & Custom GeoTIFF Site Import *(Done 2026-12-20)*
+- Coupled rimpull-limited uphill & retarder-limited downhill truck speeds to actual 3D terrain slope (`Route.travel_profile`, `MineSim._surface_travel_time_s`, `max_route_grade_pct`, `haul_grade_penalty_pct`, bit-for-bit identical flat-ground speeds), added hardened `POST /api/dem/upload` (20 MB cap, magic-byte & extension validation, server-generated filenames for `.asc`/`.npy`/`.npz`/`.tif`), and added interactive `reroute_haul_road` & `reroute_water_pipe` tools (`tests/test_phase13d_dem_haulage.py`).
 
 ## ⬜ Phase 15 – Campaign Missions & Seeded Procedural Geology *(After Phase 14)*
 - **15 — Campaign Missions:** Mission set built on the Blueprint core loop with goals, constraints, star scoring (cost, time, safety/environment), unlock progression, and a results screen explaining the score (e.g., *"First gold pour under budget"*, *"Zero water discharge for a wet season"*, *"Hit X t/d with the fleet you have"*, *"Close the mine with a positive NPV"*).

@@ -185,6 +185,11 @@ class MineSim:
         self.payload_t = tk["payload_t"]
         self.v_loaded = kmh_to_ms(tk["speed_loaded_kmh"])
         self.v_empty = kmh_to_ms(tk["speed_empty_kmh"])
+        self.grade_up_loaded_k = float(tk.get("grade_uphill_loaded_k", 10.0))
+        self.grade_dn_loaded_k = float(tk.get("grade_downhill_loaded_k", 4.0))
+        self.grade_up_empty_k = float(tk.get("grade_uphill_empty_k", 5.0))
+        self.grade_dn_empty_k = float(tk.get("grade_downhill_empty_k", 2.0))
+        self.max_recommended_grade_pct = float(tk.get("max_recommended_grade_pct", 10.0))
 
         rmp = cfg.get("ramp", {})
         self.ramp_grade = float(rmp.get("grade", 0.10))
@@ -2738,7 +2743,8 @@ class MineSim:
                 truck.in_pit = False
 
             # Haul, queue for a dump-crest tipping bay (Phase 10.5 congestion), dump, and return
-            truck.set("haul", env.now, haul_route.length / self.v_loaded)
+            haul_t = self._surface_travel_time_s(haul_route, loaded=True)
+            truck.set("haul", env.now, haul_t)
             yield env.timeout(truck.t1 - truck.t0)
 
             bay_res = self._dump_bay_resource(dest_dump)
@@ -2791,8 +2797,35 @@ class MineSim:
             truck.loads += 1
             self.loads_dumped += 1
 
-            truck.set("return", env.now, haul_route.length / self.v_empty)
+            ret_t = self._surface_travel_time_s(haul_route, loaded=False)
+            truck.set("return", env.now, ret_t)
             yield env.timeout(truck.t1 - truck.t0)
+
+    def _surface_travel_time_s(self, route: Route, *, loaded: bool) -> float:
+        """Phase 13D: Grade-limited 3D surface haulage travel time (exact flat speed when dz == 0)."""
+        if loaded:
+            prof = route.travel_profile(
+                self.terrain, self.v_loaded, self.grade_up_loaded_k, self.grade_dn_loaded_k, reverse=False,
+            )
+        else:
+            prof = route.travel_profile(
+                self.terrain, self.v_empty, self.grade_up_empty_k, self.grade_dn_empty_k, reverse=True,
+            )
+        return float(prof["travel_time_s"])
+
+    def route_grade_metrics(self) -> dict:
+        """Return max route grade (%) and loaded rimpull grade penalty (%) across active haul route."""
+        r = self.route
+        if r is None:
+            return {"max_route_grade_pct": 0.0, "haul_grade_penalty_pct": 0.0, "haul_elev_gain_m": 0.0}
+        prof = r.travel_profile(
+            self.terrain, self.v_loaded, self.grade_up_loaded_k, self.grade_dn_loaded_k, reverse=False,
+        )
+        return {
+            "max_route_grade_pct": prof["max_grade_pct"],
+            "haul_grade_penalty_pct": prof["grade_penalty_pct"],
+            "haul_elev_gain_m": prof["elev_gain_m"],
+        }
 
     def _feedback_cfg(self, key: str, default: float) -> float:
         return float(self.cfg.get("feedback", {}).get(key, default))
@@ -3886,6 +3919,7 @@ class MineSim:
             "irr_pct": lc["irr_pct"],
             "payback_days": lc["payback_days"],
             "availability_factor": round(self.availability_factor, 2),
+            **self.route_grade_metrics(),
             "cashflow_history": list(self.cashflow_history),
             "feedback_alerts": self.feedback_alerts(),
             "active_scenario": self.active_scenario,

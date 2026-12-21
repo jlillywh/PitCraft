@@ -17,4 +17,5 @@ urlpatterns = [
     path("api/load", views.api_load, name="api_load"),
     path("api/inbox", views.api_inbox, name="api_inbox"),
     path("api/inbox/ack", views.api_inbox_ack, name="api_inbox_ack"),
+    path("api/dem/upload", views.api_dem_upload, name="api_dem_upload"),
 ]

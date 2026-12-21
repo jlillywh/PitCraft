@@ -39,6 +39,11 @@ spot_time_s = 45.0       # reverse into position under the excavator
 dump_time_s = 60.0       # manoeuvre, raise bed, lower bed
 speed_loaded_kmh = 20.0
 speed_empty_kmh = 35.0
+grade_uphill_loaded_k = 10.0      # rimpull derate: 10% uphill halves loaded speed (20 -> 10 km/h)
+grade_downhill_loaded_k = 4.0     # retarder derate on loaded downhill grades
+grade_uphill_empty_k = 5.0        # empty uphill grade derate
+grade_downhill_empty_k = 2.0      # empty downhill grade derate
+max_recommended_grade_pct = 10.0  # surface haul road grade limit before advisor warning
 queue_spacing_m = 18.0   # gap between trucks waiting at the excavator
 
 [pit]

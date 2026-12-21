@@ -259,3 +259,75 @@ def api_inbox_ack(request):
         return HttpResponseBadRequest("bad JSON")
     count = inbox.mark_all_read(up_to_id=up_to_id)
     return JsonResponse({"ok": True, "marked_read": count})
+
+
+_DEM_MAX_BYTES = 20 * 1024 * 1024
+_DEM_ALLOWED_EXTS = {".asc", ".npy", ".npz", ".tif", ".tiff"}
+
+
+def _validate_dem_magic(ext: str, head: bytes) -> str | None:
+    """Validate uploaded DEM file header magic bytes (WEB_APP_STANDARDS.md)."""
+    if ext == ".npy":
+        if not head.startswith(b"\x93NUMPY"):
+            return "File does not have a valid NumPy (.npy) header."
+    elif ext == ".npz":
+        if not head.startswith(b"PK\x03\x04"):
+            return "File does not have a valid NumPy archive (.npz) header."
+    elif ext in (".tif", ".tiff"):
+        if not (head.startswith(b"II*\x00") or head.startswith(b"MM\x00*") or head.startswith(b"II+\x00") or head.startswith(b"MM\x00+")):
+            return "File does not have a valid GeoTIFF (.tif/.tiff) header."
+    elif ext == ".asc":
+        try:
+            txt = head.decode("utf-8", errors="strict").lower()
+        except UnicodeDecodeError:
+            return "ASCII Grid (.asc) must be valid UTF-8 text."
+        if "ncols" not in txt and "nrows" not in txt:
+            return "ASCII Grid (.asc) missing required ncols/nrows header."
+    return None
+
+
+@require_POST
+def api_dem_upload(request):
+    """Phase 13D: Upload a custom DEM (.asc, .npy, .npz, .tif/.tiff) with strict validation."""
+    import secrets
+    import tempfile
+    from pathlib import Path
+
+    up = request.FILES.get("file")
+    if up is None:
+        return HttpResponseBadRequest("No DEM file uploaded (expected form field 'file').")
+    if up.size <= 0 or up.size > _DEM_MAX_BYTES:
+        return HttpResponseBadRequest(f"DEM file size must be between 1 byte and {_DEM_MAX_BYTES // (1024 * 1024)} MB.")
+    orig_name = Path(str(up.name or "")).name
+    ext = Path(orig_name).suffix.lower()
+    if ext not in _DEM_ALLOWED_EXTS:
+        return HttpResponseBadRequest(f"Unsupported DEM extension {ext!r}. Allowed: .asc, .npy, .npz, .tif, .tiff.")
+
+    raw = up.read()
+    magic_err = _validate_dem_magic(ext, raw[:512])
+    if magic_err:
+        return HttpResponseBadRequest(magic_err)
+
+    upload_dir = Path(tempfile.gettempdir()) / "pitcraft_dems"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    dest = upload_dir / f"dem_{secrets.token_hex(12)}{ext}"
+    dest.write_bytes(raw)
+    try:
+        world = get_world()
+        world.reset({"terrain": {"mode": "dem", "dem_path": str(dest)}})
+        t = world.sim.terrain
+        z_min = float(t.heights.min())
+        z_max = float(t.heights.max())
+    except ValueError as e:
+        dest.unlink(missing_ok=True)
+        return HttpResponseBadRequest(str(e))
+    return JsonResponse(
+        {
+            "ok": True,
+            "reply": f"Loaded custom DEM ({ext}, relief {z_min:.1f}–{z_max:.1f} m).",
+            "relief_m": round(z_max - z_min, 2),
+            "z_min_m": round(z_min, 2),
+            "z_max_m": round(z_max, 2),
+            "reset": True,
+        }
+    )

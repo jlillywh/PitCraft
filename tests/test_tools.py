@@ -349,6 +349,8 @@ def test_tool_specs_match_callable_tools():
         "blueprint_summary",
         "approve_blueprint",
         "draft_blueprint_expansion",
+        "reroute_haul_road",
+        "reroute_water_pipe",
         "engineering_tutor",
         "message_developer",
     }
