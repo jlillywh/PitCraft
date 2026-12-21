@@ -73,7 +73,7 @@ def build_engineering_report_md(world) -> str:
         f"| Live Cash Balance | ${float(ec.get('cash_balance_usd', 0.0)):,.2f} |",
         f"| Mine-Life NPV (@8%) / IRR / Payback | ${float(st.get('npv_usd', 0.0)):,.2f} / {irr_str} / {pb_str} |",
         f"| Waste Dump Rehabilitation / Closure Bond | {float(st.get('waste_rehab_pct', 0.0)):.1f}% / ${float(st.get('closure_bond_usd', 0.0)):,.2f} |",
-        f"| Scope 1+2 Carbon Emissions | {float(st.get('total_co2_t', 0.0)):,.2f} t CO₂e (Diesel {float(st.get('diesel_litres', 0.0)):,.0f} L, Elec {float(st.get('electricity_kwh', 0.0)):,.0f} kWh) |",
+        f"| Scope 1+2 Carbon Emissions | {float(st.get('total_co2_t', 0.0)):,.2f} t CO₂e (Diesel {float(st.get('diesel_total_l', 0.0)):,.0f} L, Elec {float(st.get('plant_kwh', 0.0)):,.0f} kWh, {st.get('carbon_rating', 'A')}) |",
         "",
         "## 5. Geotechnical & Blueprint Mentor Review",
         f"- **Pit Wall Stability:** FoS `{float(st.get('wall_fos', 2.0)):.2f}` (`{st.get('stability_status', 'safe')}`)",

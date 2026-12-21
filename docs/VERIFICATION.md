@@ -27,6 +27,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V19** | Full-Suite Release Security, 6-Stage Modeler Visual Audit & 3D Laptop-GPU Perf Gate: fixed WebGL geometry leak (`393 → 38`, 10.3× cut), 0 errors, refreshed `latest.png` + `demo.webm` | `scripts/release_security_audit.py` + `modeler_audit.mjs` + `test_3d_experience_perf.mjs` | ✅ PASS |
 | **V20** | WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene: `<main>` viewport landmark, 100% labeled controls (`6` subsurface/chat controls fixed), unique IDs, zero inline handlers, `:focus-visible` & `modeler_audit.mjs` | `tests/verify/test_v20_a11y_and_contracts.py` + `scripts/modeler_audit.mjs` | ✅ PASS (3/3) |
 | **V21** | 3-Pillar Mine Engineering Report & Bit-for-Bit Export Determinism: `/api/export/report.md`, `/api/export/water.csv`, `/api/export/economics.csv` live telemetry parity & byte-identical replay determinism | `tests/verify/test_v21_report_and_determinism.py` | ✅ PASS (2/2) |
+| **V22** | Kuz-Ram Blasting, Scope 1/2 Energy & Carbon Ledger & Export Key Parity: PF clamping/monotonicity, all 4 route kWh/t hand calcs & live `diesel_total_l`/`plant_kwh` export fix | `tests/verify/test_v22_energy_blast_and_export_parity.py` | ✅ PASS (6/6) |
 
 ---
 
@@ -312,3 +313,15 @@ Every mine-building stage is verified against strict conservation invariants, in
 |---|---|---|---|---|
 | `GET /api/export/report.md` 3-pillar & Geotech/Mentor telemetry parity | `copper_flotation` (24 h) | HTTP 200 `text/markdown`, all 5 sections, exact `tonnes_dug`, `cash_balance_usd`, `wall_fos`, `0.000000 t` mass & `0.000000 m³` water residuals | Exact match | ✅ PASS |
 | Bit-for-bit export determinism across independent runs | `gold_heap_leach` (18 h) | Byte-identical `report.md`, `water.csv`, and `economics.csv` across two fresh `World` instances | `rep1 == rep2`, `wat1 == wat2`, `eco1 == eco2` | ✅ PASS |
+
+---
+
+## Stage V22 — Kuz-Ram Blasting, Scope 1/2 Energy & Carbon Ledger & Export Key Parity (`tests/verify/test_v22_energy_blast_and_export_parity.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Kuz-Ram PF clamping (`0.12..0.60 kg/t`) & monotonicity | `0.05 → 0.95 kg/t` sweep | Higher PF → finer P80/X50, higher mill mult, lower kWh/t mult | Strictly monotonic across all 6 steps | `0` | ✅ PASS |
+| Scope 1 (diesel + ANFO) & Scope 2 (grid kWh) ledger vs. hand calc | All 4 routes (`cil`, `flotation`, `beneficiation`, `heap_leach`) + `8%` grade | Exact diesel, kWh, Scope 1, Scope 2, total CO₂e & zero-tonnes safety | Exact match across all 4 routes | `< 0.2 L` / `< 0.05 t CO₂e` | ✅ PASS |
+| Live non-zero `diesel_total_l`, `plant_kwh` & CO₂e export parity | `copper_flotation` (24 h) → `economics.csv` & `report.md` | Exact match to live `sim.stats()` | Exact non-zero parity | `< 0.2 L` | ✅ PASS |
+
+- **Real export key-mismatch bug caught & fixed during V22 (`mine/plant.py`, `mine/report.py`):** `export_economics_csv()` and `build_engineering_report_md()` previously looked up `diesel_litres` and `electricity_kwh` instead of `sim.stats()`'s actual keys `diesel_total_l` and `plant_kwh`, silently exporting `0` L diesel and `0` kWh electricity while reporting non-zero CO₂e. Fixed both exporters and verified exact non-zero parity (`14/14` V22 + V21 + V20 + owner checks green).

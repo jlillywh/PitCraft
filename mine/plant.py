@@ -708,8 +708,10 @@ def export_economics_csv(sim) -> str:
         ("lifecycle", "npv_usd", st.get("npv_usd", 0.0), "USD", "Discounted mine-life NPV"),
         ("lifecycle", "closure_bond_usd", st.get("closure_bond_usd", 0.0), "USD", "Unrehabilitated bond liability"),
         ("lifecycle", "waste_rehab_pct", st.get("waste_rehab_pct", 0.0), "%", "Waste dumps rehabilitated"),
-        ("carbon", "diesel_litres", st.get("diesel_litres", 0.0), "L", "Scope 1 diesel fuel burned"),
-        ("carbon", "electricity_kwh", st.get("electricity_kwh", 0.0), "kWh", "Scope 2 plant electricity"),
+        ("carbon", "diesel_total_l", st.get("diesel_total_l", 0.0), "L", "Scope 1 diesel fuel burned"),
+        ("carbon", "plant_kwh", st.get("plant_kwh", 0.0), "kWh", "Scope 2 plant electricity"),
+        ("carbon", "scope1_co2_t", st.get("scope1_co2_t", 0.0), "t_CO2e", "Scope 1 diesel + ANFO emissions"),
+        ("carbon", "scope2_co2_t", st.get("scope2_co2_t", 0.0), "t_CO2e", "Scope 2 grid electricity emissions"),
         ("carbon", "total_co2_t", st.get("total_co2_t", 0.0), "t_CO2e", "Combined Scope 1 + Scope 2 emissions"),
     ]
     for sec, key, val, unit, note in rows:
