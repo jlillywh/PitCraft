@@ -1285,6 +1285,9 @@ function buildLayout(layout) {
         }
       }
       const dozer = makeDozer(loadMat);
+      const dzTag = label(`DZ${dump.id}`);
+      dzTag.position.set(0, 5.4, 0);
+      dozer.obj.add(dzTag);
       g.add(dozer.obj);
       const st = S.dozerPhases.get(dump.id) || { phase: (dump.id * 0.31) % 1, slot: 0 };
       S.dozerPhases.set(dump.id, st);
@@ -1681,6 +1684,9 @@ function buildLayout(layout) {
     const sx = -ox;
     const sy = -oy;
     const fel = makeWheelLoader();
+    const felTag = label(`FEL${cv.id}`);
+    felTag.position.set(0, 6.2, 0);
+    fel.obj.add(felTag);
     g.add(fel.obj);
     const lSt = S.loaderPhases.get(cv.id) || { phase: 0 };
     S.loaderPhases.set(cv.id, lSt);
@@ -7602,7 +7608,7 @@ function updateDozersAnimation(dt) {
     const active = S.running && dz.hasMaterial;
     if (active) {
       const prev = dz.state.phase;
-      dz.state.phase = (dz.state.phase + dt * 0.085) % 1.0;
+      dz.state.phase = (dz.state.phase + dt * 0.125) % 1.0;
       if (dz.state.phase < prev) {
         dz.state.slot = (dz.state.slot + 1) % 3;
       }
@@ -7667,7 +7673,7 @@ function updateLoadersAnimation(dt) {
   for (const ld of S.loaders) {
     const active = activeGlobal && ld.hasOre;
     if (active) {
-      ld.state.phase = (ld.state.phase + dt * 0.11) % 1.0;
+      ld.state.phase = (ld.state.phase + dt * 0.145) % 1.0;
     }
     const p = ld.state.phase;
     // Two ground-level stations between reclaim hopper (hx, hy) and sloped ore toe along (sx, sy):
