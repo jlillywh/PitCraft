@@ -1342,7 +1342,7 @@ class MineSim:
                 ev.resolution_note = "Kept current dispatch mode and absorbed the +35% diesel surcharge."
         elif ev.kind == "cloudburst":
             if ch == "a":
-                self.dewater_pit = True
+                self.dewatering_on = True
                 self.trigger_storm_event(
                     depth_mm=ev.storm_depth_mm,
                     duration_hours=ev.storm_duration_h,

@@ -21,6 +21,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V13** | Save/Load Round-Trip, Day-1 Restart & 30-Day Campaign Replay Integrity: lossless mid-run/mid-expansion save-load, Iron dilution penalty, Day-1 rewind fidelity & 30-day multi-system stability | `tests/verify/test_v13_save_restart_replay_integrity.py` | ✅ PASS (4/4) |
 | **V14** | Pit Shell Optimizer, Blueprint Mentor Rules & API/Tool Contracts: route cost/recovery fix, sloped-wall hand calc, RF/Lane NPV curve, all 6 Mentor rules & executable fixes | `tests/verify/test_v14_optimizer_mentor_contracts.py` | ✅ PASS (7/7) |
 | **V15** | Real DEM Terrain, 3D Auto-Router, Pad/Road Earthworks & Repose Dump Geometry: C⁰ turn-penalized T-junction auto-router, symmetric Lipschitz <=10% road grading, pad cut/fill balance & 37° dump conservation | `tests/verify/test_v15_dem_autoroute_earthworks_robustness.py` | ✅ PASS (7/7) |
+| **V16** | Multi-Excavator Fleet Stress, Conveyor/Pipeline Gating & Living-Mine Feedback: `needs_conveyor`/`needs_pipeline` gating, 4-EX/12-truck CAPEX/conservation, 80%/100%/96% hysteresis, all 5 Phase 18A events & Cloudburst dewatering fix | `tests/verify/test_v16_fleet_gating_events_robustness.py` | ✅ PASS (4/4) |
 
 ---
 
@@ -231,3 +232,16 @@ Every mine-building stage is verified against strict conservation invariants, in
 - **Real civil/terrain engineering bugs caught & fixed during V15 (`mine/autoroute.py`, `mine/terrain.py`, `mine/tools.py`):**
   1. `mine/autoroute.py`: A* previously had a 3× step discontinuity at `grade == max_grade` (`4.0 → 12.0`) and zero heading-change penalty, creating un-drivable 10 m accordion sawtooth zigzags and duplicating parallel switchbacks on `sample_valley.asc` (`max_route_grade_pct = 20.89%`, triggering Blueprint Mentor warnings immediately after using Mentor's own "Auto-Route Smoother Roads" fix!). Replaced with a C⁰-continuous grade penalty, switchback turn penalty, obstacle-safe micro-hairpin smoothing, and true trunk-and-branch T-junction routing (saving >300 m of redundant road).
   2. `mine/terrain.py` & `mine/tools.py`: `grade_road_corridor()` previously used only a 5-point moving average without enforcing longitudinal `max_grade`, used nearest-sample quantization (causing 49 m³ reversal asymmetry), and stamped circular end-caps over parent trunk roads at T-junctions. Added symmetric convex forward/backward Lipschitz `<= max_grade` projection, sub-segment linear elevation interpolation (exact `< 0.5 m³` reversal symmetry), end-cap half-plane clipping, and `exclude_segments` protection for already-graded parent roads — dropping Valley DEM auto-routed `max_route_grade_pct` from **`20.89% → 8.49%`** with zero Blueprint Mentor warnings (`44/44` V15 + DEM + autoroute + roads + terrain + mentor + owner tests green).
+
+---
+
+## Stage V16 — Multi-Excavator Fleet Stress, Conveyor/Pipeline Gating & Living-Mine Feedback (`tests/verify/test_v16_fleet_gating_events_robustness.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Physical plant connection gating (`needs_conveyor` → `needs_pipeline` → `running`) | `AU-EASY-101` bare build | `0.0 t` processed while missing conveyor or slurry pipeline; clean unlock + mass/water closure once linked | Exact state progression & `0.0` balance drift | `< 1e-4 t` / `< 1e-3 m³` | ✅ PASS |
+| Heavy fleet stress (`+2` EX, bucket upgrade, `12` trucks, `queue_aware`) + `fleet_overtrucked` advisor | `iron_beneficiation` + `gold_heap_leach` | Exact CAPEX delta, `0.0` mass/volume/water errors across 4×3 h steps; 1 EX + 10 trucks raises `fleet_overtrucked` with Cause/Effect/Fix | Exact match & alert emitted | `< 1e-5 t` / `< 1e-4 m³` | ✅ PASS |
+| Stockpile `80%` throttle, `100%` halt & `< 96%` resume hysteresis + `< 4 h` low-feed & starvation | `copper_flotation` | `85% → dump_high`, `100% → dump_full`, `98% → still halted`, `92% → resumed`, `2 h → mill_low_feed_1`, `0 t → mill_starved_1` | Exact hysteresis & alert states | `0` | ✅ PASS |
+| All 5 Phase 18A Living Mine events (`metal_rally`, `metal_dip`, `fuel_spike`, `cloudburst`, `truck_breakdown`) | `gold_heap_leach` | Honest revenue/OPEX/cutoff/dispatch/dewatering/storm effects & exact expiration back to `1.0×` | All 5 verified, `0.0 m³` storm closure | `< 1e-4 m³` / `< $1.00` | ✅ PASS |
+
+- **Real operational event bug caught & fixed during V16 (`mine/haulage.py`, `tests/test_phase18a_news_events.py`):** `respond_market_event()` for `cloudburst` Option A (*"Pre-Emptive Dewatering Surge — Force Pit Dewatering ON"*) previously set a nonexistent attribute `self.dewater_pit = True` instead of the real hydrology switch `self.dewatering_on = True`, so choosing pre-emptive dewatering during a cloudburst silently left pit dewatering OFF! Fixed to `self.dewatering_on = True` and updated the Phase 18A test to assert the real `dewatering_on` flag (`11/11` V16 + Phase 18A + owner tests green).

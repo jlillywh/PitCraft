@@ -81,11 +81,11 @@ def test_cloudburst_fuel_dip_and_breakdown_apply_real_engineering_effects():
     assert tools.respond_market_event(w, event_id=e_brk["event"]["id"], choice="a")["ok"]
     assert w.sim.event_opex_delta_usd == pytest.approx(opex_before + 35000.0, abs=1e-2)
 
-    # 4. Cloudburst Option A -> forces dewater_pit ON and fires real 85 mm / 12 h storm with 0.0 m3 closure
-    w.sim.dewater_pit = False
+    # 4. Cloudburst Option A -> forces dewatering_on ON and fires real 85 mm / 12 h storm with 0.0 m3 closure
+    w.sim.dewatering_on = False
     e_cb = tools.trigger_market_event(w, kind="cloudburst")
     assert tools.respond_market_event(w, event_id=e_cb["event"]["id"], choice="a")["ok"]
-    assert w.sim.dewater_pit is True
+    assert w.sim.dewatering_on is True
     assert w.sim.active_storm is not None
     w.advance(14 * 3600)
     assert w.sim.water_balance()["water_balance_error_m3"] == pytest.approx(0.0, abs=1e-4)
