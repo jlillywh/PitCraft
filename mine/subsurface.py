@@ -10,7 +10,6 @@ Pure Python + NumPy (no Django imports). Supports two subsurface views:
 from __future__ import annotations
 
 import base64
-import math
 
 import numpy as np
 

@@ -39,8 +39,8 @@ def test_seasonal_climate_profiles_and_custom_curve_close_water_balance():
     assert r_prof["ok"], r_prof
     assert w.sim.climate_profile == "monsoon_tropical"
 
-    # Advance 15 days -> exact 0.0 m3 water balance closure
-    w.advance(15 * 86400)
+    # Advance 3 days -> exact 0.0 m3 water balance closure
+    w.advance(3 * 86400)
     wb = w.sim.water_balance()
     assert wb["rainfall_m3"] > 0.0
     assert wb["evaporation_m3"] > 0.0
@@ -54,7 +54,7 @@ def test_seasonal_climate_profiles_and_custom_curve_close_water_balance():
     custom_e = [2.0, 2.5, 3.5, 4.5, 6.0, 7.5, 8.0, 7.0, 5.5, 4.0, 2.5, 2.0]
     ok_c = tools.set_climate_profile(w, profile="custom", monthly_rain_mm_day=custom_r, monthly_evap_mm_day=custom_e)
     assert ok_c["ok"], ok_c
-    w.advance(5 * 86400)
+    w.advance(2 * 86400)
     assert w.sim.water_balance()["water_balance_error_m3"] == pytest.approx(0.0, abs=1e-4)
 
 

@@ -12,7 +12,7 @@ import math
 from typing import Callable, Sequence
 
 from . import commands, inbox
-from .autoroute import evaluate_road_profile, plan_auto_haul_roads
+from .autoroute import plan_auto_haul_roads
 from .geotech import evaluate_pit_stability
 from .plant import (
     PROCESSING_ROUTES,

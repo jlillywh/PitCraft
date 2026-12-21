@@ -12,7 +12,6 @@ from typing import Any
 import numpy as np
 
 from .geotech import evaluate_pit_stability
-from .route import Route
 
 
 def _rect_ore_tonnes(block_model, density: float, cutoff: float, rect: tuple[float, float, float, float]) -> float:

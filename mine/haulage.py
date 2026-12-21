@@ -22,8 +22,6 @@ from .geology import TROY_OZ_G, BlockModel, Drillhole, grams_to_oz
 from .geotech import evaluate_pit_stability
 from .layout import MineLayout
 from .plant import (
-    PROCESSING_ROUTES,
-    ProcessingPlant,
     compute_economics,
     compute_layout_capex,
     compute_lifecycle_economics,

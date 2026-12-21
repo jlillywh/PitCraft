@@ -2,12 +2,13 @@
 
 [![tests](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml/badge.svg)](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml)
 
-A 3D gold mine simulator in the browser (Phases 1–7 complete): load flat ground or a real DEM,
-explore a hidden 3D gold deposit by drilling, draw pits, waste dumps, ore stockpiles, processing
-plants, tailings facilities and haul roads graphically on the map (or by typed commands, voice,
-or an AI agent), blast rock, haul up in-pit ramps, mill ore, and track live economics and
-site-wide water & tailings balances.
-See `ROADMAP.md` for what was built and `ASSUMPTIONS.md` for all engineering numbers.
+A 3D physics-based mining engineering simulator in the browser (Phases 1–17 complete): explore a
+seeded 3D Gold, Copper, or Iron deposit, plan your mine in 2D Blueprint Mode ($0 upfront CAPEX),
+review your layout with the AI Blueprint Mentor, watch crews build your site in 3D, and operate
+a profitable, zero-discharge mine with exact mass, metal, topsoil, water, and energy/carbon balances.
+
+- **New to PitCraft?** Read the student quick-start guide: [`HOW_TO_PLAY.md`](HOW_TO_PLAY.md)
+- **Engineering numbers & roadmap:** See [`ASSUMPTIONS.md`](ASSUMPTIONS.md), [`ROADMAP.md`](ROADMAP.md), and [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Run
 ```bash
@@ -114,9 +115,42 @@ Start from a fresh bare map (`reset`) to discover the hidden gold deposit (defau
 *(To load the pre-placed Phase 1 starter mine instead of bare ground, set `start = "demo"` under
 `[scenario]` in `pitcraft.toml`.)*
 
-## Test
+## Developer Guide (Setup, Run & Test)
+
+### 1. Local Setup
 ```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+No Node build step is required for the web app (plain ES-module JavaScript + Three.js via import map). Node.js (with Playwright Chromium) is only needed for optional browser E2E & visual audits.
+
+### 2. Run Locally
+```bash
+.venv/bin/python manage.py runserver 127.0.0.1:8000
+```
+Open http://127.0.0.1:8000/. All configuration lives in `pitcraft.toml` (loaded by `mine/config.py`).
+
+### 3. Architecture
+- `mine/` — Pure-Python simulation engine (zero Django imports): `terrain.py`, `geology.py`, `haulage.py` (SimPy cycles & ledgers), `plant.py`, `water.py`, `blueprint.py`, `missions.py`, `optimize.py`, `energy_blast.py`, `mentor.py`, `tools.py`, `world.py`.
+- `web/` — Thin Django JSON API views (`/api/state`, `/api/tick`, `/api/tool`, `/api/command`, `/api/say`, `/api/dem/upload`), security middleware (`web/middleware.py`: nonce CSP + per-endpoint rate limits), and Three.js front end (`web/static/web/js/app.js`).
+- `tests/` — Pytest suite covering physics, mass/water/topsoil closure, campaign scoring, optimization, mentor rules, CSP/XSS security, and accessibility.
+
+### 4. Test & Quality Gates
+```bash
+# Full Python unit & integration suite (all 300+ tests)
 .venv/bin/python -m pytest
+
+# Owner's hand-calculation checks only (never edit these to make tests pass)
+.venv/bin/python -m pytest tests/test_my_checks.py -v
+
+# Release dependency & security audit
+.venv/bin/python scripts/release_security_audit.py
+
+# Browser E2E, responsive & 3D laptop-GPU performance audits (requires Node + Chromium)
+node scripts/modeler_audit.mjs --screenshots /tmp/pitcraft-audit
+node scripts/student_bugbash_audit.mjs
+node scripts/test_3d_experience_perf.mjs
+node scripts/perf_longtask_audit.mjs
 ```
 Tests also run on GitHub after every push (Actions tab).
 

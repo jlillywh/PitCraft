@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from .geology import DOMAIN_SULFIDE, TROY_OZ_G, BlockModel
+from .geology import TROY_OZ_G, BlockModel
 from .plant import PROCESSING_ROUTES
 
 
