@@ -22,6 +22,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V14** | Pit Shell Optimizer, Blueprint Mentor Rules & API/Tool Contracts: route cost/recovery fix, sloped-wall hand calc, RF/Lane NPV curve, all 6 Mentor rules & executable fixes | `tests/verify/test_v14_optimizer_mentor_contracts.py` | ✅ PASS (7/7) |
 | **V15** | Real DEM Terrain, 3D Auto-Router, Pad/Road Earthworks & Repose Dump Geometry: C⁰ turn-penalized T-junction auto-router, symmetric Lipschitz <=10% road grading, pad cut/fill balance & 37° dump conservation | `tests/verify/test_v15_dem_autoroute_earthworks_robustness.py` | ✅ PASS (7/7) |
 | **V16** | Multi-Excavator Fleet Stress, Conveyor/Pipeline Gating & Living-Mine Feedback: `needs_conveyor`/`needs_pipeline` gating, 4-EX/12-truck CAPEX/conservation, 80%/100%/96% hysteresis, all 5 Phase 18A events & Cloudburst dewatering fix | `tests/verify/test_v16_fleet_gating_events_robustness.py` | ✅ PASS (4/4) |
+| **V17** | Campaign Missions (M1–M4), Starter Scenarios & Live Star-Scoring Integrity: live `wall_fos` enforcement fix, 0–3★ rubrics, M1→M4 unlock chain & all 3 starters 48 h conservation | `tests/verify/test_v17_campaign_missions_robustness.py` | ✅ PASS (9/9) |
 
 ---
 
@@ -245,3 +246,16 @@ Every mine-building stage is verified against strict conservation invariants, in
 | All 5 Phase 18A Living Mine events (`metal_rally`, `metal_dip`, `fuel_spike`, `cloudburst`, `truck_breakdown`) | `gold_heap_leach` | Honest revenue/OPEX/cutoff/dispatch/dewatering/storm effects & exact expiration back to `1.0×` | All 5 verified, `0.0 m³` storm closure | `< 1e-4 m³` / `< $1.00` | ✅ PASS |
 
 - **Real operational event bug caught & fixed during V16 (`mine/haulage.py`, `tests/test_phase18a_news_events.py`):** `respond_market_event()` for `cloudburst` Option A (*"Pre-Emptive Dewatering Surge — Force Pit Dewatering ON"*) previously set a nonexistent attribute `self.dewater_pit = True` instead of the real hydrology switch `self.dewatering_on = True`, so choosing pre-emptive dewatering during a cloudburst silently left pit dewatering OFF! Fixed to `self.dewatering_on = True` and updated the Phase 18A test to assert the real `dewatering_on` flag (`11/11` V16 + Phase 18A + owner tests green).
+
+---
+
+## Stage V17 — Campaign Missions (M1–M4), Starter Scenarios & Live Star-Scoring Integrity (`tests/verify/test_v17_campaign_missions_robustness.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Live `sim.stats()` metric completeness & real `wall_fos` enforcement | `AU-EASY-101` (`84°/0.5m` unsafe vs `58°/6m` safe) | All 16 mission keys present; unsafe pit (`FoS < 1.30`) fails M1/M2/M4 Star 3; safe pit (`FoS >= 1.30`) passes | Exact match | `0` | ✅ PASS |
+| All 4 missions `0/1/2/3★` rubrics, `M1 → M2 → M3 → M4` unlock chain & `best_stars` high-water mark | Isolated `tmp_path` progress JSON | Failed Star 1 → `0★` & locked; passing unlocks next; lower re-score keeps higher `best_stars` | Exact `[3, 2, 3, 3]` & all 4 unlocked | `0` | ✅ PASS |
+| All 3 commodity starter scenarios 48 h launch, milling, revenue & conservation | `gold_heap_leach`, `copper_flotation`, `iron_beneficiation` | Exact deposit/route, `CAPEX > 0`, `ore_processed > 0`, `revenue > 0`, closed mass & water | All 3 pass cleanly | `< 1e-4 t` / `< 1e-3 m³` | ✅ PASS |
+| All 4 campaign missions clean launch configuration | `M1–M4` | Exact `seed_code`, `climate_profile`, `budget_usd`, `zero_discharge=True`, `blueprint.mode=True`, `$0` initial CAPEX | Exact match across all 4 | `0.0` | ✅ PASS |
+
+- **Real campaign-scoring bug caught & fixed during V17 (`mine/missions.py`):** `evaluate_mission()` previously read `stats.get("pit_wall_fos", 2.0)` whereas live `MineSim.stats()` emits `"wall_fos"` — causing Missions 1, 2, and 4 Star 3 safety checks to silently default to `FoS = 2.0` and award the safety star even on failing pit walls (`wall_fos < 1.30`)! Fixed to read `stats.get("wall_fos")` first (with fallback to `pit_wall_fos` for unit-test compatibility), verified with `15/15` V17 + Phase 15 + owner tests green.

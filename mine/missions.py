@@ -169,7 +169,10 @@ def evaluate_mission(
     gold_oz = float(stats.get("gold_recovered_oz", 0.0))
     capex = float(stats.get("capex_usd", 0.0))
     cash = float(stats.get("cash_balance_usd", 0.0))
-    fos = float(stats.get("pit_wall_fos", 2.0))
+    raw_fos = stats.get("wall_fos")
+    if raw_fos is None:
+        raw_fos = stats.get("pit_wall_fos", 2.0)
+    fos = float(raw_fos)
     discharge = float(stats.get("river_discharge_m3", 0.0))
     pit_depth = float(stats.get("pit_water_depth_m", 0.0))
     tph = float(stats.get("productivity_tph", 0.0))
