@@ -90,3 +90,26 @@ def test_cloudburst_fuel_dip_and_breakdown_apply_real_engineering_effects():
     w.advance(14 * 3600)
     assert w.sim.water_balance()["water_balance_error_m3"] == pytest.approx(0.0, abs=1e-4)
     assert w.sim.mass_balance()["error_t"] == pytest.approx(0.0, abs=1e-5)
+
+
+def test_event_pacing_enforces_calm_cooldown_and_mute_toggle():
+    """Playtest polish: events never overlap back-to-back, keep >= 2 calm days after expiry, and honor mute."""
+    eng = EventEngine(seed=101, deposit="gold", enabled=True)
+    # No events during early-game runway (days 0..4)
+    for d in range(5):
+        assert eng.maybe_trigger(d * 86400.0, mine_operating=True) is None
+    # First event arrives between day 5 and day 7
+    ev1 = None
+    for h in range(5 * 24, 7 * 24 + 1, 6):
+        ev1 = eng.maybe_trigger(h * 3600.0, mine_operating=True)
+        if ev1 is not None:
+            break
+    assert ev1 is not None
+    # Answer immediately; no second event may fire while ev1 is active or within 2.0 calm days of ev1.end_s
+    eng.pending_event_id = None
+    ev1.chosen = "b"
+    assert eng.maybe_trigger(ev1.end_s - 3600.0, mine_operating=True) is None
+    assert eng.maybe_trigger(ev1.end_s + 1.5 * 86400.0, mine_operating=True) is None
+    # Muting prevents any automatic trigger even weeks later
+    eng.enabled = False
+    assert eng.maybe_trigger(ev1.end_s + 30.0 * 86400.0, mine_operating=True) is None

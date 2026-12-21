@@ -6629,6 +6629,10 @@ function openNewsEventModal(ev) {
 function updateNewsTicker(news) {
   _lastNewsState = news || null;
   const el = $('news-ticker');
+  const muteBtn = $('btn-event-mute');
+  if (muteBtn && news) {
+    muteBtn.textContent = news.enabled ? 'Mute News' : 'Resume News';
+  }
   if (!el || !news) return;
   const pending = news.pending_event || null;
   const active = Array.isArray(news.active_events) ? news.active_events : [];
@@ -6666,6 +6670,15 @@ $('news-ticker')?.addEventListener('click', () => {
 $('btn-event-close')?.addEventListener('click', () => {
   const modal = $('event-modal');
   if (modal) modal.hidden = true;
+});
+
+$('btn-event-mute')?.addEventListener('click', async () => {
+  const nextEnabled = !(_lastNewsState?.enabled ?? true);
+  const r = await callTool('set_news_events', { enabled: nextEnabled });
+  if (r?.ok) {
+    if (!nextEnabled && $('event-modal')) $('event-modal').hidden = true;
+    await loadFull();
+  }
 });
 
 async function submitNewsChoice(choice) {

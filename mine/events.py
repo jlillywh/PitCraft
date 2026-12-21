@@ -114,7 +114,8 @@ class EventEngine:
         self.enabled = bool(enabled)
         self._rng = random.Random(self.seed * 7919 + 1801)
         self._next_id = 1
-        self._next_schedule_s = 4.0 * DAY_S + self._rng.uniform(0.0, 2.0 * DAY_S)
+        # Give students a calm 5-7 day early-game runway before the first news event arrives
+        self._next_schedule_s = 5.0 * DAY_S + self._rng.uniform(0.0, 2.0 * DAY_S)
         self._deck: list[str] = []
         self.events: list[NewsEvent] = []
         self.pending_event_id: int | None = None
@@ -251,16 +252,27 @@ class EventEngine:
         )
 
     def maybe_trigger(self, now_s: float, *, mine_operating: bool) -> NewsEvent | None:
-        """Deterministically trigger the next scheduled event once the mine is operating."""
+        """Deterministically trigger the next scheduled event once the mine is operating.
+
+        Playtest-tuned pacing:
+          - Never stacks while a pending popup is unanswered.
+          - Never interrupts while another market/weather event is still active.
+          - Guarantees at least 2.0 calm days after the previous event ends before firing again.
+        """
         if not self.enabled or not mine_operating:
             return None
-        # Don't stack a new popup while a student hasn't answered the current one
         if self.pending_event_id is not None:
             return None
+        if self.active_events(now_s):
+            return None
+        if self.events:
+            last_end = max(ev.end_s for ev in self.events)
+            if now_s < last_end + 2.0 * DAY_S:
+                return None
         if now_s < self._next_schedule_s:
             return None
         ev = self.trigger(now_s)
-        self._next_schedule_s = now_s + (5.5 + self._rng.uniform(0.0, 2.5)) * DAY_S
+        self._next_schedule_s = now_s + (7.5 + self._rng.uniform(0.0, 3.0)) * DAY_S
         return ev
 
     def trigger(self, now_s: float, kind: str | None = None) -> NewsEvent:

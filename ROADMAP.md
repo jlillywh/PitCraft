@@ -233,4 +233,5 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 - **18D — Classroom Challenge Codes & Replay Ghost:** Shareable challenge codes (`seed_code + mission_id + target_score`) for classmate/lab comparisons.
 
 ## Open CEO Questions
-- *(None — Q1 push and Q2 Phase 18A answered 2026-12-21.)*
+- Which Phase 18 student feature should we build next: underground mining (18B), audio + classroom reports (18C), or classroom challenge codes (18D)? I recommend audio + classroom reports (18C).
+  Details: (18B) Underground Transition & Decline Portal (open-pit to underground stope hoisting when strip ratio peaks); (18C) Optional muted-by-default procedural WebAudio SFX + celebratory star-fanfare + 1-click Classroom Engineering Report export (PDF/HTML); (18D) Shareable Classroom Challenge Codes (`seed_code + mission_id + target_score`) for student lab comparisons.
