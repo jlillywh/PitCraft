@@ -5590,6 +5590,141 @@ function updateHud(state) {
 }
 
 // ---------------------------------------------------------------- console
+function renderCampaignResults(ev) {
+  const box = $('campaign-results');
+  if (!box) return;
+  box.replaceChildren();
+  if (!ev || !ev.ok) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const head = document.createElement('div');
+  head.className = 'camp-res-head';
+  const titleSpan = document.createElement('span');
+  titleSpan.textContent = `Mission ${ev.number}: ${ev.title} — ${ev.goal_met ? 'COMPLETE!' : 'In Progress'}`;
+  const starSpan = document.createElement('span');
+  starSpan.className = 'camp-stars';
+  starSpan.textContent = '★'.repeat(ev.stars || 0) + '☆'.repeat(Math.max(0, 3 - (ev.stars || 0)));
+  head.append(titleSpan, starSpan);
+  box.appendChild(head);
+
+  const sum = document.createElement('div');
+  sum.textContent = String(ev.goal_summary || '');
+  box.appendChild(sum);
+
+  for (const c of (ev.criteria || [])) {
+    const row = document.createElement('div');
+    row.className = `camp-crit-row ${c.earned ? 'earned' : 'missed'}`;
+    row.textContent = `${c.earned ? '★' : '☆'} ${c.pillar}: ${c.reason}`;
+    box.appendChild(row);
+  }
+  if (ev.unlocked_next) {
+    const unl = document.createElement('div');
+    unl.className = 'camp-crit-row earned';
+    unl.textContent = `Unlocked next mission: ${ev.unlocked_next}!`;
+    box.appendChild(unl);
+  }
+}
+
+async function openCampaignPanel(showResults = false) {
+  const panel = $('campaign-panel');
+  if (!panel) return;
+  panel.hidden = false;
+  if ($('camp-cur-seed') && S.lastStats?.geology_seed_code) {
+    $('camp-cur-seed').textContent = S.lastStats.geology_seed_code;
+  }
+  const r = await callTool('list_campaign_missions', {});
+  const list = r?.result?.missions || [];
+  const grid = $('campaign-list');
+  if (!grid) return;
+  grid.replaceChildren();
+  for (const m of list) {
+    const card = document.createElement('div');
+    card.className = `camp-card${m.active ? ' active' : ''}${m.unlocked ? '' : ' locked'}`;
+    card.dataset.missionId = m.id;
+
+    const head = document.createElement('div');
+    head.className = 'camp-card-head';
+    const title = document.createElement('span');
+    title.className = 'camp-title';
+    title.textContent = `M${m.number}. ${m.title}`;
+    const stars = document.createElement('span');
+    stars.className = 'camp-stars';
+    stars.textContent = m.unlocked
+      ? ('★'.repeat(m.best_stars || 0) + '☆'.repeat(Math.max(0, 3 - (m.best_stars || 0))))
+      : 'Locked';
+    head.append(title, stars);
+
+    const tag = document.createElement('div');
+    tag.className = 'camp-tagline';
+    tag.textContent = `${m.tagline} (${m.seed_code})`;
+
+    const goal = document.createElement('div');
+    goal.className = 'camp-goal';
+    goal.textContent = `Goal: ${m.primary_goal_text}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'camp-actions';
+    const btnStart = document.createElement('button');
+    btnStart.type = 'button';
+    btnStart.className = 'mg-btn';
+    btnStart.dataset.startMission = m.id;
+    btnStart.disabled = !m.unlocked;
+    btnStart.textContent = m.active ? 'Restart Mission' : (m.unlocked ? 'Start Mission' : 'Complete Previous');
+    btnStart.addEventListener('click', async () => {
+      const res = await callTool('start_campaign_mission', { mission_id: m.id });
+      if (res?.ok !== false) {
+        panel.hidden = true;
+        if (res?.result?.student_tip) log(`Mission Tip: ${res.result.student_tip}`, 'agent');
+      }
+    });
+    actions.appendChild(btnStart);
+
+    if (m.active) {
+      const btnEval = document.createElement('button');
+      btnEval.type = 'button';
+      btnEval.id = 'btn-campaign-eval';
+      btnEval.className = 'mg-scen';
+      btnEval.textContent = 'Check Score';
+      btnEval.addEventListener('click', async () => {
+        const evRes = await callTool('evaluate_campaign_mission', {});
+        renderCampaignResults(evRes?.result || evRes);
+        await openCampaignPanel(false);
+      });
+      actions.appendChild(btnEval);
+    }
+
+    card.append(head, tag, goal, actions);
+    grid.appendChild(card);
+  }
+  if (showResults && S.lastStats?.active_mission_id) {
+    const evRes = await callTool('evaluate_campaign_mission', {});
+    renderCampaignResults(evRes?.result || evRes);
+  }
+}
+
+$('btn-campaign-open')?.addEventListener('click', () => openCampaignPanel(true));
+$('menu-campaign-missions')?.addEventListener('click', () => { closeMenus(); openCampaignPanel(true); });
+$('btn-campaign-close')?.addEventListener('click', () => { if ($('campaign-panel')) $('campaign-panel').hidden = true; });
+$('btn-seed-apply')?.addEventListener('click', async () => {
+  const code = ($('inp-seed-code')?.value || '').trim();
+  if (!code) return;
+  const r = await callTool('set_geology_seed', { seed_code: code });
+  if (r?.ok !== false && $('camp-cur-seed')) {
+    $('camp-cur-seed').textContent = r?.result?.seed_code || code.toUpperCase();
+  }
+});
+$('btn-seed-random')?.addEventListener('click', async () => {
+  const rnd = Math.floor(100 + Math.random() * 8900);
+  const code = `AU-EASY-${rnd}`;
+  if ($('inp-seed-code')) $('inp-seed-code').value = code;
+  const r = await callTool('set_geology_seed', { seed_code: code });
+  if (r?.ok !== false && $('camp-cur-seed')) {
+    $('camp-cur-seed').textContent = r?.result?.seed_code || code;
+  }
+});
+
 function log(text, cls = 'sys') {
   const el = document.createElement('div');
   el.className = cls;

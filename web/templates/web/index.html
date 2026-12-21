@@ -28,6 +28,7 @@
           <button id="btn-save" class="menu-action" type="button" role="menuitem" title="Save or load a mine project">Save / Load Project…</button>
           <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-restart-sim" title="Rewind to Day 1 00:00 keeping all built mine components, roads, ponds &amp; fleet (pit unexcavated)">Restart Simulation (Keep Mine)</button>
           <button id="btn-reset" class="menu-action" type="button" role="menuitem" title="Clear all built components and start from bare ground at Day 1 00:00">Blank Slate (Reset All)</button>
+          <button id="menu-campaign-missions" class="menu-action" type="button" role="menuitem" title="Open Student Campaign Missions with 3-star scoring and seeded geology">Campaign Missions &amp; Seeds…</button>
           <div class="menu-sep"></div>
           <div class="menu-group-lbl">Starter Scenarios</div>
           <button class="menu-action scenario-btn" data-scenario="gold_heap_leach" type="button" role="menuitem" title="Arid Gold Oxide Heap Leach mine (zero slurry, sulfide refractory lesson)">Gold Oxide Heap Leach</button>
@@ -655,6 +656,7 @@
         <div class="mg-row">
           <span id="mg-badge" class="mg-badge">Mission 1/6</span>
           <span id="mg-text" class="mg-text">Explore: Drill ≥ 4 holes to map the hidden orebody</span>
+          <button id="btn-campaign-open" type="button" class="mg-btn" title="Open Student Campaign Missions (goals, 3-star scoring &amp; shareable geology seeds)">Campaign</button>
           <button id="btn-mg-hint" type="button" class="mg-btn" title="Ask the Embedded AI Tutor for guidance on this stage">Tutor Hint</button>
           <span class="mg-sep"></span>
           <span class="mg-lbl">Scenarios:</span>
@@ -712,6 +714,26 @@
         </div>
         <svg id="wb-hydro-svg" viewBox="0 0 760 78" role="img" aria-label="Seasonal climate hydrograph"></svg>
       </div>
+    </div>
+  </section>
+
+  <section id="campaign-panel" class="panel" hidden aria-label="Student Campaign Missions and Seeded Geology">
+    <div class="panel-head sub-header">
+      <h2>Campaign Missions &amp; Seeded Geology</h2>
+      <div class="head-btns">
+        <button id="btn-campaign-close" type="button" aria-label="Close campaign missions" title="Close campaign missions">×</button>
+      </div>
+    </div>
+    <div class="panel-body camp-body">
+      <div class="camp-seed-bar">
+        <span class="camp-seed-lbl">Geology Seed:</span>
+        <input id="inp-seed-code" type="text" value="AU-EASY-42" aria-label="Shareable geology seed code" placeholder="AU-EASY-42">
+        <button id="btn-seed-apply" type="button" class="mg-btn">Load Seed</button>
+        <button id="btn-seed-random" type="button" class="mg-scen" title="Generate a fresh beginner-friendly Easy gold seed">Random Easy</button>
+        <span id="camp-cur-seed" class="wb-badge">AU-STD-42</span>
+      </div>
+      <div id="campaign-results" class="camp-results" hidden></div>
+      <div id="campaign-list" class="camp-grid"></div>
     </div>
   </section>
 
