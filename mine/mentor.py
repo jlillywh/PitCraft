@@ -161,7 +161,7 @@ def review_mine_blueprint(world) -> dict[str, Any]:
         if disturbed_m2 > 0.0:
             storm_runoff_m3 = disturbed_m2 * 0.120 * 0.45  # 120 mm storm * 0.45 runoff coeff
             pond_cap_m3 = sum(
-                max(0.0, wp.max_volume_m3 - wp.volume_m3) for wp in layout.water_ponds.values()
+                max(0.0, wp.capacity_m3 - wp.volume_m3) for wp in layout.water_ponds.values()
             )
             if pond_cap_m3 < storm_runoff_m3 * 0.80:
                 px, py = _find_free_pond_rect(world, 55.0, 48.0)

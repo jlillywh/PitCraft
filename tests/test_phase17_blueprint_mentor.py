@@ -58,3 +58,16 @@ def test_mentor_flags_steep_dem_haul_road_and_rewards_clean_mine():
     rules = {f["rule"] for f in rev["findings"]}
     assert "haul_road_grade" in rules
     assert "closure_rehab" in rules
+
+
+def test_mentor_review_handles_water_ponds_without_error():
+    """Regression: review_blueprint must read WaterPond.capacity_m3 cleanly (no AttributeError)."""
+    w = World(load_config())
+    tools.start_campaign_mission(w, mission_id="m1_first_gold")
+    tools.propose_pit(w, x=155, y=150, width=85, length=75, depth=20)
+    tools.confirm_build(w)
+    tools.propose_water_pond(w, x=185, y=55, width=60, length=45, kind="contact_pond", depth_m=6)
+    tools.confirm_build(w)
+    rev = tools.review_blueprint(w)
+    assert rev["ok"] is True
+    assert "grade" in rev and "findings" in rev

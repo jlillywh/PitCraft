@@ -209,7 +209,26 @@ function makeDioramaTextures() {
   strataTex.colorSpace = THREE.SRGBColorSpace;
   strataTex.anisotropy = maxAniso;
 
-  return { terrain: terrainTex, road: roadTex, steel: steelTex, strata: strataTex };
+  // 5. Tileable procedural water-ripple texture (scrolled via UV offset in animate() — zero extra draw calls!)
+  const wc = mkCanvas(128, 128);
+  const wctx = wc.getContext('2d');
+  wctx.fillStyle = '#d8f0ff';
+  wctx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 42; i++) {
+    const rx = rnd() * 128, ry = rnd() * 128;
+    const rw = 14 + rnd() * 28, rh = 3 + rnd() * 5;
+    wctx.fillStyle = rnd() > 0.45 ? 'rgba(255,255,255,0.22)' : 'rgba(14,85,135,0.16)';
+    wctx.beginPath();
+    wctx.ellipse(rx, ry, rw, rh, 0.15, 0, Math.PI * 2);
+    wctx.fill();
+  }
+  const waterTex = new THREE.CanvasTexture(wc);
+  waterTex.wrapS = waterTex.wrapT = THREE.RepeatWrapping;
+  waterTex.repeat.set(4, 4);
+  waterTex.colorSpace = THREE.SRGBColorSpace;
+  waterTex.anisotropy = maxAniso;
+
+  return { terrain: terrainTex, road: roadTex, steel: steelTex, strata: strataTex, water: waterTex };
 }
 const TEX = makeDioramaTextures();
 
@@ -254,7 +273,7 @@ const S = {
   topsoilDozers: new Map(), topsoilLoader: null, topsoilTrucks: new Map(), topsoilWindrow: null, wasTopsoilStripping: false, topsoilOpsActive: false,
   conveyorBelts: [], dumpRamps: [], pitWallRamps: new Map(), dozers: [], loaders: [],
   plantAgitators: [], plantVapors: [], tsfSpigots: [], tsfPonds: [],
-  flowPulses: [], pumpBeacons: [],
+  flowPulses: [], pumpBeacons: [], constructionRigs: [],
   waterTruck: null, drillRig: null, animClock: 0, seqAutoCollapsed: false,
   dozerPhases: new Map(), loaderPhases: new Map(),
   pitLakeGroup: null, networkHighlightGroup: null, lastStats: null, lastWaterNetwork: null, lastReadiness: null, pinnedInspect: null,
@@ -438,8 +457,9 @@ function buildTerrain(t) {
       metalness: 0.02,
     })
   );
+  // Terrain receives shadows from equipment/plants/dams without wasting 400k self-shadow triangles on laptop GPUs
   S.terrain.receiveShadow = true;
-  S.terrain.castShadow = true;
+  S.terrain.castShadow = false;
   scene.add(S.terrain);
 
   // Center directional shadow frustum cleanly on the tabletop terrain
@@ -1432,7 +1452,7 @@ function buildLayout(layout) {
   S.pumpBeacons = [];
   const damMat = new THREE.MeshStandardMaterial({ color: 0x827665, map: TEX.terrain, roughness: 0.94, metalness: 0.02 });
   const beachMat = new THREE.MeshStandardMaterial({ color: 0xb9aa90, map: TEX.terrain, roughness: 0.95, metalness: 0.01 });
-  const pondMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.16, metalness: 0.18, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+  const pondMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, map: TEX.water, roughness: 0.14, metalness: 0.16, transparent: true, opacity: 0.78, side: THREE.DoubleSide });
   const slurryFoamMat = new THREE.MeshBasicMaterial({ color: 0xe2d9c8, transparent: true, opacity: 0.68, depthWrite: false });
   for (const tsf of tsfs) {
     if (bpStatusOf(`tsf:${tsf.id}`) !== 'built') continue;
@@ -1501,10 +1521,11 @@ function buildLayout(layout) {
     }
     // Settled sandy tailings beach floor (sloping gently downward from East spigot toward West decant end)
     const beachElev = Number(tsf.beach_elevation_m ?? baseZ);
+    const beachZ = Math.max(baseZ + 0.12, beachElev + 0.08);
     if (Number(tsf.solids_t || 0) > 10 || beachElev > baseZ + 0.05) {
       const beachMesh = new THREE.Mesh(new THREE.PlaneGeometry(inW, inL), beachMat);
       beachMesh.rotation.x = -Math.PI / 2;
-      beachMesh.position.copy(toV(tx + tw / 2, ty + tl / 2, Math.max(baseZ + 0.12, beachElev + 0.08)));
+      beachMesh.position.copy(toV(tx + tw / 2, ty + tl / 2, beachZ));
       g.add(beachMesh);
     }
     // Supernatant decant pond: smooth footprint & opacity scaled by real volume (>= 5 m3 prevents 0/1 m3 strobe!)
@@ -1515,26 +1536,36 @@ function buildLayout(layout) {
       const pondW = inW * (0.28 + 0.72 * Math.sqrt(vFrac));
       const pondL = inL * (0.45 + 0.55 * Math.sqrt(vFrac));
       const pMat = pondMat.clone();
-      pMat.opacity = 0.42 + 0.38 * Math.min(1, vFrac * 2.2);
+      pMat.opacity = 0.50 + 0.36 * Math.min(1, vFrac * 2.2);
       const pond = new THREE.Mesh(new THREE.PlaneGeometry(pondW, pondL), pMat);
       pond.rotation.x = -Math.PI / 2;
-      const pondZ = Math.max(baseZ + 0.18, (tsf.pond_elevation_m ?? baseZ + 0.2) + 0.15);
+      // Always render cleanly above the settled beach floor so the decant pool never hides under tailings!
+      const pondZ = Math.max(beachZ + 0.24, (tsf.pond_elevation_m ?? baseZ + 0.2) + 0.20);
       // Anchor decant pool toward West side opposite the East slurry discharge spigot
       const pondCx = tx + wallT * 0.5 + pondW * 0.5 + 0.2;
       pond.position.copy(toV(pondCx, ty + tl / 2, pondZ));
       g.add(pond);
       S.tsfPonds.push({ mesh: pond, baseY: pondZ - S.zRef });
+      // Floating decant return-water barge on West edge of TSF pool
+      const barge = new THREE.Mesh(
+        new THREE.BoxGeometry(5.5, 1.4, 3.6),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5, metalness: 0.35 }),
+      );
+      barge.position.copy(toV(tx + wallT * 0.5 + 4.5, ty + tl / 2, pondZ + 0.55));
+      g.add(barge);
+      S.tsfPonds.push({ mesh: barge, baseY: pondZ + 0.55 - S.zRef });
     }
-    // Perimeter tailings slurry spigot nozzle + pulsing discharge plume on East embankment crest
+    // Perimeter tailings slurry spigot nozzle + grounded discharge stream on East embankment inner slope
     const spigX = tx + tw - 2.0, spigY = ty + tl * 0.5;
     const spigZ = baseZ + h - 0.8;
     const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 5.0, 10), stackMat);
     nozzle.rotation.z = Math.PI / 2;
     nozzle.position.copy(toV(spigX, spigY, spigZ));
     g.add(nozzle);
-    const fan = new THREE.Mesh(new THREE.ConeGeometry(2.6, 8.5, 10), slurryFoamMat.clone());
-    fan.rotation.z = -Math.PI / 2.6;
-    fan.position.copy(toV(spigX - 4.5, spigY, Math.max(baseZ + 2.0, (tsf.pond_elevation_m || baseZ + 2) + 2.8)));
+    const streamH = Math.max(2.0, spigZ - beachZ);
+    const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 2.2, streamH, 10, 1, true), slurryFoamMat.clone());
+    fan.rotation.z = -0.28;
+    fan.position.copy(toV(spigX - 3.0, spigY, beachZ + streamH * 0.5));
     fan.visible = false;
     g.add(fan);
     S.tsfSpigots.push({ mesh: fan, phase: 0 });
@@ -1865,10 +1896,11 @@ function buildLayout(layout) {
       const puddleScale = fillFrac < 0.12 ? (0.28 + (fillFrac / 0.12) * 0.72) : 1.0;
       const waterMat = new THREE.MeshStandardMaterial({
         color: col,
-        roughness: 0.16,
-        metalness: 0.15,
+        map: TEX.water,
+        roughness: 0.14,
+        metalness: 0.14,
         transparent: true,
-        opacity: 0.38 + 0.46 * Math.min(1, fillFrac * 3.0),
+        opacity: 0.44 + 0.44 * Math.min(1, fillFrac * 3.0),
         side: THREE.DoubleSide,
       });
       const usableH = Math.max(0.5, h - minFb);
@@ -1880,6 +1912,7 @@ function buildLayout(layout) {
       surf.rotation.x = -Math.PI / 2;
       surf.position.copy(toV(wx + ww / 2, wy + wl / 2, waterZ));
       g.add(surf);
+      S.tsfPonds.push({ mesh: surf, baseY: waterZ - S.zRef });
     }
     const pctFill = Math.round(fillFrac * 100);
     const wpTag = label(`${wp.label} ${wp.id} (${pctFill}% · ${fmt(wp.volume_m3)} / ${fmt(wp.capacity_m3)} m³)`, 'label label-facility');
@@ -2096,13 +2129,16 @@ function buildLayout(layout) {
   // Render miniature model-railroad site support infrastructure (dispatch shack, fuel bay, substation, roadside posts)
   buildSiteSupportProps(g, layout, roads);
 
-  // Enable crisp real-time PBR shadows on all solid built facilities while keeping water planes / road strips shadow-receiving
+  // Enable crisp real-time PBR shadows on major solid structures (skip sub-2m micro-props & flat strips to save ~100+ shadow-pass draw calls on laptop GPUs!)
   g.traverse((o) => {
     if (!o.isMesh) return;
     o.receiveShadow = true;
     const isFlatGround = o.geometry && (o.geometry.type === 'PlaneGeometry' || o.geometry.type === 'CircleGeometry');
     const isTransparent = o.material && o.material.transparent;
-    if (!isFlatGround && !isTransparent) o.castShadow = true;
+    if (!isFlatGround && !isTransparent && o.geometry) {
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      if ((o.geometry.boundingSphere?.radius ?? 0) >= 2.2) o.castShadow = true;
+    }
   });
 
   scene.add(g);
@@ -2807,6 +2843,42 @@ function updateLayout(layout) {
 // ------------------------------------------------ Phase 14: 2D Blueprint & 3D Staged Construction
 let _bpVisualKey = '';
 let _bpPrevMode = false;
+let _camGlide = null;
+
+controls.addEventListener('start', () => { _camGlide = null; });
+
+function glideCameraTo(targetVec, posVec, durationSec = 0.72) {
+  _camGlide = {
+    t0: performance.now(),
+    durMs: Math.max(120, durationSec * 1000),
+    tStart: controls.target.clone(),
+    tEnd: targetVec.clone(),
+    pStart: camera.position.clone(),
+    pEnd: posVec.clone(),
+  };
+}
+
+function computeMineFocusCenter(bp) {
+  const cx = (S.nx * S.cell) / 2;
+  const cy = (S.ny * S.cell) / 2;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const addRect = (r) => {
+    if (!Array.isArray(r) || r.length < 4) return;
+    minX = Math.min(minX, r[0]); maxX = Math.max(maxX, r[0] + r[2]);
+    minY = Math.min(minY, r[1]); maxY = Math.max(maxY, r[1] + r[3]);
+  };
+  for (const t of (bp?.tasks || [])) addRect(t.geometry?.rect);
+  const lay = S.lastLayout || {};
+  for (const k of ['pits', 'dumps', 'plants', 'tsfs', 'water_ponds']) {
+    for (const o of (lay[k] || [])) addRect(o.rect);
+  }
+  if (!Number.isFinite(minX)) return { fx: cx, fy: cy, span: 220 };
+  return {
+    fx: (minX + maxX) / 2,
+    fy: (minY + maxY) / 2,
+    span: Math.max(140, Math.min(340, Math.hypot(maxX - minX, maxY - minY))),
+  };
+}
 
 function updateBlueprintVisuals(bp) {
   S.lastBlueprint = bp || null;
@@ -2814,19 +2886,21 @@ function updateBlueprintVisuals(bp) {
   const btn = $('btn-blueprint-mode');
   if (btn) btn.classList.toggle('active', modeOn);
 
-  // Smoothly switch between 2D Top-Down Blueprint view and 3D Operations view on mode transitions
+  // Smoothly glide between 2D Top-Down Blueprint view and auto-framed 3D Operations view on mode transitions
   if (modeOn !== _bpPrevMode && S.heights) {
     _bpPrevMode = modeOn;
     const cx = (S.nx * S.cell) / 2;
     const cy = (S.ny * S.cell) / 2;
     if (modeOn) {
-      controls.target.set(cx, 0, -cy);
-      camera.position.set(cx, 480, -cy + 4);
-      controls.update();
+      glideCameraTo(new THREE.Vector3(cx, 0, -cy), new THREE.Vector3(cx, 480, -cy + 4), 0.65);
     } else {
-      controls.target.set(cx - 25, 0, -cy + 10);
-      camera.position.set(cx - 105, 185, -cy + 235);
-      controls.update();
+      const { fx, fy, span } = computeMineFocusCenter(bp);
+      const dist = span * 1.05;
+      glideCameraTo(
+        new THREE.Vector3(fx, 0, -(fy - 14)),
+        new THREE.Vector3(fx - dist * 0.36, Math.max(155, span * 0.78), -(fy - 14) + dist * 0.92),
+        0.78,
+      );
     }
   }
 
@@ -2888,6 +2962,7 @@ function updateBlueprintVisuals(bp) {
     removeGroup(S.blueprintGroup);
     S.blueprintGroup = null;
   }
+  S.constructionRigs = [];
   if (!S.heights || (!modeOn && !hasPending && !bp?.early_works)) return;
 
   const g = new THREE.Group();
@@ -2985,6 +3060,24 @@ function updateBlueprintVisuals(bp) {
         );
         wire.position.copy(toV(rx + rw / 2, ry + rl / 2, rz + scH / 2 + 0.3));
         g.add(wire);
+        // Animated construction tower crane (slews smoothly in animate() with zero allocations)
+        const craneMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.35 });
+        const mastH = Math.max(14, scH + 6);
+        const mast = new THREE.Mesh(new THREE.BoxGeometry(1.6, mastH, 1.6), craneMat);
+        const cxCrane = rx + Math.min(rw * 0.2, 8), cyCrane = ry + Math.min(rl * 0.2, 8);
+        mast.position.copy(toV(cxCrane, cyCrane, rz + mastH / 2));
+        g.add(mast);
+        const jibPivot = new THREE.Group();
+        jibPivot.position.copy(toV(cxCrane, cyCrane, rz + mastH));
+        const jibLen = Math.max(16, Math.min(rw, rl) * 0.55);
+        const jib = new THREE.Mesh(new THREE.BoxGeometry(jibLen, 1.1, 1.1), craneMat);
+        jib.position.set(jibLen * 0.35, 0, 0);
+        jibPivot.add(jib);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 8), BEACON_MAT);
+        beacon.position.set(0, 1.4, 0);
+        jibPivot.add(beacon);
+        g.add(jibPivot);
+        S.constructionRigs.push({ pivot: jibPivot, phase: (t.id || 1) * 1.1 });
       }
       const tag = label(`[${statusTag}] ${t.label}`, 'label label-facility');
       tag.position.copy(toV(rx + rw / 2, ry + rl / 2, rz + (isBld ? 11.0 : 5.5)));
@@ -3464,11 +3557,8 @@ function buildSiteSupportProps(g, layout, roads) {
     }
   }
 
-  // 4. Roadside Reflective Safety Delineator Posts along outer haul road shoulders
-  const postMat = mat(0xf8fafc, 0.45, 0.10);
-  const reflMat = mat(0xf59e0b, 0.25, 0.20);
-  const postGeo = new THREE.CylinderGeometry(0.11, 0.13, 1.35, 6);
-  const reflGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.28, 6);
+  // 4. Roadside Reflective Safety Delineator Posts along outer haul road shoulders (batched into 2 InstancedMeshes for laptop GPU 30+ fps!)
+  const postPositions = [];
   for (const pts of roads) {
     if (!pts || pts.length < 2) continue;
     for (let k = 0; k < pts.length - 1; k++) {
@@ -3486,22 +3576,37 @@ function buildSiteSupportProps(g, layout, roads) {
           const px = mx + nx * side * 6.8;
           const py = my + ny * side * 6.8;
           if (px < 4 || px > maxX - 4 || py < 4 || py > maxY - 4) continue;
-          // Skip if inside any facility rectangle
           let inside = false;
           for (const [rx, ry, rw, rl] of rects) {
             if (px >= rx - 2 && px <= rx + rw + 2 && py >= ry - 2 && py <= ry + rl + 2) { inside = true; break; }
           }
           if (inside) continue;
-          const pz = heightAt(px, py);
-          const pMesh = new THREE.Mesh(postGeo, postMat);
-          pMesh.position.copy(toV(px, py, pz + 0.68));
-          g.add(pMesh);
-          const rMesh = new THREE.Mesh(reflGeo, reflMat);
-          rMesh.position.copy(toV(px, py, pz + 1.15));
-          g.add(rMesh);
+          postPositions.push([px, py, heightAt(px, py)]);
         }
       }
     }
+  }
+  if (postPositions.length > 0) {
+    const postMat = mat(0xf8fafc, 0.45, 0.10);
+    const reflMat = mat(0xf59e0b, 0.25, 0.20);
+    const postGeo = new THREE.CylinderGeometry(0.11, 0.13, 1.35, 6);
+    const reflGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.28, 6);
+    const postsIM = new THREE.InstancedMesh(postGeo, postMat, postPositions.length);
+    const reflsIM = new THREE.InstancedMesh(reflGeo, reflMat, postPositions.length);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < postPositions.length; i++) {
+      const [px, py, pz] = postPositions[i];
+      dummy.position.copy(toV(px, py, pz + 0.68));
+      dummy.updateMatrix();
+      postsIM.setMatrixAt(i, dummy.matrix);
+      dummy.position.copy(toV(px, py, pz + 1.15));
+      dummy.updateMatrix();
+      reflsIM.setMatrixAt(i, dummy.matrix);
+    }
+    postsIM.instanceMatrix.needsUpdate = true;
+    reflsIM.instanceMatrix.needsUpdate = true;
+    g.add(postsIM);
+    g.add(reflsIM);
   }
 }
 
@@ -4336,7 +4441,7 @@ function updatePitLakeVisual(s) {
   const g = new THREE.Group();
   const lake = new THREE.Mesh(
     new THREE.PlaneGeometry(pw, pl),
-    new THREE.MeshLambertMaterial({ color: 0x0284c7, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+    new THREE.MeshStandardMaterial({ color: 0x0284c7, map: TEX.water, roughness: 0.15, metalness: 0.14, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
   );
   lake.rotation.x = -Math.PI / 2;
   lake.position.copy(toV(x + w / 2, y + l / 2, Number(elev)));
@@ -8252,6 +8357,15 @@ function updateLivingMineDetails(dt) {
   for (const pn of S.tsfPonds) {
     pn.mesh.position.y = pn.baseY + Math.sin(S.animClock * 2.2) * 0.08;
   }
+  // Gentle continuous water shimmer across all water ponds, pit sumps & TSF decant pools (zero extra draw calls)
+  if (TEX.water) {
+    TEX.water.offset.x = (TEX.water.offset.x + dt * 0.045) % 1.0;
+    TEX.water.offset.y = (TEX.water.offset.y + dt * 0.028) % 1.0;
+  }
+  // Smooth slewing tower cranes on active Staged Construction sites
+  for (const rig of S.constructionRigs) {
+    rig.pivot.rotation.y = Math.sin(S.animClock * 0.55 + rig.phase) * 0.95;
+  }
 
   // 6. Animated directional flow pulses along Slurry/Reclaim Pipes, Water Pipes & Channels + Pump Station status beacons
   for (const fp of S.flowPulses) {
@@ -8336,10 +8450,21 @@ function updateStormAtmosphere(dt) {
   }
 }
 
+const _perfBuf = { updateMs: new Float32Array(90), workMs: new Float32Array(90), deltaMs: new Float32Array(90), idx: 0, count: 0 };
+
 function animate() {
   const now = performance.now();
-  const dt = Math.min((now - lastFrame) / 1000, 0.1);
+  const deltaMs = now - lastFrame;
+  const dt = Math.min(deltaMs / 1000, 0.1);
   lastFrame = now;
+  // Smooth interruptible camera glide (2D Blueprint <-> 3D Operations auto-framing)
+  if (_camGlide) {
+    const u = Math.min(1, (now - _camGlide.t0) / _camGlide.durMs);
+    const e = 1 - Math.pow(1 - u, 3);
+    controls.target.lerpVectors(_camGlide.tStart, _camGlide.tEnd, e);
+    camera.position.lerpVectors(_camGlide.pStart, _camGlide.pEnd, e);
+    if (u >= 1) _camGlide = null;
+  }
   const f = 1 - Math.exp(-dt * 8);
   for (const tr of S.trucks.values()) {
     moveToward(tr, f, true);
@@ -8367,13 +8492,47 @@ function animate() {
   if (S.blastEffects.length) updateBlastEffects(dt);
   updateStormAtmosphere(dt);
   controls.update();
+  const updateMs = performance.now() - now;
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
+  const workMs = performance.now() - now;
+  _perfBuf.updateMs[_perfBuf.idx] = updateMs;
+  _perfBuf.workMs[_perfBuf.idx] = workMs;
+  _perfBuf.deltaMs[_perfBuf.idx] = deltaMs;
+  _perfBuf.idx = (_perfBuf.idx + 1) % _perfBuf.workMs.length;
+  if (_perfBuf.count < _perfBuf.workMs.length) _perfBuf.count++;
   requestAnimationFrame(animate);
 }
 
 // Read-only 3D scene diagnostics for automated Modeler Journey & Visual Physics Audits
 window.__PITCRAFT_AUDIT__ = {
+  perf() {
+    const n = _perfBuf.count || 1;
+    const uArr = Array.from(_perfBuf.updateMs.subarray(0, n)).sort((a, b) => a - b);
+    const wArr = Array.from(_perfBuf.workMs.subarray(0, n)).sort((a, b) => a - b);
+    const dArr = Array.from(_perfBuf.deltaMs.subarray(0, n)).sort((a, b) => a - b);
+    const p50 = (arr) => Number((arr[Math.floor(arr.length * 0.5)] || 0).toFixed(2));
+    const p95 = (arr) => Number((arr[Math.min(arr.length - 1, Math.floor(arr.length * 0.95))] || 0).toFixed(2));
+    const d50 = p50(dArr);
+    return {
+      samples: n,
+      jsUpdateMsP50: p50(uArr),
+      jsUpdateMsP95: p95(uArr),
+      jsWorkMsP50: p50(wArr),
+      jsWorkMsP95: p95(wArr),
+      jsWorkMsMax: Number((wArr[wArr.length - 1] || 0).toFixed(2)),
+      frameDeltaMsP50: d50,
+      frameDeltaMsP95: p95(dArr),
+      estFps: d50 > 0 ? Number((1000 / d50).toFixed(1)) : 0,
+      drawCalls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      constructionRigs: S.constructionRigs.length,
+      tsfPonds: S.tsfPonds.length,
+      camGliding: Boolean(_camGlide),
+    };
+  },
   setCamera(tx, ty, tz, cx, cy, cz) {
     const gz = (x, y) => (S.heights ? heightAt(x, y) : S.zRef);
     const targetZ = Number.isFinite(tz) ? tz : gz(tx, ty);
