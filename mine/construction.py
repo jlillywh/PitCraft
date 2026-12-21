@@ -224,16 +224,6 @@ class BlueprintPlan:
                 total += float(t.capex_spent_usd)
         return total
 
-    def building_and_early_works_capex_spent_usd(self) -> float:
-        """Progressive CAPEX spent on early works + currently building (not yet built) facilities."""
-        tot = 0.0
-        for t in self.tasks:
-            if t.stage == STAGE_EARLY_WORKS:
-                tot += t.capex_spent_usd
-            elif t.stage < STAGE_EXPANSION and t.status == "building":
-                tot += t.capex_spent_usd
-        return tot
-
     def _duration_for(self, kind: str, length_m: float = 0.0, area_m2: float = 0.0) -> float:
         bp_cfg = self.cfg.get("blueprint", {})
         scale = float(bp_cfg.get("duration_scale", 1.0))

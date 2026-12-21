@@ -227,11 +227,20 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 ## ✅ Phase 18A – Living Mine News Ticker (Dynamic Market & Weather Events) *(Done 2026-12-21)*
 - Deterministic, seed-reproducible market & weather events (`mine/events.py`: Gold/Copper/Iron price rallies & dips, diesel fuel spikes, surprise 85 mm/12 h monsoon cloudbursts, haul-truck mechanical breakdowns) with student-friendly decision popups (*Option A vs Option B* real engineering trade-offs), strictly incremental revenue/OPEX accounting, save/load persistence (`mine/save.py`), tools (`trigger_market_event`, `respond_market_event`, `set_news_events`), compact `#news-ticker` HUD + safe-DOM `#event-modal`, pytest suite (`tests/test_phase18a_news_events.py`), and visual audit clip (`scripts/record_phase18a_events_clip.mjs`, 0 console/CSP errors).
 
-## 🔜 Next Candidates (Unranked — Do Not Start Until Approved)
+## 🔄 Phase 19 – End-to-End Simulation Verification Suite (V1–V7) *(Active — Top Priority, 2026-12-21)*
+Systematic stage-by-stage verification of every mine-building process with per-step machine-readable traces (`mine/trace.py`), deterministic seeded scenarios (Gold, Copper, Iron + campaign missions), strict conservation invariants + independent hand calculations, and a collected verification report in `docs/VERIFICATION.md`:
+- ✅ **V1 — Blueprint:** layout validation (bounds, overlaps, road crossing, ore sterilization), CAPEX & schedule preview vs. hand calculations, seeded determinism (`tests/verify/test_v1_blueprint.py`, `mine/trace.py`, `docs/VERIFICATION.md`).
+- 🔄 **V2 — Staged Construction:** dependency order, durations, equipment, cost burn, nothing exists before built, and concurrent mid-run expansions (pushbacks, pad extensions, TSF raises).
+- ⬜ **V3 — Mining & Haulage:** tonnes mined = hauled = delivered, grade-limited DEM cycle times, dispatch KPIs.
+- ⬜ **V4 — Processing:** recovery, metal produced, stockpile balances, throughput limits, Kuz-Ram fragmentation effect.
+- ⬜ **V5 — Water & Tailings:** step-by-step closed water balance (rain, evap, ponds, TSF, process water, discharge), TSF capacity vs. tonnage, seasonal hydrology.
+- ⬜ **V6 — Economics, Energy & Carbon:** cash flow, NPV/IRR, and Scope 1/2 energy & carbon ledger reconciled against physical quantities.
+- ⬜ **V7 — Closure:** rehab areas, topsoil salvage/re-spread conservation, closure bond & end state.
+
+## ⏸️ Later / Parked
 - **18B — Underground Transition & Decline Portal:** Optional underground decline portal + stope hoisting loop when an open pit reaches high strip ratio.
 - **18C — Interactive Soundscape, Visual Juice & Classroom Report Export:** Optional muted-by-default procedural WebAudio SFX, star-fanfare toast, and 1-click Classroom Engineering Report (PDF/HTML).
 - **18D — Classroom Challenge Codes & Replay Ghost:** Shareable challenge codes (`seed_code + mission_id + target_score`) for classmate/lab comparisons.
 
 ## Open CEO Questions
-- Which Phase 18 student feature should we build next: underground mining (18B), audio + classroom reports (18C), or classroom challenge codes (18D)? I recommend audio + classroom reports (18C).
-  Details: (18B) Underground Transition & Decline Portal (open-pit to underground stope hoisting when strip ratio peaks); (18C) Optional muted-by-default procedural WebAudio SFX + celebratory star-fanfare + 1-click Classroom Engineering Report export (PDF/HTML); (18D) Shareable Classroom Challenge Codes (`seed_code + mission_id + target_score`) for student lab comparisons.
+- *(None — batch 4756a44a answered 2026-12-21; 18B/18C/18D parked and V1–V7 active with push approved per green stage.)*
