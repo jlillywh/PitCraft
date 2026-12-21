@@ -129,6 +129,44 @@ DEPOSIT_PRESETS: dict[str, dict] = {
     },
 }
 
+GEOLOGY_DIFFICULTIES: tuple[str, ...] = ("easy", "standard", "hard")
+_DEP_TO_CODE = {"gold": "AU", "gold_copper": "AUCU", "copper": "CU", "iron": "FE"}
+_CODE_TO_DEP = {v: k for k, v in _DEP_TO_CODE.items()}
+_DIFF_TO_CODE = {"easy": "EASY", "standard": "STD", "hard": "HARD"}
+_CODE_TO_DIFF = {"EASY": "easy", "STD": "standard", "STANDARD": "standard", "HARD": "hard"}
+
+
+def encode_seed_code(deposit: str, difficulty: str, seed: int) -> str:
+    """Format a human-readable shareable geology seed code (e.g. 'AU-EASY-42')."""
+    dep = str(deposit or "gold").strip().lower()
+    diff = str(difficulty or "standard").strip().lower()
+    if dep not in _DEP_TO_CODE:
+        raise ValueError(f"Unknown deposit {deposit!r}")
+    if diff not in _DIFF_TO_CODE:
+        raise ValueError(f"Unknown difficulty {difficulty!r}; choose easy, standard, or hard")
+    return f"{_DEP_TO_CODE[dep]}-{_DIFF_TO_CODE[diff]}-{int(seed)}"
+
+
+def decode_seed_code(code: str) -> dict:
+    """Parse a shareable seed code (e.g. 'AU-EASY-42') into {deposit, difficulty, seed}."""
+    raw = str(code or "").strip().upper()
+    parts = raw.split("-")
+    if len(parts) != 3 or any(not p for p in parts):
+        raise ValueError("Seed code must match <DEPOSIT>-<DIFFICULTY>-<SEED>, e.g. 'AU-EASY-42'.")
+    dep = _CODE_TO_DEP.get(parts[0])
+    diff = _CODE_TO_DIFF.get(parts[1])
+    if dep is None:
+        raise ValueError(f"Unknown deposit prefix {parts[0]!r} (use AU, AUCU, CU, or FE).")
+    if diff is None:
+        raise ValueError(f"Unknown difficulty token {parts[1]!r} (use EASY, STD, or HARD).")
+    try:
+        seed = int(parts[2])
+    except ValueError as exc:
+        raise ValueError(f"Seed must be an integer, got {parts[2]!r}.") from exc
+    if seed < 0 or seed > 2_147_483_647:
+        raise ValueError("Seed must be between 0 and 2,147,483,647.")
+    return {"deposit": dep, "difficulty": diff, "seed": seed}
+
 
 def grams_to_oz(grams: float) -> float:
     """Convert grams of gold to troy ounces."""
@@ -266,6 +304,7 @@ class BlockModel:
         max_depth_m: float = 100.0,
         background_grade_gt: float = 0.05,
         deposit: str = "gold",
+        difficulty: str = "standard",
         overburden_depth_m: float = 4.0,
         oxide_depth_m: float = 18.0,
         transition_depth_m: float = 26.0,
@@ -275,7 +314,13 @@ class BlockModel:
             raise ValueError(
                 f"Unknown deposit preset {deposit!r}. Choose from: {', '.join(DEPOSIT_PRESETS)}"
             )
+        diff = str(difficulty or "standard").strip().lower()
+        if diff not in GEOLOGY_DIFFICULTIES:
+            raise ValueError(
+                f"Unknown geology difficulty {difficulty!r}. Choose from: {', '.join(GEOLOGY_DIFFICULTIES)}"
+            )
         self.deposit = dep
+        self.difficulty = diff
         self.preset = DEPOSIT_PRESETS[dep]
         self.primary_element: str = self.preset["primary_element"]
         self.unit: str = self.preset["unit"]
@@ -285,13 +330,24 @@ class BlockModel:
         self.length_m = float(length_m)
         self.ground_elevation_m = float(ground_elevation_m)
         self.seed = int(seed)
+        self.seed_code: str = encode_seed_code(self.deposit, self.difficulty, self.seed)
         self.block_xy = float(block_size_xy_m)
         self.block_z = float(block_size_z_m)
         self.max_depth_m = float(max_depth_m)
         self.background_grade_gt = float(background_grade_gt)
-        self.overburden_depth_m = float(overburden_depth_m)
-        self.oxide_depth_m = float(oxide_depth_m)
-        self.transition_depth_m = float(transition_depth_m)
+        # Apply difficulty weathering horizon adjustments (standard preserves exact baseline!)
+        if diff == "easy":
+            self.overburden_depth_m = min(float(overburden_depth_m), 2.5)
+            self.oxide_depth_m = max(float(oxide_depth_m), 24.0)
+            self.transition_depth_m = max(float(transition_depth_m), 34.0)
+        elif diff == "hard":
+            self.overburden_depth_m = max(float(overburden_depth_m), 6.0)
+            self.oxide_depth_m = min(float(oxide_depth_m), 12.0)
+            self.transition_depth_m = min(float(transition_depth_m), 18.0)
+        else:
+            self.overburden_depth_m = float(overburden_depth_m)
+            self.oxide_depth_m = float(oxide_depth_m)
+            self.transition_depth_m = float(transition_depth_m)
 
         if self.block_xy <= 0.0 or self.block_z <= 0.0 or self.max_depth_m <= 0.0:
             raise ValueError("block sizes and max_depth_m must be positive")
@@ -328,15 +384,62 @@ class BlockModel:
             max_depth_m=float(g.get("max_depth_m", 100.0)),
             background_grade_gt=float(g.get("background_grade_gt", 0.05)),
             deposit=str(g.get("deposit", "gold")),
+            difficulty=str(g.get("difficulty", "standard")),
             overburden_depth_m=float(g.get("overburden_depth_m", 4.0)),
             oxide_depth_m=float(g.get("oxide_depth_m", 18.0)),
             transition_depth_m=float(g.get("transition_depth_m", 26.0)),
         )
 
     def _generate_zones(self, rng: np.random.Generator) -> tuple[OreZone, ...]:
-        """Generate two separated ellipsoidal ore zones for the active deposit preset."""
+        """Generate ellipsoidal ore zones for the active deposit preset and difficulty."""
         w, l = self.width_m, self.length_m
         max_d = self.max_depth_m
+
+        if self.difficulty == "easy":
+            # Compact, readable, shallow high-grade core so beginners discover & mine ore cleanly
+            cx = float(rng.uniform(0.32 * w, 0.48 * w))
+            cy = float(rng.uniform(0.38 * l, 0.62 * l))
+            d1 = float(rng.uniform(min(11.0, 0.14 * max_d), min(17.0, 0.22 * max_d)))
+            rx = float(rng.uniform(44.0, 56.0))
+            ry = float(rng.uniform(38.0, 48.0))
+            rz = float(rng.uniform(13.0, 18.0))
+            if self.deposit in ("gold", "gold_copper"):
+                peak_au = float(rng.uniform(4.8, 6.0))
+                zones = [OreZone("Compact High-Grade Core", cx, cy, d1, rx, ry, rz, peak_au, element="Au")]
+                if self.deposit == "gold_copper":
+                    zones.append(OreZone("Compact Cu Core", cx + 4.0, cy, min(d1 + 7.0, 0.55 * max_d), rx * 1.05, ry * 1.05, rz * 1.1, 1.85, element="Cu"))
+                return tuple(zones)
+            if self.deposit == "copper":
+                peak_cu = float(rng.uniform(2.0, 2.7))
+                return (OreZone("Compact Cu Core", cx, cy, d1, rx * 1.1, ry * 1.05, rz * 1.1, peak_cu, element="Cu"),)
+            peak_fe = float(rng.uniform(63.0, 67.0))
+            return (OreZone("Compact Hematite Core", cx, cy, min(11.0, 0.15 * max_d), rx * 1.25, ry * 1.2, rz * 1.0, peak_fe, element="Fe"),)
+
+        if self.difficulty == "hard":
+            # Dispersed, deeper, lower-grade lenses requiring selective mining & PAF management
+            cx1 = float(rng.uniform(0.18 * w, 0.40 * w))
+            cy1 = float(rng.uniform(0.22 * l, 0.78 * l))
+            d1 = float(rng.uniform(min(26.0, 0.30 * max_d), min(42.0, 0.50 * max_d)))
+            cx2 = float(rng.uniform(0.60 * w, 0.82 * w))
+            cy2 = float(rng.uniform(0.22 * l, 0.78 * l))
+            d2 = float(rng.uniform(min(34.0, 0.38 * max_d), min(52.0, 0.62 * max_d)))
+            if self.deposit in ("gold", "gold_copper"):
+                zones = [
+                    OreZone("Deep West Lens", cx1, cy1, d1, float(rng.uniform(24.0, 32.0)), float(rng.uniform(20.0, 28.0)), float(rng.uniform(9.0, 13.0)), float(rng.uniform(2.4, 3.2)), element="Au"),
+                    OreZone("Deep East Lens", cx2, cy2, d2, float(rng.uniform(22.0, 30.0)), float(rng.uniform(18.0, 26.0)), float(rng.uniform(8.0, 12.0)), float(rng.uniform(1.8, 2.5)), element="Au"),
+                ]
+                if self.deposit == "gold_copper":
+                    zones.append(OreZone("Deep Cu Root", cx1, cy1, min(d1 + 8.0, 0.78 * max_d), 28.0, 26.0, 11.0, 1.05, element="Cu"))
+                return tuple(zones)
+            if self.deposit == "copper":
+                return (
+                    OreZone("Deep Cu Lens W", cx1, cy1, d1, 30.0, 26.0, 11.0, float(rng.uniform(1.0, 1.5)), element="Cu"),
+                    OreZone("Deep Cu Lens E", cx2, cy2, d2, 26.0, 22.0, 10.0, float(rng.uniform(0.75, 1.15)), element="Cu"),
+                )
+            return (
+                OreZone("Deep BIF Lens W", cx1, cy1, d1, 36.0, 30.0, 10.0, float(rng.uniform(53.0, 58.0)), element="Fe"),
+                OreZone("Deep BIF Lens E", cx2, cy2, d2, 32.0, 26.0, 9.0, float(rng.uniform(51.0, 56.0)), element="Fe"),
+            )
 
         if self.deposit in ("gold", "gold_copper"):
             # Identical RNG sequence to Phase 4 so seed=42 gold zones never shift.

@@ -351,6 +351,7 @@ def test_tool_specs_match_callable_tools():
         "draft_blueprint_expansion",
         "reroute_haul_road",
         "reroute_water_pipe",
+        "set_geology_seed",
         "engineering_tutor",
         "message_developer",
     }

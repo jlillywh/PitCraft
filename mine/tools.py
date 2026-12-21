@@ -3911,6 +3911,61 @@ def reroute_water_pipe(
     }
 
 
+def set_geology_seed(
+    world: World,
+    seed: int | None = None,
+    difficulty: str | None = None,
+    deposit: str | None = None,
+    seed_code: str | None = None,
+) -> dict:
+    """Phase 15a: Reset the 3D orebody using a reproducible seed, difficulty ('easy'|'standard'|'hard'), or shareable seed_code."""
+    from .geology import DEPOSIT_PRESETS, decode_seed_code, encode_seed_code
+
+    cur_geo = world.cfg.get("geology", {})
+    dep = str(deposit or cur_geo.get("deposit", "gold")).strip().lower()
+    diff = str(difficulty or cur_geo.get("difficulty", "standard")).strip().lower()
+    sd = int(cur_geo.get("seed", 42)) if seed is None else int(seed)
+
+    if seed_code:
+        try:
+            parsed = decode_seed_code(seed_code)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        dep = parsed["deposit"]
+        diff = parsed["difficulty"]
+        sd = parsed["seed"]
+
+    try:
+        code = encode_seed_code(dep, diff, sd)
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+
+    preset = DEPOSIT_PRESETS[dep]
+    world.reset({
+        "geology": {
+            "deposit": dep,
+            "difficulty": diff,
+            "seed": sd,
+            "cutoff_grade_gt": float(preset["default_cutoff"]),
+        },
+        "plant": {"route": str(preset["default_route"])},
+    })
+    bm = world.sim.block_model
+    return {
+        "ok": True,
+        "reset": True,
+        "seed": bm.seed,
+        "difficulty": bm.difficulty,
+        "deposit": bm.deposit,
+        "seed_code": bm.seed_code,
+        "zones": len(bm.zones),
+        "message": (
+            f"Generated {bm.preset['label']} orebody ({bm.difficulty} difficulty, seed code {code}, "
+            f"{len(bm.zones)} mineralized zone(s)). Drill exploration holes to discover it!"
+        ),
+    }
+
+
 def closure_economics_summary(world: World) -> dict:
     """Phase 13C: Summarize progressive rehabilitation, closure bond liability, NPV (@8%), IRR & payback."""
     with world.lock:
@@ -4109,6 +4164,7 @@ TOOLS: dict[str, Callable] = {
     "draft_blueprint_expansion": draft_blueprint_expansion,
     "reroute_haul_road": reroute_haul_road,
     "reroute_water_pipe": reroute_water_pipe,
+    "set_geology_seed": set_geology_seed,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -5135,6 +5191,23 @@ TOOL_SPECS: list[dict] = [
                 },
             },
             "required": ["pipe_id", "points"],
+        },
+    },
+    {
+        "name": "set_geology_seed",
+        "description": (
+            "Generate a reproducible procedural 3D orebody from a seed, difficulty ('easy' compact high-grade core, "
+            "'standard', or 'hard'), deposit preset, or shareable seed_code (e.g. 'AU-EASY-42')."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "seed": {"type": "integer"},
+                "difficulty": {"type": "string", "enum": ["easy", "standard", "hard"]},
+                "deposit": {"type": "string", "enum": ["gold", "gold_copper", "copper", "iron"]},
+                "seed_code": {"type": "string"},
+            },
+            "required": [],
         },
     },
     {

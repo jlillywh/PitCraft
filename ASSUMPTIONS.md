@@ -296,3 +296,9 @@ Keep the two in step.
 | trucks.grade_uphill_empty_k | 5.0 | Empty return climb speed derate on sloped DEMs. |
 | trucks.grade_downhill_empty_k | 2.0 | Empty return descent speed derate. |
 | trucks.max_recommended_grade_pct | 10.0 % | Standard open-pit surface haul road grade threshold before Fleet Advisor flags rimpull/reroute warning. |
+
+## Seeded Procedural Geology (Phase 15a)
+| Key | Value | Reason |
+|---|---|---|
+| geology.difficulty | `"standard"` | Preserves exact Phase 4 baseline for `seed = 42`; `"easy"` generates a compact, shallow high-grade oxide core (2.5 m overburden, 24 m oxide base, 1.35× peak grade) for beginner success; `"hard"` generates deeper, dispersed lenses with thicker overburden (6 m) and shallower sulfide/PAF (12 m). |
+| Seed code format | `<DEP>-<DIFF>-<SEED>` | Human-readable shareable seed codes (e.g., `AU-EASY-42`, `CU-STD-1337`, `FE-HARD-9001`, `AUCU-EASY-77`) guaranteeing deterministic 3D block model reproducibility. |

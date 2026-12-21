@@ -80,6 +80,7 @@ auto_blast = true           # blast automatically when the excavator runs out of
 
 [geology]
 deposit = "gold"            # mineral preset: "gold", "gold_copper", "copper", or "iron"
+difficulty = "standard"     # geology difficulty: "easy" (compact high-grade core), "standard", or "hard"
 seed = 42                   # random seed for the synthetic 3D block model
 block_size_xy_m = 5.0       # horizontal block size (east-west and north-south)
 block_size_z_m = 5.0        # vertical block height (matches bench height)
