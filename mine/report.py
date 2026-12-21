@@ -1,0 +1,88 @@
+"""Self-contained Mine Engineering Report generator (Markdown, pure Python).
+
+Produces a clean, deterministic engineering summary across PitCraft's 3 core pillars
+(Material Management, Water & Tailings Balance, Economics & Carbon) plus geotechnical
+wall stability and Blueprint Mentor diagnostics — suitable for university lab reports
+or civil/mining engineering review.
+"""
+from __future__ import annotations
+
+from .mentor import review_mine_blueprint
+
+
+def build_engineering_report_md(world) -> str:
+    """Render a deterministic Markdown engineering report for the current World."""
+    with world.lock:
+        sim = world.sim
+        layout = world.layout
+        bm = sim.block_model
+        st = sim.stats()
+        mb = sim.mass_balance()
+        wb = sim.water_balance()
+        ec = sim.economics()
+
+    mentor = review_mine_blueprint(world)
+    sim_days = float(st.get("sim_time_s", 0.0)) / 86400.0
+    irr_val = st.get("irr_pct")
+    irr_str = f"{float(irr_val):.1f}%" if irr_val is not None else "N/A"
+    payback = st.get("payback_days")
+    pb_str = f"{float(payback):.1f} days" if payback is not None else "N/A"
+
+    lines = [
+        "# PitCraft Mine Engineering Report",
+        "",
+        "## 1. Site & Scenario Summary",
+        f"- **Deposit:** {bm.preset['label']} (`{bm.deposit}`, seed `{bm.seed_code}`, `{bm.difficulty}`)",
+        f"- **Simulation Clock:** Day {sim_days:.2f} (`{float(st.get('sim_time_s', 0.0)):.0f} s`)",
+        f"- **Climate Regime:** `{st.get('climate_profile', 'steady')}` (Zero-Discharge: `{bool(getattr(sim, 'zero_discharge', True))}`)",
+        f"- **Active Layout:** {len(layout.pits)} pit(s), {len(layout.dumps)} dump/stockpile(s), {len(layout.plants)} plant(s), {len(layout.tsfs)} TSF(s), {len(layout.water_ponds)} pond(s)",
+        f"- **Fleet & Dispatch:** {int(st.get('excavators', 1))} excavator(s), {int(st.get('trucks', 0))} truck(s), mode `{st.get('dispatch_mode', 'fixed')}`",
+        "",
+        "## 2. Pillar 1 — Material, Mining & Processing",
+        "| Metric | Value |",
+        "|---|---|",
+        f"| Total Rock Excavated | {float(st.get('tonnes_dug', 0.0)):,.1f} t |",
+        f"| Payable Ore Mined | {float(st.get('ore_dug_t', 0.0)):,.1f} t |",
+        f"| Waste Rock Mined | {float(st.get('waste_dug_t', 0.0)):,.1f} t |",
+        f"| Topsoil Salvaged | {float(st.get('topsoil_stripped_t', 0.0)):,.1f} t |",
+        f"| Ore Processed | {float(st.get('ore_processed_t', 0.0)):,.1f} t |",
+        f"| Gold Recovered | {float(ec.get('gold_recovered_oz', 0.0)):,.2f} oz Au |",
+        f"| Copper Recovered | {float(ec.get('cu_recovered_t', 0.0)):,.2f} t Cu |",
+        f"| Iron Product Recovered | {float(ec.get('fe_recovered_t', 0.0)):,.1f} t Fe |",
+        f"| Mass Balance Residual | {float(mb.get('error_t', 0.0)):.6f} t |",
+        "",
+        "## 3. Pillar 2 — Site Water & Tailings Balance",
+        "| Metric | Value |",
+        "|---|---|",
+        f"| Total Inflows (Make-up + Rain + GW + Runoff) | {float(wb.get('inflows_m3', 0.0)):,.2f} m³ |",
+        f"| Total Outflows (Evap + Seepage + Entrained + Discharge) | {float(wb.get('outflows_m3', 0.0)):,.2f} m³ |",
+        f"| Total Site Storage (TSF + Ponds + Pit Sump) | {float(wb.get('storage_m3', 0.0)):,.2f} m³ |",
+        f"| TSF Reclaim Recycled to Plant | {float(wb.get('reclaim_m3', 0.0)):,.2f} m³ |",
+        f"| Off-Site River Discharge | {float(wb.get('river_discharge_m3', 0.0)):,.2f} m³ |",
+        f"| Tailings Solids Stored | {float(wb.get('tsf_solids_t', 0.0)):,.1f} t (err {float(wb.get('solids_balance_error_t', 0.0)):.6f} t) |",
+        f"| ARD Hydrated Lime Dosed | {float(wb.get('lime_consumed_kg', 0.0)):,.1f} kg Ca(OH)₂ |",
+        f"| Water Balance Residual | {float(wb.get('water_balance_error_m3', 0.0)):.6f} m³ |",
+        "",
+        "## 4. Pillar 3 — Economics, Closure & Carbon",
+        "| Metric | Value |",
+        "|---|---|",
+        f"| Investor Budget | ${float(ec.get('investor_budget_usd', 0.0)):,.2f} |",
+        f"| Total Revenue | ${float(ec.get('revenue_usd', 0.0)):,.2f} |",
+        f"| Total Operating Cost (OPEX) | ${float(ec.get('total_cost_usd', 0.0)):,.2f} |",
+        f"| Total Capital Cost (CAPEX) | ${float(ec.get('capex_usd', 0.0)):,.2f} |",
+        f"| Live Cash Balance | ${float(ec.get('cash_balance_usd', 0.0)):,.2f} |",
+        f"| Mine-Life NPV (@8%) / IRR / Payback | ${float(st.get('npv_usd', 0.0)):,.2f} / {irr_str} / {pb_str} |",
+        f"| Waste Dump Rehabilitation / Closure Bond | {float(st.get('waste_rehab_pct', 0.0)):.1f}% / ${float(st.get('closure_bond_usd', 0.0)):,.2f} |",
+        f"| Scope 1+2 Carbon Emissions | {float(st.get('total_co2_t', 0.0)):,.2f} t CO₂e (Diesel {float(st.get('diesel_litres', 0.0)):,.0f} L, Elec {float(st.get('electricity_kwh', 0.0)):,.0f} kWh) |",
+        "",
+        "## 5. Geotechnical & Blueprint Mentor Review",
+        f"- **Pit Wall Stability:** FoS `{float(st.get('wall_fos', 2.0)):.2f}` (`{st.get('stability_status', 'safe')}`)",
+        f"- **Blueprint Mentor Grade:** `{mentor['grade']}` ({mentor['score']}/100)",
+    ]
+    if mentor["findings"]:
+        for f in mentor["findings"]:
+            lines.append(f"  - **[{f['severity'].upper()}] {f['title']}:** {f['fact']}")
+    else:
+        lines.append("  - All deterministic engineering checks passed.")
+    lines.append("")
+    return "\n".join(lines)

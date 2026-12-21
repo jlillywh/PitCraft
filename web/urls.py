@@ -20,4 +20,5 @@ urlpatterns = [
     path("api/dem/upload", views.api_dem_upload, name="api_dem_upload"),
     path("api/export/water.csv", views.api_export_water_csv, name="api_export_water_csv"),
     path("api/export/economics.csv", views.api_export_economics_csv, name="api_export_economics_csv"),
+    path("api/export/report.md", views.api_export_report_md, name="api_export_report_md"),
 ]

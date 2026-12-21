@@ -25,7 +25,8 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V17** | Campaign Missions (M1–M4), Starter Scenarios & Live Star-Scoring Integrity: live `wall_fos` enforcement fix, 0–3★ rubrics, M1→M4 unlock chain & all 3 starters 48 h conservation | `tests/verify/test_v17_campaign_missions_robustness.py` | ✅ PASS (9/9) |
 | **V18** | Typed Command Parser, AI Agent Tool-Use Harness & Web API Security: malformed-command fuzzing, zero spoiler leakage, `max_turns` guard, non-dict JSON & NaN/Inf HTTP 400 guards, CSP & CSRF | `tests/verify/test_v18_commands_agent_security_robustness.py` | ✅ PASS (3/3) |
 | **V19** | Full-Suite Release Security, 6-Stage Modeler Visual Audit & 3D Laptop-GPU Perf Gate: fixed WebGL geometry leak (`393 → 38`, 10.3× cut), 0 errors, refreshed `latest.png` + `demo.webm` | `scripts/release_security_audit.py` + `modeler_audit.mjs` + `test_3d_experience_perf.mjs` | ✅ PASS |
-| **V20** | WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene: `<main>` viewport landmark, 100% labeled controls (`6` subsurface/chat controls fixed), unique IDs, zero inline handlers, `:focus-visible` & `modeler_audit.mjs` | `tests/verify/test_v20_a11y_and_contracts.py` + `scripts/modeler_audit.mjs` | ✅ PASS (2/2) |
+| **V20** | WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene: `<main>` viewport landmark, 100% labeled controls (`6` subsurface/chat controls fixed), unique IDs, zero inline handlers, `:focus-visible` & `modeler_audit.mjs` | `tests/verify/test_v20_a11y_and_contracts.py` + `scripts/modeler_audit.mjs` | ✅ PASS (3/3) |
+| **V21** | 3-Pillar Mine Engineering Report & Bit-for-Bit Export Determinism: `/api/export/report.md`, `/api/export/water.csv`, `/api/export/economics.csv` live telemetry parity & byte-identical replay determinism | `tests/verify/test_v21_report_and_determinism.py` | ✅ PASS (2/2) |
 
 ---
 
@@ -302,3 +303,12 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Keyboard `:focus-visible` & light/dark CSS theme tokens + 6-stage `modeler_audit.mjs` | `web/static/web/css/app.css` + headless Chromium | Visible focus ring, theme parity, `0` console/layout errors | Passed (`7/7` pytest + `6/6` modeler audit) | ✅ PASS |
 
 - **Real WCAG 2.1 AA accessibility & Phase 13E additions during V20 (`web/templates/web/index.html`, `web/static/web/js/app.js`, `mine/water.py`, `web/views.py`):** Upgraded `#view` from `<div>` to `<main id="view" aria-label="3D Mine Simulation Viewport">`, added `aria-label` attributes to the 5 subsurface 3D sliders and `#cmd` input (100% coverage across 192 controls), wired `Escape`-key dismissal for all 7 modals/dialogs + pinned inspector, and added `GET /api/export/water.csv` exporting the closed site water balance (`< 1e-3 m³` error), TSF/pond states, and 12-month climate curves (`8/8` V20 + CSP + owner checks + `6/6` `modeler_audit.mjs` green).
+
+---
+
+## Stage V21 — 3-Pillar Mine Engineering Report & Export Determinism (`tests/verify/test_v21_report_and_determinism.py`)
+
+| Check | Scope | Expected | Observed | Result |
+|---|---|---|---|---|
+| `GET /api/export/report.md` 3-pillar & Geotech/Mentor telemetry parity | `copper_flotation` (24 h) | HTTP 200 `text/markdown`, all 5 sections, exact `tonnes_dug`, `cash_balance_usd`, `wall_fos`, `0.000000 t` mass & `0.000000 m³` water residuals | Exact match | ✅ PASS |
+| Bit-for-bit export determinism across independent runs | `gold_heap_leach` (18 h) | Byte-identical `report.md`, `water.csv`, and `economics.csv` across two fresh `World` instances | `rep1 == rep2`, `wat1 == wat2`, `eco1 == eco2` | ✅ PASS |

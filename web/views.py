@@ -372,3 +372,14 @@ def api_export_economics_csv(request):
     resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
     resp["Content-Disposition"] = 'attachment; filename="pitcraft_economics_production.csv"'
     return resp
+
+
+@require_GET
+def api_export_report_md(request):
+    """Download a self-contained 3-pillar Mine Engineering Report in Markdown."""
+    from mine.report import build_engineering_report_md
+
+    md_text = build_engineering_report_md(get_world())
+    resp = HttpResponse(md_text, content_type="text/markdown; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_engineering_report.md"'
+    return resp
