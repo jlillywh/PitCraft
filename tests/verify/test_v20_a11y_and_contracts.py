@@ -170,3 +170,21 @@ def test_v20_escape_key_modal_dismissal_and_water_balance_csv_export():
     climate_rows = [r for r in rows if r["section"] == "climate"]
     assert len(climate_rows) == 12
 
+    # 3. Verify /api/export/economics.csv closes cash balance (< $0.15) & mass balance (< 1e-4 t)
+    resp_ec = client.get("/api/export/economics.csv")
+    assert resp_ec.status_code == 200
+    assert "text/csv" in resp_ec.headers.get("Content-Type", "")
+    assert "pitcraft_economics_production.csv" in resp_ec.headers.get("Content-Disposition", "")
+    ec_rows = list(csv.DictReader(io.StringIO(resp_ec.content.decode("utf-8"))))
+    ec_map = {r["item"]: float(r["value"]) for r in ec_rows if r["section"] != "metadata"}
+    assert abs(ec_map["mass_balance_error_t"]) < 1e-4
+    exp_cash = (
+        ec_map["investor_budget_usd"]
+        + ec_map["revenue_usd"]
+        - ec_map["total_cost_usd"]
+        - ec_map["capex_usd"]
+    )
+    assert abs(ec_map["cash_balance_usd"] - exp_cash) < 0.15
+    assert ec_map["tonnes_dug"] > 0.0
+    assert ec_map["total_co2_t"] >= 0.0
+

@@ -8165,8 +8165,10 @@ function updateDozersAnimation(dt) {
     const wx = dz.edgeX + dz.ux * along + dz.lx * laneOffset;
     const wy = dz.edgeY + dz.uy * along + dz.ly * laneOffset;
     const wz = heightAt(wx, wy);
+    const wzAhead = heightAt(wx + dz.ux * 2.2, wy + dz.uy * 2.2);
+    const trackPitch = Math.max(-0.24, Math.min(0.24, Math.atan2(wzAhead - wz, 2.2)));
     dz.obj.position.copy(toV(wx, wy, wz));
-    dz.obj.rotation.y = Math.atan2(dz.uy, dz.ux);
+    dz.obj.rotation.set(0, Math.atan2(dz.uy, dz.ux), trackPitch);
     dz.bladePivot.rotation.z = bladeLift;
     dz.wedge.visible = wedgeVis;
     if (wedgeVis) dz.wedge.scale.set(0.75 * wedgeScale, wedgeScale, 1.8 * Math.min(1.15, wedgeScale));

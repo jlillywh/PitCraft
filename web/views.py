@@ -359,3 +359,16 @@ def api_export_water_csv(request):
     resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
     resp["Content-Disposition"] = 'attachment; filename="pitcraft_water_balance.csv"'
     return resp
+
+
+@require_GET
+def api_export_economics_csv(request):
+    """Download closed mass balance, production, CAPEX/OPEX, NPV/IRR & Scope 1/2 carbon as CSV."""
+    from mine.plant import export_economics_csv
+
+    world = get_world()
+    with world.lock:
+        csv_text = export_economics_csv(world.sim)
+    resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_economics_production.csv"'
+    return resp
