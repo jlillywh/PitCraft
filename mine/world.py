@@ -131,6 +131,7 @@ class World:
                     kind=d.kind,
                     waste_class=d.waste_class,
                     repose_deg=d.repose_deg,
+                    max_lifts=int(d.max_lifts),
                 )
                 layout.add_dump(dump, tip_point=tp, dump_id=did)
 
@@ -151,6 +152,7 @@ class World:
                     dam_height_m=tsf.dam_height_m,
                     min_freeboard_m=tsf.min_freeboard_m,
                 )
+                new_tsf.target_freeboard_m = tsf.target_freeboard_m
                 layout.add_tsf(new_tsf, tsf_id=tid)
 
             for wpid, wp in sorted(old_layout.water_ponds.items()):
@@ -161,6 +163,7 @@ class World:
                     depth_m=wp.depth_m,
                     min_freeboard_m=wp.min_freeboard_m,
                 )
+                new_wp.target_depth_m = wp.target_depth_m
                 layout.add_water_pond(new_wp, pond_id=wpid)
 
             for cvid, cv in sorted(old_layout.conveyors.items()):
@@ -217,13 +220,24 @@ class World:
             # 3. Fresh MineSim at t = 0.0 s preserving settings, budget, fleet size & upgrades
             sim = MineSim.from_layout(self.cfg, terrain, layout)
             sim.cutoff_grade_gt = float(old_sim.cutoff_grade_gt)
+            sim.powder_factor = float(old_sim.powder_factor)
+            sim.dispatch_mode = str(old_sim.dispatch_mode)
+            sim.availability_factor = float(old_sim.availability_factor)
             sim.auto_blast = bool(old_sim.auto_blast)
             sim.dewatering_on = bool(old_sim.dewatering_on)
             sim.zero_discharge = bool(old_sim.zero_discharge)
             sim.ard_treatment_on = bool(old_sim.ard_treatment_on)
             sim.rainfall_mm_day = float(old_sim.rainfall_mm_day)
             sim.evaporation_mm_day = float(old_sim.evaporation_mm_day)
+            sim.climate_profile = str(old_sim.climate_profile)
+            sim.custom_monthly_rain = list(old_sim.custom_monthly_rain) if old_sim.custom_monthly_rain else None
+            sim.custom_monthly_evap = list(old_sim.custom_monthly_evap) if old_sim.custom_monthly_evap else None
             sim.investor_budget_usd = float(old_sim.investor_budget_usd)
+            sim.active_scenario = str(old_sim.active_scenario)
+            sim.active_mission_id = old_sim.active_mission_id
+            sim.unlocked_missions = list(old_sim.unlocked_missions)
+            sim.mission_best_stars = dict(old_sim.mission_best_stars)
+            sim.events.enabled = bool(old_sim.events.enabled)
 
             sim._rebuild_excavator_pool(int(old_sim.excavator_count))
             sim.apply_bucket_upgrade_level(int(old_sim.bucket_upgrade_level))

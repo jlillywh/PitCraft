@@ -18,6 +18,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V10** | Site Water Network & Physical TSF Evaporation: wet-pool vs. moist-beach evap, 5-yr multi-pond/pipe/channel/setpoint & PAF/ARD stoichiometry | `tests/verify/test_v10_site_water_network_robustness.py` | ✅ PASS (3/3) |
 | **V11** | Geotechnical Slope Stability, Wall FoS & Pit Pushback Robustness: Culmann hand calc, C⁰ monotonic sweeps, live FoS interlock & 4-way pushbacks | `tests/verify/test_v11_geotech_pushback_robustness.py` | ✅ PASS (7/7) |
 | **V12** | Subsurface 3D Resource Estimation, Ore-Domain Metallurgy & Drill-Infill Robustness: k-NN IDW convergence, JORC classes, cutoff monotonicity, domain penalties & Au-Cu dual conservation | `tests/verify/test_v12_subsurface_metallurgy_robustness.py` | ✅ PASS (9/9) |
+| **V13** | Save/Load Round-Trip, Day-1 Restart & 30-Day Campaign Replay Integrity: lossless mid-run/mid-expansion save-load, Iron dilution penalty, Day-1 rewind fidelity & 30-day multi-system stability | `tests/verify/test_v13_save_restart_replay_integrity.py` | ✅ PASS (4/4) |
 
 ---
 
@@ -181,3 +182,18 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Seed-code round-trip & bit-for-bit BlockModel determinism | 4 deposits × 3 difficulties | Exact encode/decode + identical `Au`/`Cu`/`domains` grids | Identical | `0.0` | ✅ PASS |
 
 - **Real geostatistics bug caught & fixed during V12 (`mine/subsurface.py`):** `interpolate_drillholes_idw()` previously averaged *all* drill samples inside the `95 m` search radius with no k-nearest-neighbor cap, causing dense infill grids (`25` / `81` holes) to suffer over-smoothing from distant barren holes (`RMSE` degraded `0.346 → 0.448` and peak grade dropped `5.75 → 4.78 g/t`). Capped each block's neighborhood to the `max_samples = 12` nearest samples via `np.argpartition` (standard JORC/NI 43-101 IDW practice), restoring strict convergence (`1.240 → 0.388 → 0.261 → 0.144 g/t` at `4 → 9 → 25 → 81` holes) with `32/32` V12 + subsurface + geology + plant + owner tests green.
+
+---
+
+## Stage V13 — Save/Load Round-Trip, Day-1 Restart & 30-Day Replay Integrity (`tests/verify/test_v13_save_restart_replay_integrity.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Lossless mid-run & mid-expansion save/load + 36 h continuation | `copper_flotation` (`monsoon_tropical`, `PF=0.36`, `queue_aware`, Mission 3, Blueprint `+3 m` TSF raise, `metal_rally`) | Bit-for-bit terrain, exact `tsf.flux`, campaign/dispatch/PF/events preserved; reloaded mine finishes trucks & `+3 m` TSF raise cleanly | Exact match & `0.0` post-reload mass/water drift | `< 1e-4 t` / `< 1e-3 m³` | ✅ PASS |
+| Iron sub-spec silica dilution penalty across save/load | `iron_beneficiation` (`5,000 t @ 42% Fe < 52% spec`) | Exact `iron_revenue_penalty_usd`, `fe_revenue_usd` & `cash_balance_usd` preserved | Exact match | `< $0.02` | ✅ PASS |
+| Day-1 rewind (`world.restart_simulation()`) fidelity | `copper_flotation` (`monsoon_tropical`, `PF=0.34`, `queue_aware`, `max_lifts=4`, `target_fb=3.0 m`, `+1` truck) | Terrain & operating ledgers reset to `t=0` while design, setpoints, climate, PF, dispatch & fleet CAPEX stay intact | Exact reset + clean post-rewind 12 h run | `< 1e-5 t` / `< 1e-4 m³` | ✅ PASS |
+| 30-day unattended multi-system replay stability | `gold_heap_leach` (`monsoon_tropical` + living-mine news ticker) | Closed mass, Au metal & water ledgers every day for 30 days, zero NaN/Inf, calm non-stacking events | All 30 days conserved, `>= 1` event handled cleanly | `< 1e-4 t` / `< 1e-3 m³` | ✅ PASS |
+
+- **Real serialization & rewind bugs caught & fixed during V13 (`mine/save.py`, `mine/world.py`):**
+  1. `mine/save.py`: `ProcessingPlant.iron_revenue_penalty_usd`, `sim.powder_factor`, `sim.dispatch_mode`, `sim.dump_queue_s`, and campaign progression (`active_mission_id`, `unlocked_missions`, `mission_best_stars`, `active_scenario`, `expansion_actions_count`) were previously omitted on save/load (causing Iron cash balance jumps and lost mission/dispatch/Kuz-Ram state on reload); also initialized `sim._last_construction_t = t_now` on restore.
+  2. `mine/world.py`: `restart_simulation()` previously dropped `dump.max_lifts`, `tsf.target_freeboard_m`, `wp.target_depth_m`, `climate_profile`, `powder_factor`, `dispatch_mode`, `availability_factor`, and campaign mission state on Day-1 rewind. All preserved cleanly with `16/16` V13 + save + restart + events + owner tests green.

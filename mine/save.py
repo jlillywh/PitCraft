@@ -158,6 +158,7 @@ def _serialize_world(world: World, name: str) -> dict:
                 "tailings_solids_t": float(pl.tailings_solids_t),
                 "processing_cost_usd": float(pl.processing_cost_usd),
                 "active_time_s": float(pl.active_time_s),
+                "iron_revenue_penalty_usd": float(pl.iron_revenue_penalty_usd),
             }
             for plid, pl in sorted(layout.plants.items())
         ]
@@ -290,6 +291,14 @@ def _serialize_world(world: World, name: str) -> dict:
                 "next_truck_id": sim._next_id,
                 "trucks": trucks_data,
                 "cutoff_grade_gt": float(sim.cutoff_grade_gt),
+                "powder_factor": float(sim.powder_factor),
+                "dispatch_mode": str(sim.dispatch_mode),
+                "dump_queue_s": float(sim.dump_queue_s),
+                "active_scenario": str(sim.active_scenario),
+                "active_mission_id": sim.active_mission_id,
+                "unlocked_missions": list(sim.unlocked_missions),
+                "mission_best_stars": {str(k): int(v) for k, v in sim.mission_best_stars.items()},
+                "expansion_actions_count": int(sim.expansion_actions_count),
                 "auto_blast": bool(sim.auto_blast),
                 "dewatering_on": bool(sim.dewatering_on),
                 "zero_discharge": bool(sim.zero_discharge),
@@ -510,6 +519,7 @@ def _restore_world(world: World, data: dict) -> None:
                 tailings_solids_t=pld["tailings_solids_t"],
                 processing_cost_usd=pld.get("processing_cost_usd", 0.0),
                 active_time_s=pld["active_time_s"],
+                iron_revenue_penalty_usd=float(pld.get("iron_revenue_penalty_usd", 0.0)),
             )
             layout.add_plant(plant, plant_id=int(pld["id"]))
 
@@ -615,8 +625,21 @@ def _restore_world(world: World, data: dict) -> None:
         sim._water_process_started = False
         sim._last_plant_t = t_now
         sim._last_water_t = t_now
+        sim._last_construction_t = t_now
 
         sim.cutoff_grade_gt = float(sd["cutoff_grade_gt"])
+        if "powder_factor" in sd:
+            sim.powder_factor = float(sd["powder_factor"])
+        if "dispatch_mode" in sd:
+            sim.dispatch_mode = str(sd["dispatch_mode"])
+        sim.dump_queue_s = float(sd.get("dump_queue_s", 0.0))
+        sim.active_scenario = str(sd.get("active_scenario", ""))
+        sim.active_mission_id = sd.get("active_mission_id")
+        if isinstance(sd.get("unlocked_missions"), list) and sd["unlocked_missions"]:
+            sim.unlocked_missions = [str(m) for m in sd["unlocked_missions"]]
+        if isinstance(sd.get("mission_best_stars"), dict):
+            sim.mission_best_stars = {str(k): int(v) for k, v in sd["mission_best_stars"].items()}
+        sim.expansion_actions_count = int(sd.get("expansion_actions_count", 0))
         sim.auto_blast = bool(sd["auto_blast"])
         sim.dewatering_on = bool(sd["dewatering_on"])
         sim.zero_discharge = bool(sd.get("zero_discharge", True))
