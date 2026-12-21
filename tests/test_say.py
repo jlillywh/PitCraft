@@ -39,7 +39,7 @@ def test_say_known_commands_never_reach_agent(bare_client, monkeypatch):
     r = c.post("/api/say", json.dumps({"text": "start"}), content_type="application/json")
     assert r.status_code == 200
     data = r.json()
-    assert data == {"reply": "Running.", "source": "command", "reset": False}
+    assert data == {"reply": "Running.", "source": "command", "reset": False, "sim_time_s": 0.0}
     assert world.running is True
 
     r = c.post("/api/say", json.dumps({"text": "pause"}), content_type="application/json")
@@ -56,7 +56,7 @@ def test_say_known_commands_never_reach_agent(bare_client, monkeypatch):
     assert "Bad arguments" in r["reply"]
 
     r = c.post("/api/say", json.dumps({"text": "   "}), content_type="application/json").json()
-    assert r == {"reply": "", "source": "command", "reset": False}
+    assert r == {"reply": "", "source": "command", "reset": False, "sim_time_s": 0.0}
 
     r = c.post("/api/say", json.dumps({"text": "reset"}), content_type="application/json").json()
     assert r["source"] == "command"

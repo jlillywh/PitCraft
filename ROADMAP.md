@@ -1,10 +1,9 @@
 # PitCraft roadmap
 
-> **Product Direction (Updated 2026-12-20):** PitCraft has evolved from a hobby sandbox into a credible **educational 3D mining engineering simulator** (Gold, Copper, Iron) covering the full **Build → Operations** lifecycle:
-> 1. **Material Management:** Exploration drilling, topsoil salvage, free-dig overburden, blasting & swell, bench-and-ramp haulage, ore/waste/PAF segregation, ROM reclaim, processing routes, and tailings settling — with exact mass & metal balance.
-> 2. **Water Management:** Pit groundwater inflow, dewatering sumps, pump stations, contact/sediment/evaporation ponds, diversion/drainage channels, TSF supernatant reclaim, and zero-discharge rainfall/evaporation coupling — with exact water balance.
-> 3. **Cost & Cashflow Flow:** Investor seed capital, infrastructure CAPEX (earthworks, roads, plants, TSFs, conveyance), unit OPEX (drilling, blasting, mining, haulage, processing, ARD lime, G&A), metal revenue, and live cashflow/payback.
-> 4. **Visual Clarity & Engineering Fidelity First:** Every process in motion must look physically real, legible to a student, and faithful to the underlying SimPy/NumPy engineering ledger before expanding downstream automation or cloud hosting (Phase 12, deferred).
+> **North Star (CEO Jason, 2026-12-20):** **Main audience: STUDENTS.** PitCraft is a physics-based, **FUN** builder/management sim game (SimCity-style builder genre, with an original PitCraft identity, art, and names), balanced with real mining engineering. **Fun and approachable first; every number still physically honest** (zero fake physics, zero loosened mass/volume/metal/water tolerances).
+> - **Prioritize:** Phase 15 campaign missions with goals & star scores, Phase 15a seeded "easy" compact geology, clear cause-and-effect feedback (*"Why did my pond overflow?"*), satisfying staged construction animations, a smooth early game, and plain-language tooltips that teach the engineering.
+> - **Core 3-Pillar Engineering Ledger:** (1) **Material Management** (drilling, pre-strip, haulage, ore/waste/PAF, milling, tailings), (2) **Water Management** (groundwater, sumps, ponds, channels, TSF reclaim, seasonal storms), and (3) **Cost & Cashflow Flow** (CAPEX, OPEX, metal revenue, NPV/IRR, closure bond).
+> - **Student-Friendly Depth:** Phase 16 engineering depth presented as visual, playful systems with an optional *"Engineer View"* for details; Phase 17 AI Co-Pilot framed as a friendly mentor that explains *WHY*.
 
 Status key: ✅ done · 🔄 in progress · 🔜 next · ⬜ not started
 
@@ -201,14 +200,14 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 - **15a ✅ — Seeded Procedural Geology *(Done 2026-12-20)*:** Reproducible stochastic orebody generator with shareable seed codes (`AU-EASY-42`, `CU-STD-1337`, `FE-HARD-9001`, `AUCU-EASY-77`) and difficulty presets (*Easy* = compact, shallow high-grade oxide core so beginners succeed; *Standard* = Phase 4 baseline; *Hard* = dispersed deeper lenses with thicker overburden & shallower sulfide/PAF), `set_geology_seed` tool, and full reproducibility tests (`tests/test_phase15a_seeded_geology.py`).
 - **15 🔜 — Campaign Missions:** Mission set built on the Blueprint core loop with goals, constraints, star scoring (cost, time, safety/environment), unlock progression, and a results screen explaining the score (e.g., *"First gold pour under budget"*, *"Zero water discharge for a wet season"*, *"Hit X t/d with the fleet you have"*, *"Close the mine with a positive NPV"*).
 
-## ⬜ Phase 16 – Mining Engineering Depth *(After Phase 15)*
-- **16a — Block Model Pit & Cutoff Optimisation:** Lerchs-Grossmann / pseudoflow optimised pit shells and Lane-style cutoff grade optimisation visualised in 3D.
+## ⬜ Phase 16 – Mining Engineering Depth *(Visual, Playful Systems + Optional "Engineer View")*
+- **16a — Block Model Pit & Cutoff Optimisation:** Lerchs-Grossmann / pseudoflow optimised pit shells and Lane-style cutoff grade optimisation visualised clearly in 3D (with optional Engineer View detail).
 - **16b — Truck Dispatch Optimisation:** Queue-aware dynamic truck dispatch vs fixed assignment with side-by-side KPI comparison.
 - **16c — Blasting Fragmentation (Kuz-Ram):** Powder factor / fragmentation P80 coupling directly to crusher/mill throughput and specific energy.
 - **16d — Fuel, Energy & Carbon Ledger:** Diesel per haul cycle, mill kWh/t, and Scope 1/2 CO2e tracking on the dashboard.
 
-## ⬜ Phase 17 – AI Co-Pilot Blueprint Reviewer *(After Phase 16)*
-- Embedded agent reviews a Blueprint before build using deterministic engineering rule checks (e.g., *"dump footprint sits on the orebody"*, *"TSF too small for Year-3 tailings tonnage"*, *"haul road grade > 10%"*, *"pond cannot hold 1-in-100 storm"*) and proposes a corrected layout users can accept as a blueprint diff.
+## ⬜ Phase 17 – Friendly AI Mentor & Blueprint Reviewer *(After Phase 16)*
+- Embedded AI mentor reviews a Blueprint before build using deterministic engineering rule checks (e.g., *"dump footprint sits on the orebody"*, *"TSF too small for Year-3 tailings tonnage"*, *"haul road grade > 10%"*, *"pond cannot hold 1-in-100 storm"*), explains **WHY** in plain student-friendly language, and proposes a corrected layout users can accept as a blueprint diff.
 
 ## ⏸️ Later / Parked
 - **Phase 12 — Cloud / Heroku Hosting & Multi-User Web Deployment:** Per-session isolated worlds, `Procfile` (`gunicorn`), `WhiteNoise`, persistent saves, cloud LLM rate-limiting/BYOK.
@@ -220,10 +219,10 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 1. ✅ **Strict CSP header + automated enforcement test:** Added `web/middleware.py` (`ContentSecurityPolicyMiddleware` with per-request cryptographic nonce, zero `'unsafe-inline'`/`'unsafe-eval'` in `script-src`, `object-src 'none'`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`) + `tests/test_csp_security.py`.
 2. ✅ **`innerHTML` escaping audit (Quality Gap #2):** Replaced raw `innerHTML` with safe DOM `textContent` for user save names (`refreshSavesList`) and Inspector rows (`insp-rows`), escaped fleet state labels with `escHtml`, verified feedback alert escaping, and added `tests/test_xss_escaping.py` (including server-side XSS/path-traversal save-name check).
 3. ✅ **Reliability — Unhandled promise rejections & human fetch errors (Quality Gap #3):** Upgraded `post()` in `app.js` to surface human-readable network/CSRF/server messages (never raw HTML or bare HTTP codes), wired `unhandledrejection` tracking in `pillar4_gui_audit.mjs`, and added `tests/test_reliability_errors.py` (verifying zero Python tracebacks on 400 errors).
-4. 🔜 **Accessibility (WCAG 2.1 AA) — `axe-core` gate, `:focus-visible` rings & `aria-label` coverage:** Add consistent keyboard focus rings, verify ≥ 4.5:1 contrast in dark & light themes, and wire an automated `axe-core` check (zero serious/critical violations) into the browser audit.
-5. **Security hardening (pre-staging):** Add rate limiting on `/api/say`, `/api/command`, `/api/tool`; magic-byte + size validation on DEM uploads; auth/session gating before Phase 12 cloud staging; and `pip-audit` release check.
+4. ✅ **Accessibility (WCAG 2.1 AA basics — Quality Gap #4):** Added `aria-label` to all 13 icon-only buttons in `index.html`, high-contrast `:focus-visible` keyboard focus rings in `app.css`, and `tests/test_accessibility_wcag.py` (axe-core headless check queued for pre-staging).
+5. 🔜 **Security hardening (pre-staging):** Add rate limiting on `/api/say`, `/api/command`, `/api/tool`; auth/session gating before Phase 12 cloud staging; and `pip-audit` release check (DEM upload magic-byte + size + server-filename validation already shipped in Phase 13D).
 6. **Performance & Release Hygiene:** Track Lighthouse performance (≥ 80 target) and main-thread long-task budget (< 200 ms during normal sim), and add `CHANGELOG.md` + `DEPLOY_LOG.md` before first hosted release.
+7. **First-10-Minutes Student Onboarding Playtest:** Automated E2E playtest verifying a brand-new student completes the first campaign mission without reading docs (smooth early game, plain-language tooltips, zero dead-ends).
 
 ## Open CEO Questions
-- **Product positioning:** Main target audience (students / practicing engineers / consulting showcase) and balance of game vs engineering-tool emphasis?
-- **Git push gate:** Local `main` has verified Phase 11b/13B + 13A + Realism Audit + CSP Gap #1 + Phase 13C commits ready — approve push to `origin/main`, or keep local?
+*(None currently open — Q1 Positioning and Q2 `origin/main` push approved 2026-12-20.)*

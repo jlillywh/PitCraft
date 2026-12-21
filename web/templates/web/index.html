@@ -211,8 +211,8 @@
     <div class="panel-head sub-header">
       <h2>Geological Core Log &amp; Strata</h2>
       <div class="head-btns">
-        <button class="btn-collapse" type="button" data-collapse="corelog-panel" aria-expanded="true" title="Collapse or expand Core Log">▾</button>
-        <button id="btn-corelog-close" type="button" title="Close core log">×</button>
+        <button class="btn-collapse" type="button" data-collapse="corelog-panel" aria-expanded="true" aria-label="Collapse or expand Core Log" title="Collapse or expand Core Log">▾</button>
+        <button id="btn-corelog-close" type="button" aria-label="Close core log" title="Close core log">×</button>
       </div>
     </div>
     <div class="panel-body">
@@ -238,8 +238,8 @@
     <div class="panel-head sub-header">
       <h2>Subsurface 3D Orebody</h2>
       <div class="head-btns">
-        <button class="btn-collapse" type="button" data-collapse="subsurface-panel" aria-expanded="true" title="Collapse or expand Subsurface 3D">▾</button>
-        <button id="btn-sub-close" type="button" title="Close subsurface 3D view">×</button>
+        <button class="btn-collapse" type="button" data-collapse="subsurface-panel" aria-expanded="true" aria-label="Collapse or expand Subsurface 3D" title="Collapse or expand Subsurface 3D">▾</button>
+        <button id="btn-sub-close" type="button" aria-label="Close subsurface 3D view" title="Close subsurface 3D view">×</button>
       </div>
     </div>
     <div class="panel-body">
@@ -311,7 +311,7 @@
   <aside id="toolbar" class="panel" aria-label="Drawing toolbar">
     <div class="panel-head">
       <h2>Draw</h2>
-      <button class="btn-collapse" type="button" data-collapse="toolbar" aria-expanded="true" title="Collapse or expand Drawing Toolbar">▾</button>
+      <button class="btn-collapse" type="button" data-collapse="toolbar" aria-expanded="true" aria-label="Collapse or expand Drawing Toolbar" title="Collapse or expand Drawing Toolbar">▾</button>
     </div>
     <div class="panel-body">
       <button class="tool-btn active" data-tool="orbit" type="button" title="Orbit camera and inspect/drop P1–P10 markers (Esc)">Orbit / Select</button>
@@ -345,8 +345,8 @@
     <div class="panel-head tool-opt-head">
       <h2 id="tool-opt-title">Tool</h2>
       <div class="head-btns">
-        <button class="btn-collapse" type="button" data-collapse="tool-options" aria-expanded="true" title="Collapse or expand tool options">▾</button>
-        <button id="btn-tool-close" type="button" title="Return to Orbit mode (Esc)">×</button>
+        <button class="btn-collapse" type="button" data-collapse="tool-options" aria-expanded="true" aria-label="Collapse or expand tool options" title="Collapse or expand tool options">▾</button>
+        <button id="btn-tool-close" type="button" aria-label="Return to Orbit mode" title="Return to Orbit mode (Esc)">×</button>
       </div>
     </div>
     <div class="panel-body">
@@ -427,7 +427,7 @@
     <div class="panel-head">
       <h2>Dashboard</h2>
       <strong id="s-cash-pill" class="cash-pill">$25,000,000</strong>
-      <button class="btn-collapse" type="button" data-collapse="stats" aria-expanded="true" title="Collapse or expand Dashboard">▾</button>
+      <button class="btn-collapse" type="button" data-collapse="stats" aria-expanded="true" aria-label="Collapse or expand Dashboard" title="Collapse or expand Dashboard">▾</button>
     </div>
     <div class="panel-body">
       <div id="flow-pillars" aria-label="Material, Water, and Cashflow Live Summary">
@@ -627,9 +627,9 @@
         <div class="fleet-controls">
           <span class="muted">Haul trucks</span>
           <div class="fleet-btns">
-            <button id="btn-truck-minus" type="button" title="Retire one haul truck after its current cycle">−</button>
+            <button id="btn-truck-minus" type="button" aria-label="Remove one haul truck" title="Retire one haul truck after its current cycle">−</button>
             <strong id="s-truck-count">0</strong>
-            <button id="btn-truck-plus" type="button" title="Add a haul truck to increase hauling rate">+</button>
+            <button id="btn-truck-plus" type="button" aria-label="Add one haul truck" title="Add a haul truck to increase hauling rate">+</button>
           </div>
         </div>
         <ul id="fleet"></ul>
@@ -642,7 +642,7 @@
       <h2>Console <span id="agent-badge" class="agent-badge" title="Embedded AI agent status">AI</span></h2>
       <div class="head-btns">
         <button id="btn-autoroute-roads" type="button" hidden title="Auto-route terrain-aware (<=10% grade) haul roads connecting your Pit to unconnected Dumps/Stockpiles">Auto-Route Roads</button>
-        <button class="btn-collapse" type="button" data-collapse="console" aria-expanded="true" title="Collapse or expand Console">▾</button>
+        <button class="btn-collapse" type="button" data-collapse="console" aria-expanded="true" aria-label="Collapse or expand Console" title="Collapse or expand Console">▾</button>
       </div>
     </div>
     <div id="pending-bar" hidden>
@@ -685,7 +685,7 @@
     <div class="panel-head sub-header">
       <h2>Site Water Balance &amp; Seasonal Hydrology</h2>
       <div class="head-btns">
-        <button id="btn-wb-close" type="button" title="Close water balance diagram">×</button>
+        <button id="btn-wb-close" type="button" aria-label="Close water balance diagram" title="Close water balance diagram">×</button>
       </div>
     </div>
     <div class="panel-body wb-body">
@@ -718,7 +718,7 @@
   <div id="map-inspector" class="panel" hidden role="status" aria-live="polite">
     <div class="insp-head">
       <strong id="insp-title">Component</strong>
-      <button id="btn-insp-close" type="button" title="Unpin inspector" hidden>×</button>
+      <button id="btn-insp-close" type="button" aria-label="Unpin inspector" title="Unpin inspector" hidden>×</button>
     </div>
     <dl id="insp-rows"></dl>
     <div id="insp-actions" hidden></div>
