@@ -17,6 +17,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V9** | TSF Robustness: independent reference model, 20+ yr multi-raise run, dt convergence, storm/drought & random stress | `tests/verify/test_v9_tsf_robustness.py` + `tsf_reference_model.py` | ✅ PASS (5/5) |
 | **V10** | Site Water Network & Physical TSF Evaporation: wet-pool vs. moist-beach evap, 5-yr multi-pond/pipe/channel/setpoint & PAF/ARD stoichiometry | `tests/verify/test_v10_site_water_network_robustness.py` | ✅ PASS (3/3) |
 | **V11** | Geotechnical Slope Stability, Wall FoS & Pit Pushback Robustness: Culmann hand calc, C⁰ monotonic sweeps, live FoS interlock & 4-way pushbacks | `tests/verify/test_v11_geotech_pushback_robustness.py` | ✅ PASS (7/7) |
+| **V12** | Subsurface 3D Resource Estimation, Ore-Domain Metallurgy & Drill-Infill Robustness: k-NN IDW convergence, JORC classes, cutoff monotonicity, domain penalties & Au-Cu dual conservation | `tests/verify/test_v12_subsurface_metallurgy_robustness.py` | ✅ PASS (9/9) |
 
 ---
 
@@ -165,3 +166,18 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Mid-run lateral pit pushbacks (N, S, E, W) | `10–15 m` pushbacks on operating pit | Exact bank-volume & mass conservation (`in_situ + blasted + removed + topsoil == design_m3`) | All 4 cardinal pushbacks closed | `< 1e-2 m³`, `< 1e-5 t` | ✅ PASS |
 
 - **Real geotechnical bug caught & fixed during V11 (`mine/geotech.py`):** `culmann_fos()` previously had a discontinuous 0.60 FoS cliff across `alpha == phi + 0.5` where widening a catch berm from `4 m → 6 m` caused FoS to *drop* from `1.69 → 1.09`. Replaced with a C⁰-continuous extension from the Culmann boundary (`phi + 0.5`) plus additional frictional margin so flattening slopes or widening berms always monotonically increases FoS (`25/25` V11 + Phase 10/11 tests green).
+
+---
+
+## Stage V12 — Subsurface 3D Resource Estimation, Ore-Domain Metallurgy & Drill-Infill Robustness (`tests/verify/test_v12_subsurface_metallurgy_robustness.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Drillhole infill convergence & JORC class progression (`0 → 4 → 9 → 25` holes) | `AU-EASY-101` | `Insufficient → Inferred → Indicated → Measured`; strictly decreasing RMSE (`25h < 9h < 4h`); zero leakage outside support | `RMSE: 1.240 → 0.388 → 0.261 g/t`; `0.0` outside support | `0.0` | ✅ PASS |
+| Cutoff grade-tonnage monotonicity & domain/metal reconciliation | `gold`, `copper`, `iron`, `gold_copper` (`true` & `drilled`) | Monotonic non-increasing tonnes, non-decreasing avg grade, `sum(domains) == tonnes`, metal reconciles | Exact monotonicity across all 4 deposits × 2 sources | `< 1.0 t` | ✅ PASS |
+| Dynamic carving of mined blocks from 3D in-place resource | `gold_heap_leach` (48 h) | `in_place + mined == nz*ny*nx`, `mined_blocks` strictly increases | Exact partition & carved blocks | `0` | ✅ PASS |
+| Ore-domain metallurgy penalties (Au sulfide on heap, Cu oxide on flotation, Fe < 52% dilution) vs. hand calc | `ProcessingPlant.process_multi()` + `compute_economics()` | Exact domain recovery (`0.82/0.20`, `0.88/0.35`), Fe silica tailings & price discount, exact metal closure | Exact hand-calc match | `< 1e-9` / `< $0.10` | ✅ PASS |
+| Polymetallic Au-Cu simultaneous dual-metal conservation & revenue | 40% transition / 60% sulfide flotation | `r_au = 0.79`, `r_cu = 0.816`, closed Au & Cu ledgers & dual revenue | Exact match | `< 1e-9` / `< $0.05` | ✅ PASS |
+| Seed-code round-trip & bit-for-bit BlockModel determinism | 4 deposits × 3 difficulties | Exact encode/decode + identical `Au`/`Cu`/`domains` grids | Identical | `0.0` | ✅ PASS |
+
+- **Real geostatistics bug caught & fixed during V12 (`mine/subsurface.py`):** `interpolate_drillholes_idw()` previously averaged *all* drill samples inside the `95 m` search radius with no k-nearest-neighbor cap, causing dense infill grids (`25` / `81` holes) to suffer over-smoothing from distant barren holes (`RMSE` degraded `0.346 → 0.448` and peak grade dropped `5.75 → 4.78 g/t`). Capped each block's neighborhood to the `max_samples = 12` nearest samples via `np.argpartition` (standard JORC/NI 43-101 IDW practice), restoring strict convergence (`1.240 → 0.388 → 0.261 → 0.144 g/t` at `4 → 9 → 25 → 81` holes) with `32/32` V12 + subsurface + geology + plant + owner tests green.

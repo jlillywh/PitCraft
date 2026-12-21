@@ -63,8 +63,13 @@ def interpolate_drillholes_idw(
     search_radius_m: float = 95.0,
     anisotropy_z: float = 2.5,
     cu_eq_factor: float = 0.0,
+    max_samples: int = 12,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Estimate 3D grade, domain, PAF, and support mask strictly from drillholes via anisotropic IDW.
+
+    Caps each block's neighborhood to the ``max_samples`` nearest drill samples inside
+    ``search_radius_m`` (standard JORC/NI 43-101 IDW practice) so dense infill drilling
+    converges cleanly toward true local grades without over-smoothing from distant barren holes.
 
     Returns ``(grade_grid, domain_grid, paf_grid, support_mask)`` each of shape ``(nz, ny, nx)``.
     Blocks further than ``search_radius_m`` (anisotropic distance) from all drill samples
@@ -138,18 +143,33 @@ def interpolate_drillholes_idw(
             continue
 
         r2_sub = r2[has_support]
-        within_sub = within[has_support]
-
-        # IDW weights (zero outside search radius)
-        if abs(power - 2.0) < 1e-6:
-            w = np.where(within_sub, np.float32(1.0) / (r2_sub + soft_eps2), np.float32(0.0))
+        k = max(1, int(max_samples)) if max_samples else 0
+        if k > 0 and r2_sub.shape[1] > k:
+            # Cap search neighborhood to k nearest samples (O(N) via argpartition)
+            idx_k = np.argpartition(r2_sub, k, axis=1)[:, :k]
+            r2_k = np.take_along_axis(r2_sub, idx_k, axis=1)
+            within_k = r2_k <= r_max2
+            if abs(power - 2.0) < 1e-6:
+                w = np.where(within_k, np.float32(1.0) / (r2_k + soft_eps2), np.float32(0.0))
+            else:
+                w = np.where(within_k, np.power(r2_k + soft_eps2, -half_pow), np.float32(0.0))
+            w_sum = np.maximum(w.sum(axis=1), np.float32(1e-12))
+            g_est = (w * sg[idx_k]).sum(axis=1) / w_sum
+            paf_est = (w * spaf[idx_k]).sum(axis=1) / w_sum
+            nearest_local = np.argmin(r2_k, axis=1)
+            nearest_idx = idx_k[np.arange(idx_k.shape[0]), nearest_local]
         else:
-            w = np.where(within_sub, np.power(r2_sub + soft_eps2, -half_pow), np.float32(0.0))
+            within_sub = within[has_support]
+            # IDW weights (zero outside search radius)
+            if abs(power - 2.0) < 1e-6:
+                w = np.where(within_sub, np.float32(1.0) / (r2_sub + soft_eps2), np.float32(0.0))
+            else:
+                w = np.where(within_sub, np.power(r2_sub + soft_eps2, -half_pow), np.float32(0.0))
 
-        w_sum = w.sum(axis=1)
-        g_est = (w @ sg) / np.maximum(w_sum, np.float32(1e-12))
-        paf_est = (w @ spaf) / np.maximum(w_sum, np.float32(1e-12))
-        nearest_idx = np.argmin(r2_sub, axis=1)
+            w_sum = np.maximum(w.sum(axis=1), np.float32(1e-12))
+            g_est = (w @ sg) / w_sum
+            paf_est = (w @ spaf) / w_sum
+            nearest_idx = np.argmin(r2_sub, axis=1)
         dom_est = sdom[nearest_idx]
 
         g_slice = np.zeros(ny * nx, dtype=np.float32)
