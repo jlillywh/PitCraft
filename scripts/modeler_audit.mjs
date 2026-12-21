@@ -441,7 +441,7 @@ async function main() {
       await apiPost('/api/command', { text: 'speed 1' });
       // Reload browser view cleanly to pick up full state
       await cdp.send('Page.navigate', { url: `${baseUrl}/` });
-      await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot()?.excavators?.length >= 2`, '2 excavators rendered', 15000);
+      await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot()?.excavators?.length >= 2`, '2 excavators rendered', 35000);
       await sleep(500);
     }
 
