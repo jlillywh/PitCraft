@@ -428,6 +428,8 @@ class MineLayout:
                     "topsoil_stripped": bool(pit.topsoil_stripped),
                     "topsoil_stripped_m3": round(float(pit.topsoil_stripped_m3), 1),
                     "overburden_free_dig_done": bool(pit.overburden_free_dig_done),
+                    "pushback_count": int(getattr(pit, "pushback_count", 0)),
+                    "pushback_rects": list(getattr(pit, "pushback_rects", [])),
                     "loading_point": (
                         [round(self.loading_points[pid][0], 3), round(self.loading_points[pid][1], 3)]
                         if pid in self.loading_points else None
@@ -445,8 +447,11 @@ class MineLayout:
                     "tonnes": round(dump.placed_tonnes, 1),
                     "loose_m3": round(dump.placed_loose_m3, 1),
                     "design_capacity_m3": round(dump.design_capacity_m3, 1),
+                    "max_lifts": int(dump.max_lifts),
                     "fill_pct": round(min(1.0, dump.fill_pct) * 100.0, 1),
                     "capacity_state": dump.capacity_state(),
+                    "extension_count": int(getattr(dump, "extension_count", 0)),
+                    "extension_rects": list(getattr(dump, "extension_rects", [])),
                     "gold_g": round(dump.placed_gold_g, 2),
                     "grade_gt": round(dump.avg_grade_gt, 3),
                     "cu_pct": round(dump.avg_cu_pct, 3),

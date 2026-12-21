@@ -29,7 +29,7 @@ from .plant import (
     estimate_water_pond_capex_usd,
 )
 from .roads import RoadNetwork
-from .terrain import Dump, Pit
+from .terrain import Dump, Pit, bench_setback
 from .water import WATER_POND_KINDS, TailingsFacility, WaterPond
 from .world import World
 
@@ -2862,6 +2862,347 @@ def reset_mine(world: World) -> dict:
     }
 
 
+def _check_extension_free(
+    world: World,
+    strip_rect: tuple[float, float, float, float],
+    kind: str,
+    *,
+    ignore_pit: int | None = None,
+    ignore_dump: int | None = None,
+    check_roads: bool = False,
+) -> str | None:
+    map_w, map_l = _map_bounds(world)
+    if not _rect_inside_map(strip_rect, map_w, map_l):
+        return f"Proposed {kind} extends outside the {map_w:g} x {map_l:g} m map."
+    layout = world.layout
+    for pid, pit in layout.pits.items():
+        if pid != ignore_pit and _rects_overlap(strip_rect, pit.rect):
+            return f"Proposed {kind} overlaps existing pit {pid}."
+    for did, dump in layout.dumps.items():
+        if did != ignore_dump and _rects_overlap(strip_rect, dump.rect):
+            return f"Proposed {kind} overlaps existing dump {did}."
+    for plid, plant in layout.plants.items():
+        if _rects_overlap(strip_rect, plant.rect):
+            return f"Proposed {kind} overlaps existing plant {plid}."
+    for tid, tsf in layout.tsfs.items():
+        if _rects_overlap(strip_rect, tsf.rect):
+            return f"Proposed {kind} overlaps existing TSF {tid}."
+    for wpid, wp in layout.water_ponds.items():
+        if _rects_overlap(strip_rect, wp.rect):
+            return f"Proposed {kind} overlaps existing water pond {wpid}."
+    if check_roads and layout.roads.roads:
+        for rid, rnodes in layout.roads.roads.items():
+            pts = [layout.roads.nodes[n] for n in rnodes]
+            for a, b in zip(pts, pts[1:]):
+                if _segment_crosses_rect((a[0], a[1]), (b[0], b[1]), strip_rect):
+                    return f"Proposed {kind} crosses existing haul road {rid} — choose a clear side."
+    return None
+
+
+def _estimate_strip_ore_t(world: World, strip_rect: tuple[float, float, float, float], depth_m: float, batter_deg: float, berm_m: float) -> float | None:
+    """Estimate ore tonnes inside a pushback strip if exploration drilling (>=4 holes) has mapped the area."""
+    if len(world.layout.drillholes) < int(world.cfg.get("drilling", {}).get("min_holes_for_3d", 4)):
+        return None
+    x0, y0, w, l = strip_rect
+    bm = world.sim.block_model
+    cutoff = float(world.sim.cutoff_grade_gt)
+    density = float(world.sim.density)
+    step = 5.0
+    ore_m3 = 0.0
+    n_benches = max(1, int(math.ceil(depth_m / 5.0 - EPS)))
+    x = x0 + step * 0.5
+    while x < x0 + w:
+        y = y0 + step * 0.5
+        while y < y0 + l:
+            z_top = world.sim.terrain.height_at(x, y)
+            for b in range(n_benches):
+                cz = z_top - (b + 0.5) * 5.0
+                g_map = bm.element_grades_at(x, y, cz)
+                dep = bm.deposit
+                g = g_map["Cu"] if dep == "copper" else (g_map["Fe"] if dep == "iron" else g_map["Au"])
+                if g >= cutoff - EPS:
+                    ore_m3 += step * step * 5.0
+            y += step
+        x += step
+    return round(ore_m3 * density, 0)
+
+
+def pushback_pit(
+    world: World,
+    pit_id: int | None = None,
+    direction: str = "north",
+    expand_m: float = 20.0,
+) -> dict:
+    """Phase 11b: Stage a lateral Phase 2 pit pushback (east/west/north/south) via simulated excavation."""
+    try:
+        ex = _to_float(expand_m, "expand_m")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        try:
+            pid = _resolve_pit_id(world, pit_id)
+            pit = world.layout.pits[pid]
+            new_rect, strip_rect = Pit.compute_lateral_rect(pit.rect, direction, ex)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        err = _check_extension_free(world, strip_rect, f"pit {pid} pushback", ignore_pit=pid, check_roads=True)
+        if err:
+            return {"ok": False, "message": err}
+        lp = world.layout.loading_points.get(pid)
+        try:
+            res = pit.pushback_lateral(direction, ex, start_xy=lp)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        # Site clearing & grubbing prep CAPEX ($12/m2 on newly annexed pushback strip)
+        capex_usd = round(res["added_area_m2"] * 12.0, 2)
+        world.sim.earthworks_capex_usd += capex_usd
+        world.sim.expansion_actions_count += 1
+        world.sim.notify_pit_changed()
+        world.sim.record_cashflow_point(force=True)
+        gt = world.sim.pit_geotech(pit)
+        ore_est = _estimate_strip_ore_t(world, strip_rect, pit.depth, pit.batter_angle_deg, pit.berm_width_m)
+    fos = gt.get("wall_fos") if gt else None
+    ore_txt = f", est. +{ore_est:,.0f} t ore" if ore_est is not None else ""
+    fos_txt = f", FoS {fos:.2f} ({str(gt.get('stability_status', '')).upper()})" if fos is not None else ""
+    return {
+        "ok": True,
+        "message": (
+            f"Pit {pid} Phase {res['pushback_count'] + 1} Pushback ({res['direction']} +{res['expand_m']:g} m) staged "
+            f"for simulated excavation (zero instant cut): +{res['delta_volume_m3']:,.0f} bank m3{ore_txt}{fos_txt}, "
+            f"prep CAPEX ${capex_usd:,.0f}."
+        ),
+        "pit_id": pid,
+        **res,
+        "est_ore_t": ore_est,
+        "wall_fos": fos,
+        "capex_usd": capex_usd,
+    }
+
+
+def expand_dump_footprint(
+    world: World,
+    dump_id: int,
+    direction: str = "east",
+    expand_m: float = 20.0,
+) -> dict:
+    """Phase 11b: Extend a Waste Dump, Ore Stockpile, PAF Dump, or Topsoil Pile footprint laterally."""
+    try:
+        did = _to_int(dump_id, "dump_id")
+        ex = _to_float(expand_m, "expand_m")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        dump = world.layout.dumps.get(did)
+        if dump is None:
+            return {"ok": False, "message": f"Unknown dump/stockpile id {did}."}
+        try:
+            new_rect, strip_rect = Pit.compute_lateral_rect(dump.rect, direction, ex)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        err = _check_extension_free(world, strip_rect, f"pad {did} extension", ignore_dump=did)
+        if err:
+            return {"ok": False, "message": err}
+        tp = world.layout.tip_points.get(did)
+        try:
+            res = dump.expand_footprint(direction, ex, tip_xy=tp)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        if dump.waste_class == "paf":
+            rate_m2 = float(world.cfg.get("economics", {}).get("paf_dump_capex_usd_m2", 25.0))
+        else:
+            rate_m2 = 8.0
+        capex_usd = round(res["added_area_m2"] * rate_m2, 2)
+        world.sim.earthworks_capex_usd += capex_usd
+        world.sim.expansion_actions_count += 1
+        bays = world.sim.refresh_dump_bay_resource(dump)
+        world.sim._pad_is_halted(did, dump)
+        world.sim.record_cashflow_point(force=True)
+        new_pct = round(min(100.0, dump.fill_pct * 100.0), 1)
+    label = (
+        "Ore Stockpile" if dump.kind == "ore"
+        else ("Topsoil Pile" if dump.kind == "topsoil" else ("PAF Dump" if dump.waste_class == "paf" else "Waste Dump"))
+    )
+    return {
+        "ok": True,
+        "message": (
+            f"{label} {did} footprint extended {res['direction']} +{res['expand_m']:g} m "
+            f"(+{res['added_capacity_m3']:,.0f} loose m3 capacity, fill now {new_pct:.1f}%, "
+            f"{bays} tipping bays, CAPEX ${capex_usd:,.0f})."
+        ),
+        "dump_id": did,
+        **res,
+        "fill_pct": new_pct,
+        "tipping_bays": bays,
+        "capex_usd": capex_usd,
+    }
+
+
+def preview_modification(
+    world: World,
+    kind: str,
+    target_id: int = 1,
+    depth_m: float | None = None,
+    batter_angle_deg: float | None = None,
+    berm_width_m: float | None = None,
+    direction: str = "north",
+    expand_m: float = 20.0,
+    extra_lifts: int = 1,
+    raise_m: float = 3.0,
+) -> dict:
+    """Phase 11b Read-only pre-confirm engineering delta preview (CAPEX, FoS, ore/volume, new fill %)."""
+    k = str(kind or "").strip().lower()
+    with world.lock:
+        if k == "pit_redesign":
+            pit = world.layout.pits.get(int(target_id))
+            if pit is None:
+                return {"ok": False, "message": f"Unknown pit {target_id}."}
+            new_d = float(pit.depth if depth_m is None else depth_m)
+            new_bat = float(pit.batter_angle_deg if batter_angle_deg is None else batter_angle_deg)
+            new_berm = float(pit.berm_width_m if berm_width_m is None else berm_width_m)
+            pd_cfg = world.cfg.get("pit_design", {})
+            from .geotech import evaluate_pit_stability
+            gt = evaluate_pit_stability(
+                depth_m=new_d, bench_height_m=pit.bench_height,
+                batter_angle_deg=new_bat, berm_width_m=new_berm,
+                density_t_m3=world.sim.density,
+                overburden_depth_m=world.sim.block_model.overburden_depth_m,
+                oxide_depth_m=world.sim.block_model.oxide_depth_m,
+                transition_depth_m=world.sim.block_model.transition_depth_m,
+                dewatering_on=world.sim.dewatering_on,
+                pit_water_m3=getattr(world.sim.water, "pit_water_m3", 0.0),
+                pit_area_m2=float(pit.rect[2] * pit.rect[3]),
+                min_safe_fos=float(pd_cfg.get("min_safe_fos", 1.30)),
+                critical_fos=float(pd_cfg.get("critical_fos", 1.10)),
+            )
+            # Estimate new design volume without mutating pit
+            setb = bench_setback(pit.bench_height, new_bat, new_berm)
+            nb = max(1, int(math.ceil(new_d / pit.bench_height - EPS)))
+            w0, l0 = pit.rect[2], pit.rect[3]
+            est_vol = 0.0
+            for bi in range(nb):
+                bh = min(pit.bench_height, new_d - bi * pit.bench_height)
+                bw = max(0.0, w0 - 2.0 * bi * setb)
+                bl = max(0.0, l0 - 2.0 * bi * setb)
+                if bw <= EPS or bl <= EPS:
+                    break
+                est_vol += bw * bl * bh
+            delta_m3 = est_vol - pit.design_volume_m3
+            st_lbl = str(gt.get("stability_status", "safe")).upper()
+            summary = (
+                f"{'+' if delta_m3 >= 0 else ''}{delta_m3:,.0f} bank m³ · "
+                f"FoS {gt['wall_fos']:.2f} ({st_lbl}) · CAPEX $0"
+            )
+            return {
+                "ok": True,
+                "kind": k,
+                "delta_volume_m3": round(delta_m3, 0),
+                "delta_tonnes": round(delta_m3 * world.sim.density, 0),
+                "new_fos": round(float(gt["wall_fos"]), 2),
+                "fos_status": st_lbl,
+                "capex_usd": 0.0,
+                "summary": summary,
+                "message": summary,
+            }
+
+        if k == "pit_pushback":
+            pit = world.layout.pits.get(int(target_id))
+            if pit is None:
+                return {"ok": False, "message": f"Unknown pit {target_id}."}
+            try:
+                new_rect, strip_rect = Pit.compute_lateral_rect(pit.rect, direction, float(expand_m))
+            except ValueError as e:
+                return {"ok": False, "message": str(e)}
+            err = _check_extension_free(world, strip_rect, f"pit {target_id} pushback", ignore_pit=int(target_id), check_roads=True)
+            if err:
+                return {"ok": False, "message": err}
+            area_add = strip_rect[2] * strip_rect[3]
+            # Approximate bank volume added across stepped benches
+            setb = pit.setback
+            nb = max(1, int(math.ceil(pit.depth / pit.bench_height - EPS)))
+            old_est, new_est = 0.0, 0.0
+            for bi in range(nb):
+                bh = min(pit.bench_height, pit.depth - bi * pit.bench_height)
+                old_est += max(0.0, pit.rect[2] - 2 * bi * setb) * max(0.0, pit.rect[3] - 2 * bi * setb) * bh
+                new_est += max(0.0, new_rect[2] - 2 * bi * setb) * max(0.0, new_rect[3] - 2 * bi * setb) * bh
+            delta_m3 = max(0.0, new_est - old_est)
+            ore_est = _estimate_strip_ore_t(world, strip_rect, pit.depth, pit.batter_angle_deg, pit.berm_width_m)
+            capex = round(area_add * 12.0, 0)
+            gt = world.sim.pit_geotech(pit)
+            fos = gt["wall_fos"] if gt else 2.0
+            ore_str = f" · Est. +{ore_est:,.0f} t ore" if ore_est is not None else ""
+            summary = f"+{delta_m3:,.0f} bank m³{ore_str} · FoS {fos:.2f} · CAPEX ${capex:,.0f}"
+            return {
+                "ok": True,
+                "kind": k,
+                "delta_volume_m3": round(delta_m3, 0),
+                "est_ore_t": ore_est,
+                "new_fos": round(float(fos), 2),
+                "capex_usd": capex,
+                "summary": summary,
+                "message": summary,
+            }
+
+        if k == "dump_footprint":
+            dump = world.layout.dumps.get(int(target_id))
+            if dump is None:
+                return {"ok": False, "message": f"Unknown dump {target_id}."}
+            try:
+                new_rect, strip_rect = Pit.compute_lateral_rect(dump.rect, direction, float(expand_m))
+            except ValueError as e:
+                return {"ok": False, "message": str(e)}
+            err = _check_extension_free(world, strip_rect, f"pad {target_id} extension", ignore_dump=int(target_id))
+            if err:
+                return {"ok": False, "message": err}
+            area_add = strip_rect[2] * strip_rect[3]
+            rate_m2 = float(world.cfg.get("economics", {}).get("paf_dump_capex_usd_m2", 25.0)) if dump.waste_class == "paf" else 8.0
+            capex = round(area_add * rate_m2, 0)
+            # Estimate new geometric capacity via frustum formula
+            h_max = dump.max_lifts * dump.lift_height
+            if dump.repose_deg >= 89.5:
+                new_cap = new_rect[2] * new_rect[3] * h_max
+            else:
+                tan_r = math.tan(math.radians(max(15.0, min(85.0, dump.repose_deg))))
+                h_eff = min(h_max, 0.5 * min(new_rect[2], new_rect[3]) * tan_r)
+                w1, l1 = new_rect[2], new_rect[3]
+                w2, l2 = max(0.0, w1 - 2 * h_eff / tan_r), max(0.0, l1 - 2 * h_eff / tan_r)
+                new_cap = (h_eff / 6.0) * (w1 * l1 + w2 * l2 + (w1 + w2) * (l1 + l2))
+            delta_cap = max(0.0, new_cap - dump.design_capacity_m3)
+            new_fill = min(100.0, (dump.placed_loose_m3 / max(new_cap, EPS)) * 100.0)
+            summary = f"+{delta_cap:,.0f} m³ cap · Fill → {new_fill:.1f}% · CAPEX ${capex:,.0f}"
+            return {
+                "ok": True,
+                "kind": k,
+                "added_capacity_m3": round(delta_cap, 0),
+                "new_fill_pct": round(new_fill, 1),
+                "capex_usd": capex,
+                "summary": summary,
+                "message": summary,
+            }
+
+        if k == "tsf_raise":
+            tsf = world.layout.tsfs.get(int(target_id))
+            if tsf is None:
+                return {"ok": False, "message": f"Unknown TSF {target_id}."}
+            dh = float(raise_m)
+            perim_m = 2.0 * (tsf.rect[2] + tsf.rect[3])
+            ew_rate = float(world.cfg.get("economics", {}).get("earthworks_capex_usd_m3", 4.50))
+            capex = round(perim_m * dh * 10.0 * ew_rate, 0)
+            days = dh / max(tsf.raise_rate_m_day, 0.1)
+            new_fb = tsf.freeboard_m + dh
+            summary = f"+{dh:g} m ({days:.1f} sim d) · New FB {new_fb:.1f} m · CAPEX ${capex:,.0f}"
+            return {
+                "ok": True,
+                "kind": k,
+                "new_freeboard_m": round(new_fb, 2),
+                "days": round(days, 1),
+                "capex_usd": capex,
+                "summary": summary,
+                "message": summary,
+            }
+
+        return {"ok": False, "message": f"Unknown preview kind {kind!r}."}
+
+
 def modify_pit(
     world: World,
     pit_id: int | None = None,
@@ -2887,7 +3228,7 @@ def modify_pit(
     delta = res["delta_volume_m3"]
     sign = "+" if delta >= 0 else ""
     fos = gt.get("wall_fos") if gt else None
-    fos_txt = f", Wall FoS {fos:.2f} ({gt.get('status', '')})" if fos is not None else ""
+    fos_txt = f", Wall FoS {fos:.2f} ({str(gt.get('stability_status', '')).upper()})" if fos is not None else ""
     return {
         "ok": True,
         "message": (
@@ -3207,14 +3548,67 @@ def engineering_tutor(world: World, topic: str = "bottlenecks") -> dict:
     return {"ok": True, "topic": t, "message": "\n".join(lines), "focus_target": focus_target}
 
 
+def set_climate_profile(
+    world: World,
+    profile: str = "temperate_seasonal",
+    monthly_rain_mm_day: list[float] | None = None,
+    monthly_evap_mm_day: list[float] | None = None,
+) -> dict:
+    """Phase 13A: Set seasonal climate hydrology profile (steady, temperate_seasonal, monsoon_tropical, arid_desert, custom)."""
+    with world.lock:
+        try:
+            res = world.sim.set_climate_profile(
+                profile,
+                monthly_rain_mm_day=monthly_rain_mm_day,
+                monthly_evap_mm_day=monthly_evap_mm_day,
+            )
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+    return {
+        "ok": True,
+        "message": (
+            f"Climate regime set to {res['label']} "
+            f"(effective today: {res['eff_rainfall_mm_day']:g} mm/d rain, {res['eff_evaporation_mm_day']:g} mm/d evap)."
+        ),
+        **res,
+    }
+
+
+def trigger_storm_event(
+    world: World,
+    depth_mm: float | None = None,
+    duration_hours: float | None = None,
+    label: str | None = None,
+) -> dict:
+    """Phase 13A: Trigger a 1-in-100-year design storm surge hydrograph across site pits, ponds, and TSF."""
+    with world.lock:
+        try:
+            d_val = None if depth_mm is None else _to_float(depth_mm, "depth_mm")
+            h_val = None if duration_hours is None else _to_float(duration_hours, "duration_hours")
+            res = world.sim.trigger_storm_event(depth_mm=d_val, duration_hours=h_val, label=label)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+    return {
+        "ok": True,
+        "message": (
+            f"Triggered {res['label']}: {res['depth_mm']:g} mm over {res['duration_hours']:g} h "
+            f"(peak intensity {res['peak_mm_day']:g} mm/day). Monitor TSF freeboard and pond storage!"
+        ),
+        **res,
+    }
+
+
 # --- tool registry & JSON-schema specs for the Anthropic agent (Task 5) -----
 TOOLS: dict[str, Callable] = {
     "restart_simulation": restart_simulation,
     "reset_mine": reset_mine,
     "propose_pit": propose_pit,
     "modify_pit": modify_pit,
+    "pushback_pit": pushback_pit,
     "propose_dump": propose_dump,
     "expand_dump_capacity": expand_dump_capacity,
+    "expand_dump_footprint": expand_dump_footprint,
+    "preview_modification": preview_modification,
     "propose_stockpile": propose_stockpile,
     "propose_paf_dump": propose_paf_dump,
     "propose_topsoil_stockpile": propose_topsoil_stockpile,
@@ -3232,6 +3626,8 @@ TOOLS: dict[str, Callable] = {
     "propose_pump": propose_pump,
     "toggle_pump": toggle_pump,
     "set_climate": set_climate,
+    "set_climate_profile": set_climate_profile,
+    "trigger_storm_event": trigger_storm_event,
     "load_scenario": load_scenario,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
@@ -4000,6 +4396,56 @@ TOOL_SPECS: list[dict] = [
         },
     },
     {
+        "name": "pushback_pit",
+        "description": (
+            "Stage a lateral Phase 2 pit pushback (east/west/north/south by expand_m) via simulated excavation "
+            "(zero instant cut; already-mined benches stay intact and excavators strip the pushback top-down)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "pit_id": {"type": "integer"},
+                "direction": {"type": "string", "enum": ["east", "west", "north", "south"]},
+                "expand_m": {"type": "number", "description": "Lateral pushback width in metres (5-80 m, default 20)."},
+            },
+            "required": ["direction"],
+        },
+    },
+    {
+        "name": "expand_dump_footprint",
+        "description": (
+            "Extend a Waste Dump, Ore Stockpile, PAF Dump, or Topsoil Pile footprint laterally "
+            "(east/west/north/south by expand_m) via simulated work with earthworks/liner CAPEX."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "dump_id": {"type": "integer"},
+                "direction": {"type": "string", "enum": ["east", "west", "north", "south"]},
+                "expand_m": {"type": "number", "description": "Lateral extension width in metres (5-80 m, default 20)."},
+            },
+            "required": ["dump_id", "direction"],
+        },
+    },
+    {
+        "name": "preview_modification",
+        "description": "Read-only pre-confirm engineering delta preview (CAPEX, Wall FoS, ore/volume, new fill %).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["pit_redesign", "pit_pushback", "dump_footprint", "tsf_raise"]},
+                "target_id": {"type": "integer"},
+                "depth_m": {"type": "number"},
+                "batter_angle_deg": {"type": "number"},
+                "berm_width_m": {"type": "number"},
+                "direction": {"type": "string", "enum": ["east", "west", "north", "south"]},
+                "expand_m": {"type": "number"},
+                "raise_m": {"type": "number"},
+            },
+            "required": ["kind"],
+        },
+    },
+    {
         "name": "set_water_setpoint",
         "description": (
             "Set or clear an active water-level (target_depth_m on a Water Pond) or freeboard "
@@ -4070,6 +4516,41 @@ TOOL_SPECS: list[dict] = [
                 },
             },
             "required": ["scenario_id"],
+        },
+    },
+    {
+        "name": "set_climate_profile",
+        "description": (
+            "Switch the seasonal hydrology climate regime ('steady', 'temperate_seasonal', "
+            "'monsoon_tropical', 'arid_desert', or 'custom' with 12 monthly rainfall & evaporation arrays)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "profile": {
+                    "type": "string",
+                    "enum": ["steady", "temperate_seasonal", "monsoon_tropical", "arid_desert", "custom"],
+                },
+                "monthly_rain_mm_day": {"type": "array", "items": {"type": "number"}},
+                "monthly_evap_mm_day": {"type": "array", "items": {"type": "number"}},
+            },
+            "required": ["profile"],
+        },
+    },
+    {
+        "name": "trigger_storm_event",
+        "description": (
+            "Trigger a realistic 1-in-100-year design storm surge (triangular hyetograph, default 120 mm over 24 h) "
+            "to stress-test TSF freeboard, Contact/Evaporation Ponds, Diversion Channels, and Pit Dewatering."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "depth_mm": {"type": "number", "description": "Total storm rainfall depth in mm (5-600, default 120)."},
+                "duration_hours": {"type": "number", "description": "Storm duration in hours (1-168, default 24)."},
+                "label": {"type": "string"},
+            },
+            "required": [],
         },
     },
     {

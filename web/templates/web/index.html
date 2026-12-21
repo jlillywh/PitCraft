@@ -62,6 +62,7 @@
           <button class="menu-action" type="button" role="menuitem" data-toggle-panel="toolbar">Toggle Drawing Toolbar</button>
           <button class="menu-action" type="button" role="menuitem" data-toggle-panel="stats">Toggle Dashboard</button>
           <button class="menu-action" type="button" role="menuitem" data-toggle-panel="console">Toggle Console</button>
+          <button id="menu-water-diagram" class="menu-action" type="button" role="menuitem">Water Balance Flow Diagram…</button>
           <div class="menu-sep"></div>
           <div class="menu-group-lbl">Workspace Presets</div>
           <button class="menu-action ws-preset-btn" type="button" role="menuitem" data-ws-preset="build">Build Mode</button>
@@ -578,6 +579,10 @@
             <label title="Open-water pan evaporation (mm/day)">Evap <input id="inp-evap" type="number" value="4.5" min="0" max="100" step="0.5"></label>
             <button id="btn-climate-set" type="button">Set</button>
           </div>
+          <div class="clim-actions">
+            <button id="btn-open-wb-diagram" type="button" class="wb-launch-btn" title="Open interactive GoldSim-style site water balance schematic &amp; seasonal hydrograph">Water Flow Diagram</button>
+            <button id="btn-dash-storm" type="button" class="wb-storm-btn" title="Trigger a 1-in-100-year 24-hr design storm surge (120 mm)">⛈ 100-yr Storm</button>
+          </div>
         </div>
         <dl>
           <dt>TSF solids</dt><dd id="s-tsf-solids">0 t</dd>
@@ -661,6 +666,40 @@
         <button type="submit">Send</button>
         <button id="btn-clear-clicks" type="button" title="Clear clicked P1–P10 map waypoint markers (use the Drillholes checkbox in the top bar to hide drillholes)">Clear points</button>
       </form>
+    </div>
+  </section>
+
+  <section id="water-diagram-panel" class="panel" hidden aria-label="GoldSim-Style Site Water Balance Flow Diagram">
+    <div class="panel-head sub-header">
+      <h2>Site Water Balance &amp; Seasonal Hydrology</h2>
+      <div class="head-btns">
+        <button id="btn-wb-close" type="button" title="Close water balance diagram">×</button>
+      </div>
+    </div>
+    <div class="panel-body wb-body">
+      <div class="wb-toolbar">
+        <label>Seasonal Regime
+          <select id="sel-wb-profile" title="Select seasonal rainfall and evaporation time-series">
+            <option value="steady" selected>Steady (Constant)</option>
+            <option value="temperate_seasonal">Temperate Seasonal</option>
+            <option value="monsoon_tropical">Monsoon / Tropical</option>
+            <option value="arid_desert">Arid / Desert</option>
+          </select>
+        </label>
+        <button id="btn-wb-storm" type="button" class="wb-storm-btn" title="Simulate a 1-in-100-year 24-hr design storm (120 mm triangular hyetograph)">⛈ Trigger 100-yr Storm</button>
+        <span id="wb-clim-badge" class="wb-badge">Rain 2.5 · Evap 4.5 mm/d</span>
+        <span id="wb-err-badge" class="wb-badge ok">Closure Δ = 0.0 m³</span>
+      </div>
+      <div class="wb-canvas-wrap">
+        <svg id="wb-svg" viewBox="0 0 680 285" role="img" aria-label="Interactive mine water balance flow diagram"></svg>
+      </div>
+      <div class="wb-hydro-wrap">
+        <div class="wb-hydro-head">
+          <span>365-Day Seasonal Hydrograph (Rain vs. Evaporation, mm/day)</span>
+          <span id="wb-day-badge" class="muted">Day 1</span>
+        </div>
+        <svg id="wb-hydro-svg" viewBox="0 0 680 76" role="img" aria-label="Seasonal climate hydrograph"></svg>
+      </div>
     </div>
   </section>
 

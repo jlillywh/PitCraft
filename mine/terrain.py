@@ -382,6 +382,8 @@ class Pit:
         self.topsoil_cell_done: set[int] = set()
         self.free_dig_bank_m3 = 0.0
         self.overburden_free_dig_done = False
+        self.pushback_count = 0
+        self.pushback_rects: list[list[float]] = []
 
     def _build_benches(self, start_xy: tuple[float, float]) -> None:
         prev_blasted: list[dict[int, float]] = []
@@ -556,6 +558,132 @@ class Pit:
             "old_design_volume_m3": round(old_vol, 1),
             "new_design_volume_m3": round(new_vol, 1),
             "delta_volume_m3": round(new_vol - old_vol, 1),
+        }
+
+    @staticmethod
+    def compute_lateral_rect(
+        rect: tuple[float, float, float, float],
+        direction: str,
+        expand_m: float,
+    ) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float]]:
+        """Return (new_full_rect, added_strip_rect) for a lateral expansion."""
+        x0, y0, w, l = rect
+        d = str(direction or "").strip().lower()
+        ex = float(expand_m)
+        if d not in ("east", "west", "north", "south"):
+            raise ValueError("direction must be one of: east, west, north, south.")
+        if not (5.0 <= ex <= 80.0):
+            raise ValueError("expand_m must be between 5 and 80 m.")
+        if d == "east":
+            return (x0, y0, w + ex, l), (x0 + w, y0, ex, l)
+        if d == "west":
+            return (x0 - ex, y0, w + ex, l), (x0 - ex, y0, ex, l)
+        if d == "north":
+            return (x0, y0, w, l + ex), (x0, y0 + l, w, ex)
+        return (x0, y0 - ex, w, l + ex), (x0, y0 - ex, w, ex)
+
+    def pushback_lateral(
+        self,
+        direction: str,
+        expand_m: float,
+        start_xy: tuple[float, float] | None = None,
+    ) -> dict:
+        """Phase 11b: Stage a lateral Phase 2 pit pushback via simulated excavation (zero instant cut).
+
+        Already-excavated/blasted cells remain completely untouched in place; newly annexed
+        pushback cells are appended to every bench top-down as unblasted in-situ rock so
+        excavators progressively strip and mine the pushback with exact 0.0 m3 volume closure.
+        """
+        new_rect, strip_rect = self.compute_lateral_rect(self.rect, direction, expand_m)
+        nx0, ny0, nw, nl = new_rect
+        new_all = self.terrain.cells_in_rect(nx0, ny0, nw, nl)
+        if new_all.size <= self.cells.size:
+            raise ValueError("Pushback footprint adds no terrain cells inside the map.")
+        added_cells = np.setdiff1d(new_all, self.cells, assume_unique=False)
+        if added_cells.size == 0:
+            raise ValueError("Pushback footprint adds no new cells.")
+
+        old_vol = self.design_volume_m3
+        orig_flat = self.terrain.original.reshape(-1)
+        anchor = start_xy if start_xy is not None else (nx0 + nw * 0.5, ny0 + nl * 0.5)
+        added_ordered = _order_by_distance(self.terrain, added_cells, *anchor)
+        added_surf = orig_flat[added_ordered].copy()
+
+        self.rect = new_rect
+        self.cells = new_all
+        self.order = np.concatenate([self.order, added_ordered])
+        self.surface = np.concatenate([self.surface, added_surf])
+
+        j_all, i_all = np.divmod(self.order, self.terrain.nx)
+        cx_all = (i_all + 0.5) * self.terrain.cell
+        cy_all = (j_all + 0.5) * self.terrain.cell
+        d_edge_all = np.minimum(
+            np.minimum(cx_all - nx0, (nx0 + nw) - cx_all),
+            np.minimum(cy_all - ny0, (ny0 + nl) - cy_all),
+        )
+
+        first_open_bench: int | None = None
+        for k in range(self._max_benches):
+            inset = k * self.setback
+            if inset <= EPS:
+                qual_order = self.order
+                qual_surf = self.surface
+            else:
+                mask = d_edge_all >= inset - EPS
+                if not np.any(mask):
+                    break
+                qual_order = self.order[mask]
+                qual_surf = self.surface[mask]
+
+            if k < len(self.bench_orders):
+                existing = self.bench_orders[k]
+                if existing.size > 0:
+                    new_mask = ~np.isin(qual_order, existing)
+                    add_b = qual_order[new_mask]
+                    add_s = qual_surf[new_mask]
+                else:
+                    add_b = qual_order
+                    add_s = qual_surf
+                if add_b.size > 0:
+                    self.bench_orders[k] = np.concatenate([existing, add_b])
+                    self.bench_surfaces[k] = np.concatenate([self.bench_surfaces[k], add_s])
+                    self.bench_blasted[k] = np.concatenate(
+                        [self.bench_blasted[k], np.zeros(add_b.size, dtype=np.float64)]
+                    )
+                    self.bench_dug_done[k] = np.concatenate(
+                        [self.bench_dug_done[k], np.zeros(add_b.size, dtype=bool)]
+                    )
+                    self.bench_remaining_cells[k] += int(add_b.size)
+            else:
+                self.bench_orders.append(qual_order)
+                self.bench_surfaces.append(qual_surf)
+                self.bench_blasted.append(np.zeros(qual_order.size, dtype=np.float64))
+                self.bench_dug_done.append(np.zeros(qual_order.size, dtype=bool))
+                self.bench_remaining_cells.append(int(qual_order.size))
+
+            if first_open_bench is None and k < len(self.bench_remaining_cells) and self.bench_remaining_cells[k] > 0:
+                first_open_bench = k
+
+        self.n_benches = len(self.bench_orders)
+        if first_open_bench is not None:
+            self.bench = first_open_bench
+            undug = np.flatnonzero(~self.bench_dug_done[first_open_bench])
+            self.ptr = int(undug[0]) if undug.size > 0 else 0
+
+        self.pushback_count += 1
+        self.pushback_rects.append([round(v, 2) for v in strip_rect])
+        new_vol = self.design_volume_m3
+        return {
+            "direction": str(direction).lower(),
+            "expand_m": round(float(expand_m), 2),
+            "rect": [round(v, 2) for v in new_rect],
+            "strip_rect": [round(v, 2) for v in strip_rect],
+            "n_benches": self.n_benches,
+            "pushback_count": self.pushback_count,
+            "old_design_volume_m3": round(old_vol, 1),
+            "new_design_volume_m3": round(new_vol, 1),
+            "delta_volume_m3": round(new_vol - old_vol, 1),
+            "added_area_m2": round(float(added_cells.size * self.terrain.cell_area), 1),
         }
 
     @property
@@ -1152,6 +1280,8 @@ class Dump:
         self.placed_domains: dict[str, float] = {
             "overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0,
         }
+        self.extension_count = 0
+        self.extension_rects: list[list[float]] = []
 
     def _order_cells(self, tip_xy: tuple[float, float]) -> np.ndarray:
         """Order placement cells: topsoil piles use back-to-front row layering (paddock dumping) so trucks
@@ -1282,6 +1412,54 @@ class Dump:
             "added_capacity_m3": round(new_cap - old_cap, 1),
         }
 
+    def expand_footprint(
+        self,
+        direction: str,
+        expand_m: float,
+        tip_xy: tuple[float, float] | None = None,
+    ) -> dict:
+        """Phase 11b: Extend pad footprint laterally via simulated work (zero instant fill teleporting).
+
+        Existing placed material stays untouched in place while newly annexed ground cells and
+        a taller 37-deg repose envelope unlock new storage capacity for subsequent truck dumps.
+        """
+        new_rect, strip_rect = Pit.compute_lateral_rect(self.rect, direction, expand_m)
+        nx0, ny0, nw, nl = new_rect
+        new_all = self.terrain.cells_in_rect(nx0, ny0, nw, nl)
+        added_cells = np.setdiff1d(new_all, self.cells, assume_unique=False)
+        if added_cells.size == 0:
+            raise ValueError("Pad extension footprint adds no new cells inside the map.")
+
+        old_cap = self.design_capacity_m3
+        anchor = tip_xy if tip_xy is not None else (nx0 + nw * 0.5, ny0 + nl * 0.5)
+        added_ordered = _order_by_distance(self.terrain, added_cells, *anchor)
+        added_base = self.terrain.flat[added_ordered].copy()
+
+        old_len = int(self.order.size)
+        self.rect = new_rect
+        self.cells = new_all
+        self.order = np.concatenate([self.order, added_ordered])
+        self.base = np.concatenate([self.base, added_base])
+        self.max_height = self._compute_max_heights(self.order)
+        self._design_max_height = self.max_height.copy()
+        # Advance ptr to start filling newly unlocked ground on subsequent truck dumps
+        self.ptr = old_len
+        self.extension_count += 1
+        self.extension_rects.append([round(v, 2) for v in strip_rect])
+
+        new_cap = self.design_capacity_m3
+        return {
+            "direction": str(direction).lower(),
+            "expand_m": round(float(expand_m), 2),
+            "rect": [round(v, 2) for v in new_rect],
+            "strip_rect": [round(v, 2) for v in strip_rect],
+            "extension_count": self.extension_count,
+            "added_area_m2": round(float(added_cells.size * self.terrain.cell_area), 1),
+            "old_capacity_m3": round(old_cap, 1),
+            "new_capacity_m3": round(new_cap, 1),
+            "added_capacity_m3": round(new_cap - old_cap, 1),
+        }
+
     def current_place_xy(self) -> tuple[float, float]:
         """World (x, y) of the active placement cell (clamped safely inside the pad)."""
         cx, cy = self.terrain.cell_center(self.current_cell())
@@ -1394,6 +1572,20 @@ class Dump:
                 if self.lift > 0:
                     self.lift -= 1
                     self.ptr = self.order.size - 1
+                    continue
+                # Fallback scan if an expanded pad has material above base at any cell
+                rem_scan = False
+                for sk in range(self.order.size - 1, -1, -1):
+                    sidx = int(self.order[sk])
+                    s_avail = max(0.0, (float(flat[sidx]) - float(self.base[sk])) * area)
+                    if s_avail > EPS:
+                        s_take = min(s_avail, want_vol - removed)
+                        self.terrain.set_flat(sidx, float(flat[sidx]) - s_take / area)
+                        removed += s_take
+                        rem_scan = True
+                        if want_vol - removed <= EPS:
+                            break
+                if rem_scan:
                     continue
                 break
             take_v = min(avail, want_vol - removed)

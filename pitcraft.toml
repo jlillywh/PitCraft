@@ -138,6 +138,9 @@ dry_density_t_m3 = 1.40     # settled tailings beach dry bulk density
 reclaim_pump_m3_day = 6000.0 # max reclaim water pumping rate back to plant
 
 [water]
+climate_profile = "steady"  # seasonal hydrology regime: steady | temperate_seasonal | monsoon_tropical | arid_desert | custom
+storm_100yr_depth_mm = 120.0 # default 1-in-100-year 24-hour design storm depth (mm)
+storm_100yr_duration_h = 24.0 # default design storm duration (hours)
 rainfall_mm_day = 2.5       # average daily rainfall onto pits and TSF
 evaporation_mm_day = 4.5    # average daily evaporation from open water surfaces
 tsf_seepage_m3_day = 30.0   # basal seepage rate from wet TSF pond

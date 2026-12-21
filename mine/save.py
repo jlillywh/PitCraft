@@ -92,6 +92,12 @@ def _serialize_world(world: World, name: str) -> dict:
                     "topsoil_stripped_m3": float(pit.topsoil_stripped_m3),
                     "free_dig_bank_m3": float(pit.free_dig_bank_m3),
                     "overburden_free_dig_done": bool(pit.overburden_free_dig_done),
+                    "pushback_count": int(getattr(pit, "pushback_count", 0)),
+                    "pushback_rects": list(getattr(pit, "pushback_rects", [])),
+                    "bench_orders": (
+                        [arr.tolist() for arr in pit.bench_orders]
+                        if getattr(pit, "pushback_count", 0) > 0 else None
+                    ),
                     "bench_blasted": b_blasted,
                     "bench_dug_done": b_done,
                     "bench_remaining_cells": [int(c) for c in pit.bench_remaining_cells],
@@ -117,6 +123,9 @@ def _serialize_world(world: World, name: str) -> dict:
                 "placed_fe_t": float(d.placed_fe_t),
                 "placed_paf_t": float(d.placed_paf_t),
                 "max_lifts": int(d.max_lifts),
+                "extension_count": int(getattr(d, "extension_count", 0)),
+                "extension_rects": list(getattr(d, "extension_rects", [])),
+                "order": d.order.tolist() if getattr(d, "extension_count", 0) > 0 else None,
                 "placed_domains": {k: float(v) for k, v in d.placed_domains.items()},
             }
             for did, d in sorted(layout.dumps.items())
@@ -280,6 +289,11 @@ def _serialize_world(world: World, name: str) -> dict:
                 "zero_discharge": bool(sim.zero_discharge),
                 "rainfall_mm_day": float(sim.rainfall_mm_day),
                 "evaporation_mm_day": float(sim.evaporation_mm_day),
+                "climate_profile": str(sim.climate_profile),
+                "custom_monthly_rain": list(sim.custom_monthly_rain) if sim.custom_monthly_rain else None,
+                "custom_monthly_evap": list(sim.custom_monthly_evap) if sim.custom_monthly_evap else None,
+                "active_storm": dict(sim.active_storm) if sim.active_storm else None,
+                "storm_events_triggered": int(sim.storm_events_triggered),
                 "ard_treatment_on": bool(sim.ard_treatment_on),
                 "excavator_busy_s": float(sim.excavator_busy_s),
                 "dug_t": float(sim.dug_t),
@@ -407,6 +421,14 @@ def _restore_world(world: World, data: dict) -> None:
             pit.topsoil_stripped_m3 = float(pd.get("topsoil_stripped_m3", 0.0))
             pit.free_dig_bank_m3 = float(pd.get("free_dig_bank_m3", 0.0))
             pit.overburden_free_dig_done = bool(pd.get("overburden_free_dig_done", False))
+            pit.pushback_count = int(pd.get("pushback_count", 0))
+            pit.pushback_rects = [list(r) for r in pd.get("pushback_rects", [])]
+            if pd.get("bench_orders"):
+                pit.bench_orders = [np.array(arr, dtype=np.int64) for arr in pd["bench_orders"]]
+                pit.bench_surfaces = [orig_flat[b_order].copy() for b_order in pit.bench_orders]
+                pit.bench_blasted = [np.zeros(b_order.size, dtype=np.float64) for b_order in pit.bench_orders]
+                pit.bench_dug_done = [np.zeros(b_order.size, dtype=bool) for b_order in pit.bench_orders]
+                pit.n_benches = len(pit.bench_orders)
             for k, sparse in enumerate(pd["bench_blasted"]):
                 pit.bench_blasted[k][:] = 0.0
                 for slot, vol in sparse:
@@ -440,6 +462,13 @@ def _restore_world(world: World, data: dict) -> None:
             dump.placed_paf_t = float(dd.get("placed_paf_t", 0.0))
             if "max_lifts" in dd:
                 dump.max_lifts = int(dd["max_lifts"])
+            dump.extension_count = int(dd.get("extension_count", 0))
+            dump.extension_rects = [list(r) for r in dd.get("extension_rects", [])]
+            if dd.get("order"):
+                dump.order = np.array(dd["order"], dtype=np.int64)
+                dump.base = orig_flat[dump.order].copy()
+                dump.max_height = dump._compute_max_heights(dump.order)
+                dump._design_max_height = dump.max_height.copy()
             if "placed_domains" in dd:
                 dump.placed_domains = {k: float(v) for k, v in dd["placed_domains"].items()}
             layout.add_dump(dump, tip_point=tp, dump_id=int(dd["id"]))
@@ -575,6 +604,20 @@ def _restore_world(world: World, data: dict) -> None:
             sim.rainfall_mm_day = float(sd["rainfall_mm_day"])
         if "evaporation_mm_day" in sd:
             sim.evaporation_mm_day = float(sd["evaporation_mm_day"])
+        if "climate_profile" in sd:
+            sim.climate_profile = str(sd["climate_profile"])
+        if isinstance(sd.get("custom_monthly_rain"), list) and len(sd["custom_monthly_rain"]) == 12:
+            sim.custom_monthly_rain = [float(v) for v in sd["custom_monthly_rain"]]
+        if isinstance(sd.get("custom_monthly_evap"), list) and len(sd["custom_monthly_evap"]) == 12:
+            sim.custom_monthly_evap = [float(v) for v in sd["custom_monthly_evap"]]
+        if isinstance(sd.get("active_storm"), dict):
+            sim.active_storm = {
+                "label": str(sd["active_storm"].get("label", "Design Storm")),
+                "start_s": float(sd["active_storm"].get("start_s", 0.0)),
+                "duration_s": float(sd["active_storm"].get("duration_s", 86400.0)),
+                "depth_mm": float(sd["active_storm"].get("depth_mm", 120.0)),
+            }
+        sim.storm_events_triggered = int(sd.get("storm_events_triggered", 0))
         sim.ard_treatment_on = bool(sd.get("ard_treatment_on", True))
         sim.excavator_busy_s = float(sd["excavator_busy_s"])
         sim.dug_t = float(sd["dug_t"])

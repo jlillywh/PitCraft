@@ -26,7 +26,14 @@ from .plant import (
 )
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
-from .water import TailingsFacility, WaterBalance
+from .water import (
+    CLIMATE_PROFILES,
+    TailingsFacility,
+    WaterBalance,
+    seasonal_rates_at_day,
+    storm_depth_mm_in_interval,
+    storm_intensity_mm_day,
+)
 
 
 @dataclass
@@ -271,6 +278,14 @@ class MineSim:
         self.tsf_dry_density = float(tl.get("dry_density_t_m3", 1.40))
         self.reclaim_pump_m3_day = float(tl.get("reclaim_pump_m3_day", 6000.0))
         wt = cfg.get("water", {})
+        self.climate_profile: str = str(wt.get("climate_profile", "steady")).strip().lower()
+        if self.climate_profile not in CLIMATE_PROFILES:
+            self.climate_profile = "steady"
+        self.custom_monthly_rain: list[float] | None = None
+        self.custom_monthly_evap: list[float] | None = None
+        self.active_storm: dict | None = None
+        self.storm_events_triggered: int = 0
+        self.last_water_rates: dict[str, float] = {}
         self.rainfall_mm_day = float(wt.get("rainfall_mm_day", 2.5))
         self.evaporation_mm_day = float(wt.get("evaporation_mm_day", 4.5))
         self.tsf_seepage_m3_day = float(wt.get("tsf_seepage_m3_day", 30.0))
@@ -474,8 +489,113 @@ class MineSim:
         return {
             "rainfall_mm_day": round(self.rainfall_mm_day, 2),
             "evaporation_mm_day": round(self.evaporation_mm_day, 2),
+            "climate_profile": self.climate_profile,
+            "eff_rainfall_mm_day": round(self.effective_climate_rates()[0], 2),
+            "eff_evaporation_mm_day": round(self.effective_climate_rates()[1], 2),
+            "storm_active": bool(
+                self.active_storm is not None
+                and float(self.env.now) < float(self.active_storm["start_s"]) + float(self.active_storm["duration_s"]) - EPS
+            ),
+            "storm_events_triggered": int(self.storm_events_triggered),
             "zero_discharge": self.zero_discharge,
         }
+
+    def set_climate_profile(
+        self,
+        profile: str = "temperate_seasonal",
+        *,
+        monthly_rain_mm_day: list[float] | None = None,
+        monthly_evap_mm_day: list[float] | None = None,
+    ) -> dict:
+        """Phase 13A: Switch seasonal climate hydrology regime or install a custom 12-month curve."""
+        p = str(profile or "steady").strip().lower()
+        if p not in CLIMATE_PROFILES:
+            raise ValueError(f"Unknown climate profile {profile!r}. Choose from: {', '.join(CLIMATE_PROFILES)}")
+        if p == "custom":
+            if not monthly_rain_mm_day or len(monthly_rain_mm_day) != 12:
+                raise ValueError("Custom climate profile requires 12 monthly rainfall values (mm/day).")
+            if not monthly_evap_mm_day or len(monthly_evap_mm_day) != 12:
+                raise ValueError("Custom climate profile requires 12 monthly evaporation values (mm/day).")
+            r_list = [float(v) for v in monthly_rain_mm_day]
+            e_list = [float(v) for v in monthly_evap_mm_day]
+            if any(v < 0.0 or v > 500.0 for v in r_list):
+                raise ValueError("Monthly rainfall values must be between 0 and 500 mm/day.")
+            if any(v < 0.0 or v > 100.0 for v in e_list):
+                raise ValueError("Monthly evaporation values must be between 0 and 100 mm/day.")
+            self.custom_monthly_rain = r_list
+            self.custom_monthly_evap = e_list
+        self.climate_profile = p
+        self.ensure_water_process()
+        eff_r, eff_e, storm_r = self.effective_climate_rates()
+        return {
+            "profile": self.climate_profile,
+            "label": CLIMATE_PROFILES[self.climate_profile]["label"],
+            "eff_rainfall_mm_day": round(eff_r, 2),
+            "eff_evaporation_mm_day": round(eff_e, 2),
+            "storm_mm_day": round(storm_r, 2),
+        }
+
+    def trigger_storm_event(
+        self,
+        *,
+        depth_mm: float | None = None,
+        duration_hours: float | None = None,
+        label: str | None = None,
+    ) -> dict:
+        """Phase 13A: Trigger a design storm surge event (default 1-in-100-year 24-hr storm, 120 mm)."""
+        wt = self.cfg.get("water", {})
+        d_mm = float(wt.get("storm_100yr_depth_mm", 120.0) if depth_mm is None else depth_mm)
+        dur_h = float(wt.get("storm_100yr_duration_h", 24.0) if duration_hours is None else duration_hours)
+        if not (5.0 <= d_mm <= 600.0):
+            raise ValueError("Storm depth_mm must be between 5 and 600 mm.")
+        if not (1.0 <= dur_h <= 168.0):
+            raise ValueError("Storm duration_hours must be between 1 and 168 hours.")
+        lbl = str(label or f"100-yr Design Storm ({d_mm:g} mm / {dur_h:g} h)")
+        self.active_storm = {
+            "label": lbl,
+            "start_s": float(self.env.now),
+            "duration_s": dur_h * 3600.0,
+            "depth_mm": d_mm,
+        }
+        self.storm_events_triggered += 1
+        self.ensure_water_process()
+        peak_mm_day = 2.0 * d_mm / (dur_h / 24.0)
+        return {
+            "label": lbl,
+            "depth_mm": round(d_mm, 1),
+            "duration_hours": round(dur_h, 1),
+            "peak_mm_day": round(peak_mm_day, 1),
+            "start_s": round(float(self.env.now), 1),
+        }
+
+    def effective_climate_rates(
+        self,
+        t0_s: float | None = None,
+        t1_s: float | None = None,
+    ) -> tuple[float, float, float]:
+        """Return (effective_rain_mm_day, effective_evap_mm_day, storm_component_mm_day).
+
+        When [t0_s, t1_s] is supplied, storm precipitation is analytically integrated over the
+        interval so total storm depth is conserved identically for any timestep size.
+        """
+        now_s = float(self.env.now) if t1_s is None else float(t1_s)
+        mid_s = now_s if t0_s is None else 0.5 * (float(t0_s) + float(t1_s))
+        day_of_year = mid_s / 86400.0
+        base_r, base_e = seasonal_rates_at_day(
+            day_of_year,
+            self.climate_profile,
+            self.rainfall_mm_day,
+            self.evaporation_mm_day,
+            custom_rain=self.custom_monthly_rain,
+            custom_evap=self.custom_monthly_evap,
+        )
+        if t0_s is not None and t1_s is not None and t1_s > t0_s:
+            dt_days = (t1_s - t0_s) / 86400.0
+            storm_mm = storm_depth_mm_in_interval(self.active_storm, t0_s, t1_s)
+            storm_mm_day = storm_mm / dt_days if dt_days > EPS else 0.0
+        else:
+            storm_mm_day = storm_intensity_mm_day(self.active_storm, now_s)
+        return base_r + storm_mm_day, base_e, storm_mm_day
 
     def _on_tailings_generated(
         self,
@@ -524,6 +644,11 @@ class MineSim:
         supernatant = slurry_water_m3 - entrained
         self.water.entrained_m3 += entrained
         tsf.pond_volume_m3 += supernatant
+        if dt_days > EPS:
+            self.last_water_rates["slurry_m3_day"] = round(slurry_water_m3 / dt_days, 1)
+            self.last_water_rates["reclaim_m3_day"] = round(reclaim / dt_days, 1)
+            self.last_water_rates["makeup_m3_day"] = round(makeup / dt_days, 1)
+            self.last_water_rates["entrained_m3_day"] = round(entrained / dt_days, 1)
 
     def _water_node_avail(self, node: str | None) -> float:
         if not node or ":" not in node:
@@ -635,8 +760,22 @@ class MineSim:
             return
 
         dt_days = dt / 86400.0
-        rain_m = (self.rainfall_mm_day / 1000.0) * dt_days
-        evap_m = (self.evaporation_mm_day / 1000.0) * dt_days
+        t1_s = float(self.env.now)
+        t0_s = max(0.0, t1_s - dt)
+        eff_rain_mm_day, eff_evap_mm_day, storm_mm_day = self.effective_climate_rates(t0_s, t1_s)
+        rain_m = (eff_rain_mm_day / 1000.0) * dt_days
+        evap_m = (eff_evap_mm_day / 1000.0) * dt_days
+
+        # Track step deltas for GoldSim-style instantaneous m3/day link rates
+        w_rain0 = self.water.rainfall_m3
+        w_evap0 = self.water.evaporation_m3
+        w_gw0 = self.water.groundwater_m3
+        w_runoff0 = self.water.runoff_in_m3
+        w_div0 = self.water.diverted_runoff_m3
+        w_seep0 = self.water.seepage_m3
+        w_dewater0 = self.water.dewater_to_tsf_m3
+        w_pump0 = self.water.pump_transfer_m3
+        w_river0 = self.water.river_discharge_m3
 
         for ch in self.mine_layout.channels.values():
             ch["last_flow_m3_day"] = 0.0
@@ -935,7 +1074,7 @@ class MineSim:
 
         # 9. Acid Rock Drainage (ARD) generation from exposed PAF waste & lime neutralization
         if has_paf:
-            rain_factor = max(0.1, self.rainfall_mm_day / 2.5)
+            rain_factor = max(0.1, eff_rain_mm_day / 2.5)
             unseg_acid = self.water.paf_waste_unsegregated_t * self.ard_rate_kg_t_day * rain_factor * dt_days
             seg_acid = (
                 self.water.paf_waste_segregated_t
@@ -952,6 +1091,29 @@ class MineSim:
                     self.water.lime_consumed_kg += acid * self.lime_stoich_ratio
                 else:
                     self.water.ard_untreated_kg += acid
+
+        # Record instantaneous m3/day rates for Phase 13A GoldSim-style Water Balance Diagram
+        if dt_days > EPS:
+            self.last_water_rates.update({
+                "eff_rain_mm_day": round(eff_rain_mm_day, 2),
+                "eff_evap_mm_day": round(eff_evap_mm_day, 2),
+                "storm_mm_day": round(storm_mm_day, 2),
+                "rain_m3_day": round((self.water.rainfall_m3 - w_rain0) / dt_days, 1),
+                "evap_m3_day": round((self.water.evaporation_m3 - w_evap0) / dt_days, 1),
+                "gw_m3_day": round((self.water.groundwater_m3 - w_gw0) / dt_days, 1),
+                "runoff_m3_day": round((self.water.runoff_in_m3 - w_runoff0) / dt_days, 1),
+                "diverted_m3_day": round((self.water.diverted_runoff_m3 - w_div0) / dt_days, 1),
+                "seepage_m3_day": round((self.water.seepage_m3 - w_seep0) / dt_days, 1),
+                "dewater_m3_day": round((self.water.dewater_to_tsf_m3 - w_dewater0) / dt_days, 1),
+                "pump_m3_day": round((self.water.pump_transfer_m3 - w_pump0) / dt_days, 1),
+                "river_m3_day": round((self.water.river_discharge_m3 - w_river0) / dt_days, 1),
+            })
+
+        # Expire completed storm event cleanly
+        if self.active_storm is not None:
+            end_s = float(self.active_storm["start_s"]) + float(self.active_storm["duration_s"])
+            if t1_s >= end_s - EPS:
+                self.active_storm = None
 
     def _water_loop(self):
         step = max(1.0, self.water_step_s)
@@ -972,6 +1134,178 @@ class MineSim:
             waste_dumped_t=self.waste_dumped_t,
             water_ponds_m3=water_ponds,
         )
+
+    def water_network_state(self) -> dict:
+        """Phase 13A: GoldSim-style node-link water balance schematic data with live rates & closure."""
+        wb = self.water_balance()
+        rates = self.last_water_rates
+        eff_r, eff_e, storm_r = self.effective_climate_rates()
+        now_s = float(self.env.now)
+        day_of_year = (now_s / 86400.0) % 365.0
+        month_idx = int((day_of_year / 365.0) * 12.0) % 12
+        storm = self.active_storm
+        storm_rem_h = 0.0
+        storm_active = False
+        if storm is not None:
+            end_s = float(storm["start_s"]) + float(storm["duration_s"])
+            if now_s < end_s - EPS:
+                storm_active = True
+                storm_rem_h = round(max(0.0, (end_s - now_s) / 3600.0), 1)
+
+        if self.climate_profile == "steady":
+            m_rain = [round(self.rainfall_mm_day, 2)] * 12
+            m_evap = [round(self.evaporation_mm_day, 2)] * 12
+        elif self.climate_profile == "custom" and self.custom_monthly_rain and self.custom_monthly_evap:
+            m_rain = [round(v, 2) for v in self.custom_monthly_rain]
+            m_evap = [round(v, 2) for v in self.custom_monthly_evap]
+        else:
+            spec = CLIMATE_PROFILES.get(self.climate_profile, CLIMATE_PROFILES["steady"])
+            m_rain = list(spec["monthly_rain_mm_day"] or [self.rainfall_mm_day] * 12)
+            m_evap = list(spec["monthly_evap_mm_day"] or [self.evaporation_mm_day] * 12)
+
+        nodes: list[dict] = []
+        pit_for_geo = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
+        pit_id = self.active_pit_id or (min(self.mine_layout.pits) if self.mine_layout.pits else None)
+        if pit_for_geo is not None:
+            p_area = max(100.0, float(pit_for_geo.rect[2] * pit_for_geo.rect[3]))
+            p_depth = wb["pit_water_m3"] / p_area
+            flood_lim = self._feedback_cfg("pit_flood_depth_m", 1.0)
+            p_cap = flood_lim * p_area
+            p_status = "crit" if p_depth >= flood_lim else ("warn" if p_depth >= flood_lim * 0.5 else "ok")
+            nodes.append({
+                "id": f"pit:{pit_id}",
+                "kind": "pit",
+                "target_id": pit_id,
+                "label": f"Pit {pit_id} Sump",
+                "storage_m3": round(wb["pit_water_m3"], 1),
+                "capacity_m3": round(p_cap, 1),
+                "fill_pct": round(min(100.0, (p_depth / max(flood_lim, EPS)) * 100.0), 1),
+                "depth_m": round(p_depth, 2),
+                "freeboard_m": None,
+                "target_m": None,
+                "setpoint_status": "on" if self.dewatering_on else "off",
+                "status": p_status,
+            })
+
+        for wpid, wp in sorted(self.mine_layout.water_ponds.items()):
+            pct = wp.fill_pct
+            st = "crit" if wp.freeboard_m < wp.min_freeboard_m * 0.5 else ("warn" if pct >= 80.0 else "ok")
+            nodes.append({
+                "id": f"pond:{wpid}",
+                "kind": "water_pond",
+                "pond_kind": wp.kind,
+                "target_id": wpid,
+                "label": f"{wp.label.replace(' Water ', ' ')} {wpid}",
+                "storage_m3": round(wp.volume_m3, 1),
+                "capacity_m3": round(wp.usable_capacity_m3, 1),
+                "fill_pct": round(pct, 1),
+                "depth_m": round(wp.water_depth_m, 2),
+                "freeboard_m": round(wp.freeboard_m, 2),
+                "target_m": None if wp.target_depth_m is None else round(wp.target_depth_m, 2),
+                "setpoint_status": wp.setpoint_status,
+                "status": st,
+            })
+
+        fb_halt = self._feedback_cfg("tsf_halt_freeboard_m", 0.5)
+        fb_thr = self._feedback_cfg("tsf_throttle_freeboard_m", 2.0)
+        for tid, tsf in sorted(self.mine_layout.tsfs.items()):
+            cap = max(1.0, tsf.max_pond_volume_m3)
+            pct = min(100.0, (tsf.pond_volume_m3 / cap) * 100.0)
+            st = "crit" if tsf.freeboard_m < fb_halt else ("warn" if tsf.freeboard_m < fb_thr else "ok")
+            nodes.append({
+                "id": f"tsf:{tid}",
+                "kind": "tsf",
+                "target_id": tid,
+                "label": f"TSF {tid}",
+                "storage_m3": round(tsf.pond_volume_m3, 1),
+                "capacity_m3": round(cap, 1),
+                "fill_pct": round(pct, 1),
+                "depth_m": round(tsf.pond_depth_m, 2),
+                "freeboard_m": round(tsf.freeboard_m, 2),
+                "target_m": None if tsf.target_freeboard_m is None else round(tsf.target_freeboard_m, 2),
+                "setpoint_status": tsf.setpoint_status,
+                "status": st,
+            })
+
+        for plid, pl in sorted(self.mine_layout.plants.items()):
+            st = "ok" if pl.state == "running" else ("crit" if "halt" in pl.state else "warn")
+            nodes.append({
+                "id": f"plant:{plid}",
+                "kind": "plant",
+                "target_id": plid,
+                "label": f"Plant {plid} ({pl.route_spec['label']})",
+                "storage_m3": 0.0,
+                "capacity_m3": 0.0,
+                "fill_pct": 0.0,
+                "depth_m": None,
+                "freeboard_m": None,
+                "target_m": None,
+                "setpoint_status": pl.state,
+                "status": st,
+            })
+
+        links: list[dict] = [
+            {"id": "rain", "from": "atmosphere", "to": "site", "label": "Rainfall", "flow_m3_day": float(rates.get("rain_m3_day", 0.0)), "cumulative_m3": round(wb["rainfall_m3"], 1), "kind": "inflow"},
+            {"id": "runoff", "from": "catchment", "to": "ponds", "label": "Pad Runoff", "flow_m3_day": float(rates.get("runoff_m3_day", 0.0)), "cumulative_m3": round(wb["runoff_in_m3"], 1), "kind": "inflow"},
+            {"id": "gw", "from": "groundwater", "to": f"pit:{pit_id}" if pit_id else "site", "label": "Groundwater", "flow_m3_day": float(rates.get("gw_m3_day", 0.0)), "cumulative_m3": round(wb["groundwater_m3"], 1), "kind": "inflow"},
+            {"id": "makeup", "from": "makeup_source", "to": "plant", "label": "Fresh Makeup", "flow_m3_day": float(rates.get("makeup_m3_day", 0.0)), "cumulative_m3": round(wb["makeup_m3"], 1), "kind": "inflow"},
+            {"id": "slurry", "from": "plant", "to": "tsf", "label": "Slurry Water", "flow_m3_day": float(rates.get("slurry_m3_day", 0.0)), "cumulative_m3": round(wb["reclaim_m3"] + wb["makeup_m3"], 1), "kind": "internal"},
+            {"id": "reclaim", "from": "tsf", "to": "plant", "label": "TSF Reclaim", "flow_m3_day": float(rates.get("reclaim_m3_day", 0.0)), "cumulative_m3": round(wb["reclaim_m3"], 1), "kind": "internal"},
+            {"id": "dewater", "from": "pit", "to": "ponds", "label": "Pit Dewatering", "flow_m3_day": float(rates.get("pump_m3_day", 0.0)) + float(rates.get("dewater_m3_day", 0.0)), "cumulative_m3": round(wb["pump_transfer_m3"] + wb["dewater_to_tsf_m3"], 1), "kind": "internal"},
+            {"id": "evap", "from": "site", "to": "atmosphere", "label": "Evaporation", "flow_m3_day": float(rates.get("evap_m3_day", 0.0)), "cumulative_m3": round(wb["evaporation_m3"], 1), "kind": "outflow"},
+            {"id": "seepage", "from": "tsf", "to": "groundwater", "label": "Basal Seepage", "flow_m3_day": float(rates.get("seepage_m3_day", 0.0)), "cumulative_m3": round(wb["seepage_m3"], 1), "kind": "outflow"},
+            {"id": "entrained", "from": "tsf", "to": "beach_pores", "label": "Beach Entrained", "flow_m3_day": float(rates.get("entrained_m3_day", 0.0)), "cumulative_m3": round(wb["entrained_m3"], 1), "kind": "outflow"},
+            {"id": "river", "from": "site", "to": "river", "label": "River Discharge", "flow_m3_day": float(rates.get("river_m3_day", 0.0)), "cumulative_m3": round(wb["river_discharge_m3"], 1), "kind": "outflow"},
+        ]
+
+        for pipe_id, wp_pipe in sorted(self.mine_layout.water_pipes.items()):
+            links.append({
+                "id": f"water_pipe:{pipe_id}",
+                "from": str(wp_pipe.get("source") or "site"),
+                "to": str(wp_pipe.get("dest") or "site"),
+                "label": f"Water Pipe {pipe_id}",
+                "flow_m3_day": float(wp_pipe.get("last_flow_m3_day", 0.0)),
+                "cumulative_m3": round(wb["pump_transfer_m3"], 1),
+                "kind": "pipe",
+            })
+
+        for ch_id, ch in sorted(self.mine_layout.channels.items()):
+            links.append({
+                "id": f"channel:{ch_id}",
+                "from": str(ch.get("source") or "catchment"),
+                "to": str(ch.get("dest") or "ponds"),
+                "label": f"{str(ch.get('kind', 'channel')).title()} Ch {ch_id}",
+                "flow_m3_day": float(ch.get("last_flow_m3_day", 0.0)),
+                "cumulative_m3": round(wb["channel_flow_m3"], 1),
+                "kind": "channel",
+            })
+
+        return {
+            "climate": {
+                "profile": self.climate_profile,
+                "label": CLIMATE_PROFILES.get(self.climate_profile, CLIMATE_PROFILES["steady"])["label"],
+                "day_of_year": round(day_of_year, 1),
+                "month_index": month_idx,
+                "eff_rain_mm_day": round(eff_r, 2),
+                "eff_evap_mm_day": round(eff_e, 2),
+                "storm_active": storm_active,
+                "storm_label": storm["label"] if storm_active and storm else None,
+                "storm_remaining_h": storm_rem_h,
+                "storm_mm_day": round(storm_r, 1),
+                "monthly_rain": m_rain,
+                "monthly_evap": m_evap,
+            },
+            "nodes": nodes,
+            "links": links,
+            "totals": {
+                "inflows_m3": round(wb["inflows_m3"], 1),
+                "outflows_m3": round(wb["outflows_m3"], 1),
+                "storage_m3": round(wb["storage_m3"], 1),
+                "diverted_runoff_m3": round(wb["diverted_runoff_m3"], 1),
+                "water_balance_error_m3": wb["water_balance_error_m3"],
+                "zero_discharge": self.zero_discharge,
+            },
+        }
 
     def _advance_plant(self, dt: float) -> None:
         if dt <= EPS or not self.mine_layout.plants:
@@ -2298,6 +2632,16 @@ class MineSim:
             self._dump_bay_resources[key] = res
         return res
 
+    def refresh_dump_bay_resource(self, dump: Dump) -> int:
+        """Update SimPy tipping-bay capacity after a Phase 11b pad footprint extension."""
+        did = self._dump_id_for(dump)
+        key = did if did is not None else id(dump)
+        new_cap = self._dump_bay_capacity(dump)
+        old = self._dump_bay_resources.get(key)
+        if old is None or (old.capacity != new_cap and old.count == 0):
+            self._dump_bay_resources[key] = simpy.Resource(self.env, capacity=new_cap)
+        return new_cap
+
     def _dump_backpressure_reason(self, pit: Pit, waste_dump: Dump) -> str | None:
         """Return a waiting state if the required destination dump/stockpile is full (with hysteresis)."""
         if pit.complete:
@@ -2418,6 +2762,23 @@ class MineSim:
     def feedback_alerts(self) -> list[dict]:
         """Return structured Phase 10 Cause -> Effect -> Fix operational feedback alerts."""
         alerts: list[dict] = []
+        # 0. Phase 13A Active Design Storm Surge Advisory
+        if self.active_storm is not None:
+            end_s = float(self.active_storm["start_s"]) + float(self.active_storm["duration_s"])
+            if float(self.env.now) < end_s - EPS:
+                rem_h = max(0.0, (end_s - float(self.env.now)) / 3600.0)
+                cur_mm_d = storm_intensity_mm_day(self.active_storm, float(self.env.now))
+                alerts.append({
+                    "id": "storm_surge_active",
+                    "severity": "throttle",
+                    "source": self.active_storm["label"],
+                    "target": "Site Water Balance",
+                    "cause": f"Storm surge active ({cur_mm_d:.0f} mm/day intensity, {rem_h:.1f} h remaining)",
+                    "effect": "Rapid inflow into Pit Sump, Water Ponds & TSF freeboard",
+                    "message": f"{self.active_storm['label']} active ({cur_mm_d:.0f} mm/day, {rem_h:.1f} h left) — monitor TSF freeboard & pond storage!",
+                    "fix": "Open Water Balance Diagram, verify Pit Dewatering ON, or stage a TSF dam raise / Evap Pond.",
+                })
+
         # 1. Phase 10.2 Pit Sump Flooding & Wall Stability Interlocks
         pit_chk = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
         if pit_chk is not None:
@@ -3279,6 +3640,14 @@ class MineSim:
             "river_discharge_m3": round(wb["river_discharge_m3"], 1),
             "rainfall_mm_day": round(self.rainfall_mm_day, 2),
             "evaporation_mm_day": round(self.evaporation_mm_day, 2),
+            "climate_profile": self.climate_profile,
+            "eff_rainfall_mm_day": round(self.effective_climate_rates()[0], 2),
+            "eff_evaporation_mm_day": round(self.effective_climate_rates()[1], 2),
+            "storm_active": bool(
+                self.active_storm is not None
+                and float(self.env.now) < float(self.active_storm["start_s"]) + float(self.active_storm["duration_s"]) - EPS
+            ),
+            "storm_events_triggered": int(self.storm_events_triggered),
             "zero_discharge": self.zero_discharge,
             "dewatering_on": self.dewatering_on,
             "ard_treatment_on": self.ard_treatment_on,
@@ -3464,6 +3833,7 @@ class MineSim:
             "excavators": self.excavator_poses(),
             "topsoil_ops": self.topsoil_ops_snapshot(),
             "stats": self.stats(),
+            "water_network": self.water_network_state(),
             "layout": self.layout(),
             "terrain_diff": {
                 "idx": idx,

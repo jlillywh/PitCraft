@@ -282,28 +282,29 @@ async function main() {
     console.log(`[Demo] Recording 12s playable Phase 11 demo video (${totalFrames} frames @ ${FPS} fps)...`);
 
     for (let f = 0; f < totalFrames; f++) {
-      // Scripted Phase 11 interactive showcase beats:
+      // Scripted Phase 11 + 11b interactive showcase beats:
       if (f === 4) {
         // Beat 1: Click embedded AI Tutor chip "Why throttled?"
         await cdp.evalJS(`document.querySelector('.tutor-chip[data-tutor="bottlenecks"]')?.click()`);
         await sleep(500);
-      } else if (f === 10) {
-        // Beat 2: Click embedded AI Tutor chip "How to expand?" -> focuses Pit 1 with Select-to-Edit drawer
-        await cdp.evalJS(`document.querySelector('.tutor-chip[data-tutor="expansion"]')?.click()`);
-        await sleep(500);
+      } else if (f === 9) {
+        // Beat 2: Focus Pit 1 + pin Inspector -> shows 3D upstream/downstream network glow + live delta previews!
+        await apiPost('/api/tool', { name: 'control_camera', args: { target: 'pit:1', zoom: 'medium', inspect: true } });
+        await sleep(650);
       } else if (f === 14) {
-        // Beat 3: Mid-run Select-to-Edit Pit Deepening (25 m -> 30 m) + Ore Stockpile +1 Lift + TSF +3 m Dam Raise
-        await apiPost('/api/tool', { name: 'control_camera', args: { target: 'pit:1', zoom: 'close', inspect: true } });
-        await sleep(300);
+        // Beat 3: Trigger Phase 2 Lateral Pit Pushback (North +20 m) via the live Inspector button!
         await cdp.evalJS(`(() => {
-          const d = document.getElementById('ed-pit-depth');
-          if (d) { d.value = '30'; document.getElementById('btn-ed-pit-apply')?.click(); }
+          const dir = document.getElementById('ed-pb-dir');
+          const wid = document.getElementById('ed-pb-m');
+          if (dir) dir.value = 'north';
+          if (wid) wid.value = '20';
+          document.getElementById('btn-ed-pit-pushback')?.click();
         })()`);
-        await sleep(450);
+        await sleep(550);
       } else if (f === 18) {
-        // Beat 4: Expand Ore Stockpile (+1 Lift) & Raise TSF Dam (+3 m) and pull back to living overview
-        await apiPost('/api/tool', { name: 'expand_dump_capacity', args: { dump_id: 3, extra_lifts: 1 } });
-        await apiPost('/api/tool', { name: 'raise_tsf_dam', args: { tsf_id: 1, raise_m: 3.0 } });
+        // Beat 4: Lateral Ore Stockpile Footprint Extension (East +20 m) + Staged TSF +3 m Raise & pull back to overview
+        await apiPost('/api/tool', { name: 'expand_dump_footprint', args: { dump_id: 3, direction: 'east', expand_m: 20 } });
+        await apiPost('/api/tool', { name: 'raise_tsf_dam', args: { tsf_id: 1, raise_m: 3.0, staged: true } });
         await cdp.evalJS(`window.__PITCRAFT_AUDIT__.setCamera(225, 195, 100, 155, -35, 250)`);
         await sleep(450);
       }

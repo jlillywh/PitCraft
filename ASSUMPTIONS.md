@@ -183,6 +183,9 @@ Keep the two in step.
 | water.lime_stoich_ratio | 0.74 kg/kg | Stoichiometric hydrated lime `Ca(OH)2` per kg `CaCO3`-equivalent acidity neutralized (`74.09 / 100.09`). |
 | water.ard_treatment_on | `true` | Automatically neutralize generated ARD acidity with lime (toggle off to observe untreated discharge load). |
 | water.step_s | 300 s | Continuous water balance integration step (flushed exactly at the end of every `run_for`). |
+| water.climate_profile | `"steady"` | Seasonal climate regime (`steady`, `temperate_seasonal`, `monsoon_tropical`, `arid_desert`, or `custom` 12-month curve); defaults to `steady` so baseline scenarios remain time-invariant unless switched. |
+| water.storm_100yr_depth_mm | 120 mm | Default 1-in-100-year 24-hour design storm precipitation depth delivered via an analytically integrated symmetric triangular hyetograph. |
+| water.storm_100yr_duration_h | 24 h | Default duration of a triggered storm surge event (peaking at `2×` mean storm intensity at midpoint). |
 
 ## Dump
 | Key | Value | Reason |

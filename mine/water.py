@@ -17,6 +17,105 @@ from dataclasses import dataclass
 
 from .terrain import EPS, Terrain
 
+# Phase 13A: Seasonal Climate Regimes (12-month mean daily rainfall & pan evaporation, mm/day)
+CLIMATE_PROFILES: dict[str, dict] = {
+    "steady": {
+        "label": "Steady (Constant)",
+        "monthly_rain_mm_day": None,
+        "monthly_evap_mm_day": None,
+    },
+    "temperate_seasonal": {
+        "label": "Temperate Seasonal",
+        "monthly_rain_mm_day": [4.2, 4.0, 3.3, 2.5, 1.8, 1.2, 0.9, 1.1, 1.8, 2.8, 3.8, 4.4],
+        "monthly_evap_mm_day": [1.8, 2.2, 3.2, 4.5, 5.8, 7.0, 7.6, 7.0, 5.5, 3.8, 2.4, 1.8],
+    },
+    "monsoon_tropical": {
+        "label": "Monsoon / Tropical",
+        "monthly_rain_mm_day": [1.0, 1.0, 1.5, 3.5, 9.5, 16.0, 19.0, 15.0, 9.0, 3.0, 1.2, 1.0],
+        "monthly_evap_mm_day": [5.8, 6.2, 6.8, 6.4, 4.6, 3.4, 3.0, 3.4, 4.2, 5.2, 5.6, 5.6],
+    },
+    "arid_desert": {
+        "label": "Arid / Desert",
+        "monthly_rain_mm_day": [0.9, 0.8, 0.6, 0.3, 0.2, 0.1, 0.4, 0.6, 0.4, 0.3, 0.5, 0.8],
+        "monthly_evap_mm_day": [5.5, 6.2, 7.6, 9.2, 10.8, 12.2, 12.6, 11.8, 10.0, 8.2, 6.6, 5.6],
+    },
+    "custom": {
+        "label": "Custom 12-Month Curve",
+        "monthly_rain_mm_day": [2.5] * 12,
+        "monthly_evap_mm_day": [4.5] * 12,
+    },
+}
+
+
+def _interp_monthly(values: list[float], day_of_year: float) -> float:
+    """Smooth periodic linear interpolation across 12 equal monthly bins (365-day year)."""
+    d = float(day_of_year) % 365.0
+    pos = (d / 365.0) * 12.0 - 0.5
+    i0 = int(pos // 1) % 12
+    i1 = (i0 + 1) % 12
+    frac = pos - (pos // 1)
+    return float(values[i0]) * (1.0 - frac) + float(values[i1]) * frac
+
+
+def seasonal_rates_at_day(
+    day_of_year: float,
+    profile: str,
+    base_rain_mm_day: float,
+    base_evap_mm_day: float,
+    custom_rain: list[float] | None = None,
+    custom_evap: list[float] | None = None,
+) -> tuple[float, float]:
+    """Return (rain_mm_day, evap_mm_day) for the given simulation day under the active climate profile."""
+    p = str(profile or "steady").strip().lower()
+    if p == "steady":
+        return float(base_rain_mm_day), float(base_evap_mm_day)
+    if p == "custom" and custom_rain and len(custom_rain) == 12 and custom_evap and len(custom_evap) == 12:
+        return max(0.0, _interp_monthly(custom_rain, day_of_year)), max(0.0, _interp_monthly(custom_evap, day_of_year))
+    spec = CLIMATE_PROFILES.get(p)
+    if spec is None or spec["monthly_rain_mm_day"] is None:
+        return float(base_rain_mm_day), float(base_evap_mm_day)
+    r_arr = spec["monthly_rain_mm_day"]
+    e_arr = spec["monthly_evap_mm_day"]
+    return max(0.0, _interp_monthly(r_arr, day_of_year)), max(0.0, _interp_monthly(e_arr, day_of_year))
+
+
+def _triangular_cdf(u: float) -> float:
+    if u <= 0.0:
+        return 0.0
+    if u >= 1.0:
+        return 1.0
+    if u <= 0.5:
+        return 2.0 * u * u
+    return 1.0 - 2.0 * (1.0 - u) * (1.0 - u)
+
+
+def storm_depth_mm_in_interval(storm: dict | None, t0_s: float, t1_s: float) -> float:
+    """Exact analytical storm precipitation depth (mm) over [t0_s, t1_s] for a symmetric triangular hyetograph."""
+    if not storm or t1_s <= t0_s:
+        return 0.0
+    start_s = float(storm.get("start_s", 0.0))
+    dur_s = max(1.0, float(storm.get("duration_s", 86400.0)))
+    depth_mm = max(0.0, float(storm.get("depth_mm", 0.0)))
+    if depth_mm <= EPS or t1_s <= start_s or t0_s >= start_s + dur_s:
+        return 0.0
+    u0 = (t0_s - start_s) / dur_s
+    u1 = (t1_s - start_s) / dur_s
+    return depth_mm * max(0.0, _triangular_cdf(u1) - _triangular_cdf(u0))
+
+
+def storm_intensity_mm_day(storm: dict | None, now_s: float) -> float:
+    """Instantaneous triangular storm rainfall intensity (mm/day) at ``now_s``."""
+    if not storm:
+        return 0.0
+    start_s = float(storm.get("start_s", 0.0))
+    dur_s = max(1.0, float(storm.get("duration_s", 86400.0)))
+    depth_mm = max(0.0, float(storm.get("depth_mm", 0.0)))
+    if now_s < start_s or now_s >= start_s + dur_s or depth_mm <= EPS:
+        return 0.0
+    u = (now_s - start_s) / dur_s
+    pdf = 4.0 * u if u <= 0.5 else 4.0 * (1.0 - u)
+    return depth_mm * pdf * (86400.0 / dur_s)
+
 WATER_POND_KINDS: dict[str, dict] = {
     "contact_pond": {
         "label": "Contact Water Pond",
