@@ -3074,22 +3074,30 @@ def preview_modification(
                 min_safe_fos=float(pd_cfg.get("min_safe_fos", 1.30)),
                 critical_fos=float(pd_cfg.get("critical_fos", 1.10)),
             )
-            # Estimate new design volume without mutating pit
+            # Estimate new vs current design volume using identical frustum formula (exact 0 delta when unchanged)
             setb = bench_setback(pit.bench_height, new_bat, new_berm)
-            nb = max(1, int(math.ceil(new_d / pit.bench_height - EPS)))
+            old_setb = pit.setback
             w0, l0 = pit.rect[2], pit.rect[3]
-            est_vol = 0.0
-            for bi in range(nb):
-                bh = min(pit.bench_height, new_d - bi * pit.bench_height)
-                bw = max(0.0, w0 - 2.0 * bi * setb)
-                bl = max(0.0, l0 - 2.0 * bi * setb)
-                if bw <= EPS or bl <= EPS:
-                    break
-                est_vol += bw * bl * bh
-            delta_m3 = est_vol - pit.design_volume_m3
+            def _frustum_vol(depth_val: float, sb: float) -> float:
+                nb_v = max(1, int(math.ceil(depth_val / pit.bench_height - EPS)))
+                tot_v = 0.0
+                for bi in range(nb_v):
+                    bh = min(pit.bench_height, depth_val - bi * pit.bench_height)
+                    bw = max(0.0, w0 - 2.0 * bi * sb)
+                    bl = max(0.0, l0 - 2.0 * bi * sb)
+                    if bw <= EPS or bl <= EPS:
+                        break
+                    tot_v += bw * bl * bh
+                return tot_v
+            est_vol = _frustum_vol(new_d, setb)
+            old_est = _frustum_vol(pit.depth, old_setb)
+            delta_m3 = est_vol - old_est
+            if abs(delta_m3) < 1.0:
+                delta_m3 = 0.0
             st_lbl = str(gt.get("stability_status", "safe")).upper()
+            delta_lbl = "No geometry change" if delta_m3 == 0.0 else f"{'+' if delta_m3 > 0 else ''}{delta_m3:,.0f} bank m³"
             summary = (
-                f"{'+' if delta_m3 >= 0 else ''}{delta_m3:,.0f} bank m³ · "
+                f"{delta_lbl} · "
                 f"FoS {gt['wall_fos']:.2f} ({st_lbl}) · CAPEX $0"
             )
             return {

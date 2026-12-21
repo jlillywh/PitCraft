@@ -225,3 +225,77 @@ def test_pit_pushback_blocks_road_crossing_and_reanchors_wall_ramp():
     assert w.sim.mass_balance()["error_t"] == pytest.approx(0.0, abs=1e-5)
     assert w.sim.mass_balance()["pit_volume_error_m3"] == pytest.approx(0.0, abs=1e-4)
 
+
+def test_phase13_visual_realism_invariants():
+    """Regression guard for Phase 13A/13B Visual & Simulation Realism Audit fixes:
+    1. Unchanged pit redesign preview reports exact 0.0 delta (no -247 m3 artifact).
+    2. Partially filled pad extension fills contiguously outward (zero detached obelisk/gap).
+    3. Multi-excavator pushback spaces EX1 & EX2 cleanly (>= 14 m apart) on active bench cells.
+    4. Pushback pit wall ramp hugs the solid perimeter wall instead of bridging open pit air.
+    """
+    import math
+    import numpy as np
+
+    cfg = merged(load_config(), {"scenario": {"start": "bare"}})
+    w = World(cfg)
+    assert tools.propose_pit(w, x=155.0, y=150.0, width=90.0, length=80.0, depth=25.0, batter_angle_deg=68.0, berm_width_m=4.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_stockpile(w, x=330.0, y=140.0, width=85.0, length=85.0, lift_height=10.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_haul_road(w, points=[[250.0, 190.0], [325.0, 180.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.assign_excavator(w, pit_id=1, dump_id=1, stockpile_id=1)["ok"]
+    assert tools.buy_equipment(w, kind="excavator", count=1)["ok"]
+    assert tools.set_fleet(w, 4)["ok"]
+    w.sim.auto_blast = True
+
+    # 1. Unchanged pit redesign preview -> exact 0 delta
+    prev0 = tools.preview_modification(w, kind="pit_redesign", target_id=1, depth_m=25.0, batter_angle_deg=68.0, berm_width_m=4.0)
+    assert prev0["ok"]
+    assert prev0["delta_volume_m3"] == 0.0
+    assert "No geometry change" in prev0["summary"]
+
+    # Advance 1.5 days so pit digs deep (> 1 bench) and stockpile is partially filled (~15-30%)
+    w.advance(36 * 3600)
+
+    # 2. Partially filled stockpile extension must place next material contiguously (never jump to far edge!)
+    sp = w.layout.dumps[1]
+    assert 0.05 < sp.fill_pct < 0.85
+    flat = w.sim.terrain.flat
+    orig = w.sim.terrain.original.reshape(-1)
+    filled_before = sp.cells[flat[sp.cells] > orig[sp.cells] + 0.05]
+    assert filled_before.size > 0
+    fb_j, fb_i = np.divmod(filled_before, w.sim.terrain.nx)
+    fb_x = (fb_i + 0.5) * w.sim.terrain.cell
+    fb_y = (fb_j + 0.5) * w.sim.terrain.cell
+
+    ext_res = tools.expand_dump_footprint(w, dump_id=1, direction="east", expand_m=25.0)
+    assert ext_res["ok"], ext_res
+    next_cx, next_cy = w.sim.terrain.cell_center(sp.current_cell())
+    # Next placement cell must be right next to existing filled pile (<= 6 m), NEVER a detached 35 m obelisk!
+    min_dist_to_existing = float(np.min(np.hypot(fb_x - next_cx, fb_y - next_cy)))
+    assert min_dist_to_existing <= 6.0, f"Detached dump island detected: next cell is {min_dist_to_existing:.1f} m from existing pile"
+
+    # 3 & 4. Lateral pit pushback -> EX1/EX2 stay well-separated (>= 14 m) and ramp avoids open-air chord bridge
+    pb_res = tools.pushback_pit(w, pit_id=1, direction="north", expand_m=25.0)
+    assert pb_res["ok"], pb_res
+    ex_poses = w.sim.excavator_poses()
+    assert len(ex_poses) == 2
+    ex_sep = math.hypot(ex_poses[0]["x"] - ex_poses[1]["x"], ex_poses[0]["y"] - ex_poses[1]["y"])
+    assert ex_sep >= 14.0, f"EX1 and EX2 stacked too close after pushback: {ex_sep:.2f} m"
+
+    wr = w.sim.build_pit_wall_ramp(w.layout.pits[1], 1)
+    assert wr is not None
+    pts = wr["points"]
+    # Verify monotonic elevation and that post-foot connector hugs the perimeter instead of crossing the deep pit center
+    for i in range(len(pts) - 1):
+        assert pts[i + 1][2] <= pts[i][2] + 1e-6
+        mx = 0.5 * (pts[i][0] + pts[i + 1][0])
+        my = 0.5 * (pts[i][1] + pts[i + 1][1])
+        mz = 0.5 * (pts[i][2] + pts[i + 1][2])
+        # Never span mid-air across the deep center of the Phase 1 pit (x in 175..225, y in 170..215)
+        if 175.0 <= mx <= 225.0 and 170.0 <= my <= 215.0:
+            gz = w.sim.terrain.height_at(mx, my)
+            assert gz >= mz - 2.5, f"Floating ramp bridge over pit void at ({mx:.1f},{my:.1f}): ramp z={mz:.1f} vs ground={gz:.1f}"
+
+

@@ -573,7 +573,7 @@ function applyTerrainDiff(diff) {
   }
   geo.attributes.color.needsUpdate = true;
   clampAllEquipmentAboveGround();
-  if (blasted.length) {
+  if (blasted.length && (S.lastSimDt || 0) <= 600) {
     triggerBlastPlume(blasted);
   }
 }
@@ -610,8 +610,8 @@ function triggerBlastPlume(cellIndices) {
   const cx = sumX / count, cy = sumY / count, cz = sumZ / count;
   const span = Math.max(12, Math.min(80, Math.hypot(maxX - minX, maxY - minY) * 0.55));
 
-  // Cap concurrent plumes so fast-forwarding doesn't stack unbounded particles.
-  while (S.blastEffects.length >= 3) {
+  // Cap concurrent plumes to 1 so fast-forwarding never stacks opaque walls over the pit.
+  while (S.blastEffects.length >= 1) {
     const old = S.blastEffects.shift();
     removeGroup(old.group);
   }
@@ -621,57 +621,57 @@ function triggerBlastPlume(cellIndices) {
 
   // 1. Brief subterranean flash disc at the blast bench
   const flashMat = new THREE.MeshBasicMaterial({
-    color: 0xffb347, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xffb347, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false,
   });
-  const flash = new THREE.Mesh(new THREE.CircleGeometry(span * 0.55, 24), flashMat);
+  const flash = new THREE.Mesh(new THREE.CircleGeometry(span * 0.42, 20), flashMat);
   flash.rotation.x = -Math.PI / 2;
   flash.position.set(basePos.x, basePos.y + 0.8, basePos.z);
   group.add(flash);
 
   // 2. Expanding ground dust shockwave ring
   const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xe2b478, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xe2b478, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false,
   });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(span * 0.25, span * 0.42, 28), ringMat);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(span * 0.22, span * 0.36, 24), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(basePos.x, basePos.y + 0.9, basePos.z);
   group.add(ring);
 
-  // 3. Layered translucent mineral dust & smoke puffs rising from the blast footprint
+  // 3. Light, fast-dissipating translucent mineral dust puffs (low overdraw, never obscures pit for long)
   const puffPalette = [0xd6b07c, 0xc49d68, 0xb89a74, 0xa89279, 0x948370];
-  const puffGeo = new THREE.SphereGeometry(1, 8, 8);
+  const puffGeo = new THREE.SphereGeometry(1, 12, 10);
   const particles = [];
-  const puffCount = Math.min(34, Math.max(18, Math.round(span * 0.65)));
+  const puffCount = Math.min(15, Math.max(9, Math.round(span * 0.28)));
   for (let p = 0; p < puffCount; p++) {
     const mat = new THREE.MeshLambertMaterial({
       color: puffPalette[p % puffPalette.length],
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.26,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(puffGeo, mat);
     const angle = Math.random() * Math.PI * 2;
-    const dist = Math.sqrt(Math.random()) * span * 0.48;
+    const dist = Math.sqrt(Math.random()) * span * 0.38;
     const ox = Math.cos(angle) * dist;
     const oz = Math.sin(angle) * dist;
-    const r0 = 1.6 + Math.random() * 2.4;
-    mesh.position.set(basePos.x + ox, basePos.y + 0.5 + Math.random() * 1.5, basePos.z + oz);
+    const r0 = 0.7 + Math.random() * 0.9;
+    mesh.position.set(basePos.x + ox, basePos.y + 0.5 + Math.random() * 1.0, basePos.z + oz);
     mesh.scale.setScalar(r0);
     group.add(mesh);
     particles.push({
       mesh,
       mat,
-      vx: Math.cos(angle) * (2.5 + Math.random() * 6.0) + (Math.random() - 0.5) * 2.0,
-      vy: 14.0 + Math.random() * 18.0,
-      vz: Math.sin(angle) * (2.5 + Math.random() * 6.0) + (Math.random() - 0.5) * 2.0,
+      vx: Math.cos(angle) * (2.0 + Math.random() * 3.8) + (Math.random() - 0.5) * 1.4,
+      vy: 9.0 + Math.random() * 10.0,
+      vz: Math.sin(angle) * (2.0 + Math.random() * 3.8) + (Math.random() - 0.5) * 1.4,
       r0,
-      grow: 1.6 + Math.random() * 2.2,
-      life: 2.6 + Math.random() * 1.4,
+      grow: 0.55 + Math.random() * 0.65,
+      life: 1.25 + Math.random() * 0.65,
     });
   }
 
   scene.add(group);
-  S.blastEffects.push({ group, flash, flashMat, ring, ringMat, particles, age: 0, maxAge: 4.1 });
+  S.blastEffects.push({ group, flash, flashMat, ring, ringMat, particles, age: 0, maxAge: 2.2 });
 }
 
 function updateBlastEffects(dt) {
@@ -681,25 +681,25 @@ function updateBlastEffects(dt) {
     const t = fx.age;
 
     // Flash fades quickly like a detonation flash
-    if (t < 0.45) {
-      const f = 1 - t / 0.45;
-      fx.flashMat.opacity = 0.85 * f * f;
-      fx.flash.scale.setScalar(1 + t * 1.8);
+    if (t < 0.35) {
+      const f = 1 - t / 0.35;
+      fx.flashMat.opacity = 0.78 * f * f;
+      fx.flash.scale.setScalar(1 + t * 1.6);
     } else {
       fx.flash.visible = false;
     }
 
     // Shockwave ring expands outward and dissipates
-    if (t < 1.5) {
-      const f = 1 - t / 1.5;
-      fx.ringMat.opacity = 0.7 * f;
-      fx.ring.scale.setScalar(1 + t * 2.2);
+    if (t < 1.1) {
+      const f = 1 - t / 1.1;
+      fx.ringMat.opacity = 0.52 * f;
+      fx.ring.scale.setScalar(1 + t * 2.0);
     } else {
       fx.ring.visible = false;
     }
 
-    // Dust puffs billow upward, decelerate with air drag + gravity, expand, and fade
-    const drag = Math.exp(-dt * 1.15);
+    // Dust puffs billow upward, decelerate with air drag + gravity, expand gently, and clear quickly
+    const drag = Math.exp(-dt * 1.35);
     for (const p of fx.particles) {
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
@@ -710,7 +710,7 @@ function updateBlastEffects(dt) {
       if (p.vy < -1.8) p.vy = -1.8;
       const frac = Math.min(1, t / p.life);
       p.mesh.scale.setScalar(p.r0 * (1 + p.grow * Math.sqrt(frac)));
-      p.mat.opacity = Math.max(0, 0.86 * (1 - frac * frac));
+      p.mat.opacity = Math.max(0, 0.26 * (1 - frac) * (1 - frac));
       p.mesh.visible = frac < 1;
     }
 
@@ -1900,47 +1900,72 @@ function buildLayout(layout) {
     g.add(cTag);
   }
 
-  // Render Pressurized HDPE Water Transfer Pipes (with animated directional flow beads)
+  // Render Pressurized HDPE Water Transfer Pipes (terrain-following with sleepers & animated flow beads)
   const wPipeMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
+  const wSaddleMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
   for (const wp of layout.water_pipes || []) {
     const pts = wp.points || [];
     if (pts.length < 2) continue;
-    const elev = 0.9;
+    const elev = 0.95;
     for (let i = 0; i < pts.length - 1; i++) {
       const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
-      const p1 = toV(x1, y1, heightAt(x1, y1) + elev);
-      const p2 = toV(x2, y2, heightAt(x2, y2) + elev);
-      const seg = p2.clone().sub(p1);
-      const len = seg.length();
-      if (len < 0.2) continue;
-      const mid = p1.clone().add(p2).multiplyScalar(0.5);
-      const yaw = Math.atan2(-seg.z, seg.x);
-      const pitch = Math.asin(Math.max(-1, Math.min(1, seg.y / len)));
-      const grp = new THREE.Group();
-      grp.position.copy(mid);
-      grp.rotation.order = 'YXZ';
-      grp.rotation.y = yaw;
-      grp.rotation.z = pitch;
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, len, 10), wPipeMat);
-      cyl.rotation.z = Math.PI / 2;
-      grp.add(cyl);
-      g.add(grp);
-      // Animated pressurized flow beads along water transfer pipe
-      const nWPulse = Math.max(2, Math.min(9, Math.floor(len / 12)));
-      for (let pi = 0; pi < nWPulse; pi++) {
-        const wBead = new THREE.Mesh(
-          new THREE.SphereGeometry(0.62, 8, 8),
-          new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.90 })
+      const horiz = Math.hypot(x2 - x1, y2 - y1);
+      if (horiz < 0.2) continue;
+      // Subdivide every ~5 m so pressurized pipes hug rolling topography without ever clipping underground
+      const nSub = Math.max(1, Math.min(24, Math.ceil(horiz / 5.0)));
+      const subPts = [];
+      for (let s = 0; s <= nSub; s++) {
+        const f = s / nSub;
+        const sx = x1 + f * (x2 - x1);
+        const sy = y1 + f * (y2 - y1);
+        // Sample max of local and immediate neighbors so pipe clears pit rim lips cleanly
+        const gz = Math.max(
+          heightAt(sx, sy),
+          heightAt(sx + 0.8, sy),
+          heightAt(sx - 0.8, sy),
+          heightAt(sx, sy + 0.8),
+          heightAt(sx, sy - 0.8),
         );
-        g.add(wBead);
-        S.flowPulses.push({
-          mesh: wBead,
-          p1: p1.clone().add(new THREE.Vector3(0, 0.25, 0)),
-          p2: p2.clone().add(new THREE.Vector3(0, 0.25, 0)),
-          phase: pi / nWPulse,
-          speed: 0.34,
-          requirePlant: false,
-        });
+        subPts.push(toV(sx, sy, gz + elev));
+      }
+      for (let s = 0; s < nSub; s++) {
+        const p1 = subPts[s], p2 = subPts[s + 1];
+        const seg = p2.clone().sub(p1);
+        const len = seg.length();
+        if (len < 0.15) continue;
+        const mid = p1.clone().add(p2).multiplyScalar(0.5);
+        const yaw = Math.atan2(-seg.z, seg.x);
+        const pitch = Math.asin(Math.max(-1, Math.min(1, seg.y / len)));
+        const grp = new THREE.Group();
+        grp.position.copy(mid);
+        grp.rotation.order = 'YXZ';
+        grp.rotation.y = yaw;
+        grp.rotation.z = pitch;
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, len + 0.12, 8), wPipeMat);
+        cyl.rotation.z = Math.PI / 2;
+        grp.add(cyl);
+        g.add(grp);
+        if (s % 2 === 0) {
+          const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.95, 0.95), wSaddleMat);
+          saddle.position.set(p1.x, p1.y - 0.45, p1.z);
+          saddle.rotation.y = yaw;
+          g.add(saddle);
+        }
+        if (s % 2 === 0 || nSub <= 2) {
+          const wBead = new THREE.Mesh(
+            new THREE.SphereGeometry(0.56, 7, 7),
+            new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.90 })
+          );
+          g.add(wBead);
+          S.flowPulses.push({
+            mesh: wBead,
+            p1: p1.clone().add(new THREE.Vector3(0, 0.22, 0)),
+            p2: p2.clone().add(new THREE.Vector3(0, 0.22, 0)),
+            phase: (s / Math.max(1, nSub)) % 1.0,
+            speed: 0.65,
+            requirePlant: false,
+          });
+        }
       }
     }
     const midPt = pts[Math.floor(pts.length / 2)];
@@ -3748,13 +3773,13 @@ function visualGoalForEntity(entity, isTruck) {
   const goal = toV(t.x, t.y, t.z);
   let desiredHeading = t.heading;
 
-  // Keep excavators planted firmly on solid bench/ground surface (never buried underground)
+  // Keep excavators planted squarely ON the solid bench/ground surface (zero floating, zero buried)
   if (!isTruck) {
-    const pitRamp = getActivePitWallRamp();
-    if (pitRamp && t.z < pitRamp.floor_z + 0.5) {
-      goal.y = (Math.max(t.z, pitRamp.floor_z) + 0.25) - S.zRef;
+    if (S.heights) {
+      goal.y = (heightAt(t.x, t.y) + 0.18) - S.zRef;
+    } else {
+      clampAboveGround(goal, 0.18);
     }
-    clampAboveGround(goal, 0.22);
     return { goal, heading: desiredHeading };
   }
 
@@ -3781,7 +3806,7 @@ function visualGoalForEntity(entity, isTruck) {
     // 0. In-pit wide wall-hugging spiral ramp (ramp_down, ramp_up, and in-pit queue — never cut through solid walls!)
     const pitRamp = getActivePitWallRamp();
     if (pitRamp && (t.state === 'ramp_down' || t.state === 'ramp_up' || (t.state === 'queue' && t.in_pit))) {
-      const laneHalf = Math.min(2.4, pitRamp.width_m * 0.20);
+      const laneHalf = Math.min(1.5, pitRamp.width_m * 0.13);
       if (t.state === 'ramp_down') {
         const frac = Number(t.ramp_frac ?? 0);
         const sp = sampleWallRamp(pitRamp, frac * pitRamp.totalLen, laneHalf);
@@ -3837,7 +3862,9 @@ function visualGoalForEntity(entity, isTruck) {
           const offset = 11.2;
           goal.x += offset * Math.cos(t.heading);
           goal.z -= offset * Math.sin(t.heading);
-          if (pitRamp && t.in_pit) {
+          if (S.heights) {
+            goal.y = (heightAt(goal.x, -goal.z) + 0.25) - S.zRef;
+          } else if (pitRamp && t.in_pit) {
             goal.y = (Math.max(t.z, pitRamp.floor_z) + 0.32) - S.zRef;
           }
         } else if (t.state === 'queue' && !t.in_pit && dEx > 6.0 && dEx < 60.0) {
@@ -3889,8 +3916,21 @@ function visualGoalForEntity(entity, isTruck) {
           // Smoothly climb UP (haul) or descend DOWN (return) the gravel access ramp as truck nears tip_point
           const dTip = Math.hypot(t.x - ramp.tipX, t.y - ramp.tipY);
           if (dTip < 22.0) {
-            const frac = Math.max(0, Math.min(1, 1.0 - dTip / 22.0));
-            const laneShift = t.state === 'haul' ? -2.4 : 2.4; // keep loaded & empty trucks in separate ramp lanes
+            let frac = Math.max(0, Math.min(1, 1.0 - dTip / 22.0));
+            // Enforce longitudinal nose-to-tail separation on dump ramp so trucks never overlap (T3/T1)
+            const sameRamp = [];
+            for (const [tid, trObj] of S.trucks) {
+              if (trObj.target && trObj.target.state === t.state && trObj.target.material !== 'topsoil') {
+                const od = Math.hypot(trObj.target.x - ramp.tipX, trObj.target.y - ramp.tipY);
+                if (od < 22.0 && Math.abs(od - dTip) < 11.0) sameRamp.push(tid);
+              }
+            }
+            if (sameRamp.length > 1) {
+              sameRamp.sort((a, b) => a - b);
+              const rRank = Math.max(0, sameRamp.indexOf(t.id));
+              if (rRank > 0) frac = Math.max(0, frac - rRank * 0.36);
+            }
+            const laneShift = t.state === 'haul' ? -2.6 : 2.6; // keep loaded & empty trucks in separate ramp lanes
             const rx = ramp.startX + ramp.ux * (ramp.rampLen * frac) + ramp.lx * laneShift;
             const ry = ramp.startY + ramp.uy * (ramp.rampLen * frac) + ramp.ly * laneShift;
             let rz = ramp.roadZ + (ramp.topZ - ramp.roadZ) * frac;
@@ -3900,7 +3940,7 @@ function visualGoalForEntity(entity, isTruck) {
               const tSeg = fIdx - i0;
               rz = ramp.rampPts[i0].z + (ramp.rampPts[i0 + 1].z - ramp.rampPts[i0].z) * tSeg;
             }
-            goal.copy(toV(rx, ry, rz + 0.45));
+            goal.copy(toV(rx, ry, rz + 0.35));
             desiredHeading = t.state === 'haul' ? ramp.rampYaw : (ramp.rampYaw + Math.PI);
           }
         }
@@ -3946,7 +3986,22 @@ function moveToward(entity, f, isTruck = false) {
     o.rotation.y = angleLerp(o.rotation.y, desiredHeading, stepF);
     if (returningFromBlast && dist < 3.0) o.userData.wasBlastHeld = false;
   }
-  clampAboveGround(o.position, 0.2);
+  // Keep ground-riding entities flush with actual terrain height (prevents 5-7m mid-air floating during
+  // pushback bench relocations, haulage turns, or blast-hold returns while preserving elevated ramp decks).
+  const onElevatedRamp = Boolean(
+    isTruck && (
+      t.state === 'ramp_down' || t.state === 'ramp_up' || t.state === 'dump'
+      || (t.state === 'queue' && t.in_pit)
+      || ((t.state === 'haul' || t.state === 'return') && t.material !== 'topsoil'
+          && findNearestDumpRamp(o.position.x, -o.position.z, 24.0))
+    )
+  );
+  if (S.heights && (!isTruck || !onElevatedRamp)) {
+    const pad = isTruck ? 0.22 : 0.18;
+    o.position.y = (heightAt(o.position.x, -o.position.z) + pad) - S.zRef;
+  } else {
+    clampAboveGround(o.position, 0.2);
+  }
 }
 
 // ---------------------------------------------------------------- HUD
@@ -4337,47 +4392,74 @@ function computeConnectedNetwork(hit) {
   };
 }
 
+let lastNetworkHighlightKey = '';
+
 function updateNetworkHighlight(hit, pinned) {
+  const key = (hit && pinned && S.heights)
+    ? `${hit.type}:${hit.id}:${S.lastLayoutVersion ?? 0}:${JSON.stringify(hit.item?.rect || [])}`
+    : '';
+  if (key === lastNetworkHighlightKey) return;
+  lastNetworkHighlightKey = key;
+
   if (S.networkHighlightGroup) {
     removeGroup(S.networkHighlightGroup);
     S.networkHighlightGroup = null;
   }
-  if (!hit || !pinned || !S.heights) return;
+  if (!key) return;
   const net = computeConnectedNetwork(hit);
   const grp = new THREE.Group();
-  const addRectHalo = (rect, colorHex, elevPad = 1.4) => {
+  const addRectHalo = (rect, colorHex, elevPad = 1.5) => {
     if (!rect || rect.length < 4) return;
     const [x, y, w, l] = rect;
-    const z = heightAt(x + w * 0.5, y + l * 0.5) + elevPad;
-    const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.88 });
-    const t = 1.1;
-    const s1 = new THREE.Mesh(new THREE.BoxGeometry(w + t, 0.5, t), mat);
+    // Sample max elevation around the 8 perimeter points so pit halos ride high on the pit RIM (never buried!)
+    const rimSamples = [
+      heightAt(x, y), heightAt(x + w, y), heightAt(x, y + l), heightAt(x + w, y + l),
+      heightAt(x + w * 0.5, y), heightAt(x + w * 0.5, y + l),
+      heightAt(x, y + l * 0.5), heightAt(x + w, y + l * 0.5),
+    ];
+    const z = Math.max(...rimSamples) + elevPad;
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.92 });
+    const t = 1.35;
+    const s1 = new THREE.Mesh(new THREE.BoxGeometry(w + t, 0.7, t), mat);
     s1.position.copy(toV(x + w / 2, y, z)); grp.add(s1);
-    const s2 = new THREE.Mesh(new THREE.BoxGeometry(w + t, 0.5, t), mat);
+    const s2 = new THREE.Mesh(new THREE.BoxGeometry(w + t, 0.7, t), mat);
     s2.position.copy(toV(x + w / 2, y + l, z)); grp.add(s2);
-    const s3 = new THREE.Mesh(new THREE.BoxGeometry(t, 0.5, l), mat);
+    const s3 = new THREE.Mesh(new THREE.BoxGeometry(t, 0.7, l), mat);
     s3.position.copy(toV(x, y + l / 2, z)); grp.add(s3);
-    const s4 = new THREE.Mesh(new THREE.BoxGeometry(t, 0.5, l), mat);
+    const s4 = new THREE.Mesh(new THREE.BoxGeometry(t, 0.7, l), mat);
     s4.position.copy(toV(x + w, y + l / 2, z)); grp.add(s4);
+    // Corner beacons so selected/connected facilities pop crisply in both dark and light themes
+    for (const [cx, cy] of [[x, y], [x + w, y], [x, y + l], [x + w, y + l]]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.2, 1.6), mat);
+      post.position.copy(toV(cx, cy, z + 1.2));
+      grp.add(post);
+    }
   };
   const addLineGlow = (pts, colorHex) => {
     if (!pts || pts.length < 2) return;
-    const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.78 });
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 });
     for (let i = 0; i < pts.length - 1; i++) {
       const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
-      const p1 = toV(x1, y1, heightAt(x1, y1) + 2.2);
-      const p2 = toV(x2, y2, heightAt(x2, y2) + 2.2);
-      const seg = p2.clone().sub(p1);
-      const len = seg.length();
-      if (len < 0.5) continue;
-      const mid = p1.clone().add(p2).multiplyScalar(0.5);
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, len, 8), mat);
-      cyl.position.copy(mid);
-      cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), seg.normalize());
-      grp.add(cyl);
+      const horiz = Math.hypot(x2 - x1, y2 - y1);
+      const nSub = Math.max(1, Math.min(16, Math.ceil(horiz / 8.0)));
+      for (let s = 0; s < nSub; s++) {
+        const f1 = s / nSub, f2 = (s + 1) / nSub;
+        const ax = x1 + f1 * (x2 - x1), ay = y1 + f1 * (y2 - y1);
+        const bx = x1 + f2 * (x2 - x1), by = y1 + f2 * (y2 - y1);
+        const p1 = toV(ax, ay, heightAt(ax, ay) + 2.2);
+        const p2 = toV(bx, by, heightAt(bx, by) + 2.2);
+        const seg = p2.clone().sub(p1);
+        const len = seg.length();
+        if (len < 0.3) continue;
+        const mid = p1.clone().add(p2).multiplyScalar(0.5);
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, len + 0.2, 8), mat);
+        cyl.position.copy(mid);
+        cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), seg.normalize());
+        grp.add(cyl);
+      }
     }
   };
-  if (hit.item?.rect) addRectHalo(hit.item.rect, 0xffffff, 2.0);
+  if (hit.item?.rect) addRectHalo(hit.item.rect, 0xfef08a, 1.8);
   for (const r of net.upRects) addRectHalo(r, 0xf59e0b, 1.4);
   for (const r of net.downRects) addRectHalo(r, 0x38bdf8, 1.4);
   for (const l of net.upLines) addLineGlow(l, 0xf59e0b);
@@ -5051,27 +5133,27 @@ function updateHud(state) {
       sel.value = spdStr;
     }
   }
-  // Populate pinned 3-Pillar Live Engineering Flow Summary (Material | Water | Cashflow — zero truncation!)
+  // Populate pinned 3-Pillar Live Engineering Flow Summary (Material | Water | Cashflow — compact, zero truncation!)
   if ($('fp-mat-main')) {
     const dugT = Number(s.tonnes_dug ?? 0);
     const dugTxt = dugT >= 1000 ? `${(dugT / 1000).toFixed(1)}kt` : `${fmt(dugT)} t`;
     $('fp-mat-main').textContent = dugTxt;
     const romDump = (S.lastLayout?.dumps || []).find((d) => d.kind === 'ore');
     const romPct = romDump ? Math.round(Math.min(100, Number(romDump.fill_pct ?? 0) * 100)) : 0;
+    const fmtK = (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`);
     let subTxt = `ROM ${romPct}%`;
     if (Number(s.fe_recovered_t ?? 0) > 0) {
-      const feT = Number(s.fe_recovered_t);
-      subTxt = `${romPct}%·${feT >= 1000 ? `${(feT / 1000).toFixed(1)}kt` : `${fmt(feT)}t`}Fe`;
+      subTxt = `${fmtK(Number(s.fe_recovered_t))}t Fe`;
     } else if (Number(s.cu_recovered_t ?? 0) > 0 && Number(s.gold_recovered_oz ?? 0) <= 0) {
-      subTxt = `${romPct}%·${fmt(s.cu_recovered_t, 0)}tCu`;
+      subTxt = `${fmtK(Number(s.cu_recovered_t))}t Cu`;
     } else if (Number(s.gold_recovered_oz ?? 0) > 0) {
-      subTxt = `${romPct}%·${fmt(s.gold_recovered_oz, 0)}oz`;
+      subTxt = `${fmtK(Number(s.gold_recovered_oz))}oz Au`;
     }
     $('fp-mat-sub').textContent = subTxt;
   }
   if ($('fp-wat-main')) {
     const totSiteW = Number(s.pit_water_m3 ?? 0) + Number(s.water_ponds_m3 ?? 0);
-    $('fp-wat-main').textContent = `${fmt(totSiteW)} m³`;
+    $('fp-wat-main').textContent = totSiteW >= 1000 ? `${(totSiteW / 1000).toFixed(1)}k m³` : `${fmt(totSiteW)} m³`;
     const fbTxt = typeof s.tsf_freeboard_m === 'number' && (S.lastLayout?.tsfs?.length || 0) > 0
       ? `FB ${s.tsf_freeboard_m.toFixed(1)}m`
       : `Sump ${Number(s.pit_water_depth_m ?? 0).toFixed(1)}m`;
@@ -5663,7 +5745,13 @@ function openWaterDiagram(show = true) {
   const panel = $('water-diagram-panel');
   if (!panel) return;
   panel.hidden = !show;
-  if (show && S.lastWaterNetwork) renderWaterBalanceDiagram(S.lastWaterNetwork);
+  if (show) {
+    // Position cleanly below #feedback-strip when active so banner never peeks out behind the header
+    const fb = $('feedback-strip');
+    const fbH = (fb && !fb.hidden) ? Math.min(115, Math.ceil(fb.getBoundingClientRect().height) + 10) : 0;
+    panel.style.top = fbH > 0 ? `calc(var(--top-offset) + ${fbH}px)` : '';
+    if (S.lastWaterNetwork) renderWaterBalanceDiagram(S.lastWaterNetwork);
+  }
 }
 
 function renderWaterBalanceDiagram(wn) {
@@ -5701,7 +5789,7 @@ function renderWaterBalanceDiagram(wn) {
   const muted = isLight ? '#475569' : '#94a3b8';
   const cardBg = isLight ? '#ffffff' : '#111827';
   const boundaryBg = isLight ? '#e2e8f0' : '#1e293b';
-  const statusStroke = (st) => (st === 'crit' ? '#ef4444' : (st === 'warn' ? '#f59e0b' : '#38bdf8'));
+  const statusStroke = (st) => (st === 'crit' ? '#ef4444' : (st === 'warn' ? '#f59e0b' : '#0284c7'));
 
   const pitNode = nodes.find((n) => n.kind === 'pit');
   const pondNodes = nodes.filter((n) => n.kind === 'water_pond');
@@ -5720,20 +5808,26 @@ function renderWaterBalanceDiagram(wn) {
     const r = Number(l.flow_m3_day || 0);
     return r >= 1000 ? `${(r / 1000).toFixed(1)}k m³/d` : `${Math.round(r)} m³/d`;
   };
+  const shortRate = (id) => {
+    const l = linkById[id];
+    if (!l) return '0';
+    const r = Number(l.flow_m3_day || 0);
+    return r >= 1000 ? `${(r / 1000).toFixed(1)}k` : `${Math.round(r)}`;
+  };
   const strokeW = (id) => {
     const r = Number(linkById[id]?.flow_m3_day || 0);
-    return Math.max(1.4, Math.min(5.2, 1.4 + Math.log10(1 + r) * 1.1));
+    return Math.max(1.6, Math.min(4.2, 1.6 + Math.log10(1 + r) * 0.72));
   };
 
   const drawStorageBox = (x, y, w, h, title, mainTxt, subTxt, pct, status, targetKey) => {
     const fillW = Math.round(((w - 16) * Math.max(0, Math.min(100, pct))) / 100);
-    const barCol = status === 'crit' ? '#ef4444' : (status === 'warn' ? '#f59e0b' : '#0ea5e9');
+    const barCol = status === 'crit' ? '#ef4444' : (status === 'warn' ? '#d97706' : '#0284c7');
     return `
       <g class="wb-node" ${targetKey ? `data-wb-target="${targetKey}"` : ''}>
         <rect class="wb-box" x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="${cardBg}" stroke="${statusStroke(status)}" stroke-width="2" />
-        <text x="${x + 8}" y="${y + 16}" font-size="11" font-weight="700" fill="${fg}">${title}</text>
-        <text x="${x + 8}" y="${y + 34}" font-size="12" font-weight="700" fill="${barCol}">${mainTxt}</text>
-        <text x="${x + 8}" y="${y + 49}" font-size="9.5" fill="${muted}">${subTxt}</text>
+        <text x="${x + 8}" y="${y + 17}" font-size="11" font-weight="700" fill="${fg}">${title}</text>
+        <text x="${x + 8}" y="${y + 35}" font-size="12.5" font-weight="700" fill="${barCol}">${mainTxt}</text>
+        <text x="${x + 8}" y="${y + 50}" font-size="9.5" fill="${muted}">${subTxt}</text>
         <rect x="${x + 8}" y="${y + h - 15}" width="${w - 16}" height="7" rx="3" fill="${boundaryBg}" />
         <rect x="${x + 8}" y="${y + h - 15}" width="${fillW}" height="7" rx="3" fill="${barCol}" />
       </g>`;
@@ -5743,61 +5837,71 @@ function renderWaterBalanceDiagram(wn) {
     <g>
       <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${boundaryBg}" stroke="${col}" stroke-width="1.3" />
       <text x="${x + w / 2}" y="${y + 15}" text-anchor="middle" font-size="10" font-weight="700" fill="${fg}">${title}</text>
-      <text x="${x + w / 2}" y="${y + 29}" text-anchor="middle" font-size="9.5" fill="${col}">${val}</text>
+      <text x="${x + w / 2}" y="${y + 29}" text-anchor="middle" font-size="9.5" font-weight="600" fill="${col}">${val}</text>
     </g>`;
+
+  // 4 balanced columns inside 760-px viewBox with generous 52-px inter-node flow channels (zero label collisions!)
+  // Cols: x=14 (w=146 -> 160), x=212 (w=146 -> 358), x=410 (w=146 -> 556), x=608 (w=138 -> 746)
+  const cBlue = isLight ? '#0369a1' : '#38bdf8';
+  const cAmb = isLight ? '#b45309' : '#f59e0b';
+  const cGrn = isLight ? '#047857' : '#10b981';
 
   const svg = $('wb-svg');
   if (svg) {
     svg.innerHTML = `
       <defs>
-        <marker id="arr-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M0,1 L7,4 L0,7 z" fill="#38bdf8" />
+        <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+          <path d="M0,1 L9,5 L0,9 z" fill="${cBlue}" />
         </marker>
-        <marker id="arr-amb" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M0,1 L7,4 L0,7 z" fill="#f59e0b" />
+        <marker id="arr-amb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+          <path d="M0,1 L9,5 L0,9 z" fill="${cAmb}" />
         </marker>
-        <marker id="arr-grn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M0,1 L7,4 L0,7 z" fill="#10b981" />
+        <marker id="arr-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+          <path d="M0,1 L9,5 L0,9 z" fill="${cGrn}" />
         </marker>
       </defs>
       <!-- Top Inflow Boundary Nodes -->
-      ${drawBoundary(22, 10, 140, 38, 'Groundwater', `${rateLbl('gw')} · ${fmt(linkById.gw?.cumulative_m3 ?? 0)} m³`, '#38bdf8')}
-      ${drawBoundary(184, 10, 148, 38, 'Rainfall + Runoff', `${rateLbl('rain')} / ${rateLbl('runoff')}`, '#0ea5e9')}
-      ${drawBoundary(356, 10, 144, 38, 'Direct Rain (TSF)', `${fmt(tot.inflows_m3 ?? 0)} m³ total in`, '#38bdf8')}
-      ${drawBoundary(524, 10, 136, 38, 'Fresh Make-up', `${rateLbl('makeup')} · ${fmt(linkById.makeup?.cumulative_m3 ?? 0)} m³`, '#10b981')}
+      ${drawBoundary(14, 10, 146, 38, 'Groundwater', `${rateLbl('gw')} · ${fmt(linkById.gw?.cumulative_m3 ?? 0)} m³`, cBlue)}
+      ${drawBoundary(212, 10, 146, 38, 'Rainfall + Runoff', `${rateLbl('rain')} / ${rateLbl('runoff')}`, cBlue)}
+      ${drawBoundary(410, 10, 146, 38, 'Direct Rain (TSF)', `${fmt(tot.inflows_m3 ?? 0)} m³ total in`, cBlue)}
+      ${drawBoundary(608, 10, 138, 38, 'Fresh Make-up', `${rateLbl('makeup')} · ${fmt(linkById.makeup?.cumulative_m3 ?? 0)} m³`, cGrn)}
 
       <!-- Inflow Arrows -->
-      <line x1="92" y1="48" x2="92" y2="96" stroke="#38bdf8" stroke-width="${strokeW('gw')}" marker-end="url(#arr-blue)" />
-      <line x1="258" y1="48" x2="258" y2="96" stroke="#0ea5e9" stroke-width="${strokeW('runoff')}" marker-end="url(#arr-blue)" />
-      <line x1="428" y1="48" x2="428" y2="96" stroke="#38bdf8" stroke-width="${strokeW('rain')}" marker-end="url(#arr-blue)" />
-      <line x1="592" y1="48" x2="592" y2="96" stroke="#10b981" stroke-width="${strokeW('makeup')}" marker-end="url(#arr-grn)" />
+      <line x1="87" y1="48" x2="87" y2="95" stroke="${cBlue}" stroke-width="${strokeW('gw')}" marker-end="url(#arr-blue)" />
+      <line x1="285" y1="48" x2="285" y2="95" stroke="${cBlue}" stroke-width="${strokeW('runoff')}" marker-end="url(#arr-blue)" />
+      <line x1="483" y1="48" x2="483" y2="95" stroke="${cBlue}" stroke-width="${strokeW('rain')}" marker-end="url(#arr-blue)" />
+      <line x1="677" y1="48" x2="677" y2="95" stroke="${cGrn}" stroke-width="${strokeW('makeup')}" marker-end="url(#arr-grn)" />
 
       <!-- Core Storage & Process Nodes (click any node to inspect in 3D!) -->
-      ${drawStorageBox(22, 100, 140, 82, pitNode ? pitNode.label : 'Pit Sump', pitNode ? `${fmt(pitNode.storage_m3)} m³` : 'No pit', pitNode ? `Depth ${pitNode.depth_m.toFixed(2)} m · Dewat ${pitNode.setpoint_status.toUpperCase()}` : 'Build pit', pitNode ? pitNode.fill_pct : 0, pitNode ? pitNode.status : 'ok', pitNode ? pitNode.id : '')}
-      ${drawStorageBox(184, 100, 148, 82, `Water Ponds (${pondNodes.length})`, `${fmt(pondStorage)} m³`, pondNodes.length ? `Cap ${fmt(pondCap)} m³ (${pondPct.toFixed(0)}%)` : 'No ponds built', pondPct, pondStatus, firstPond ? firstPond.id : '')}
-      ${drawStorageBox(356, 100, 144, 82, tsfNode ? tsfNode.label : 'TSF Pond', tsfNode ? `${fmt(tsfNode.storage_m3)} m³` : 'No TSF', tsfNode ? `Freeboard ${tsfNode.freeboard_m.toFixed(2)} m` : 'Build TSF', tsfNode ? tsfNode.fill_pct : 0, tsfNode ? tsfNode.status : 'ok', tsfNode ? tsfNode.id : '')}
-      ${drawStorageBox(524, 100, 136, 82, plantNode ? `Plant ${plantNode.target_id}` : 'Processing Plant', plantNode ? plantNode.setpoint_status.replace(/_/g, ' ') : 'none', `Slurry ${rateLbl('slurry')}`, plantNode && plantNode.status === 'ok' ? 100 : 35, plantNode ? plantNode.status : 'ok', plantNode ? plantNode.id : '')}
+      ${drawStorageBox(14, 100, 146, 82, pitNode ? pitNode.label : 'Pit Sump', pitNode ? `${fmt(pitNode.storage_m3)} m³` : 'No pit', pitNode ? `Depth ${pitNode.depth_m.toFixed(2)} m · Dewat ${pitNode.setpoint_status.toUpperCase()}` : 'Build pit', pitNode ? pitNode.fill_pct : 0, pitNode ? pitNode.status : 'ok', pitNode ? pitNode.id : '')}
+      ${drawStorageBox(212, 100, 146, 82, `Water Ponds (${pondNodes.length})`, `${fmt(pondStorage)} m³`, pondNodes.length ? `Cap ${fmt(pondCap)} m³ (${pondPct.toFixed(0)}%)` : 'No ponds built', pondPct, pondStatus, firstPond ? firstPond.id : '')}
+      ${drawStorageBox(410, 100, 146, 82, tsfNode ? tsfNode.label : 'TSF Pond', tsfNode ? `${fmt(tsfNode.storage_m3)} m³` : 'No TSF', tsfNode ? `Freeboard ${tsfNode.freeboard_m.toFixed(2)} m` : 'Build TSF', tsfNode ? tsfNode.fill_pct : 0, tsfNode ? tsfNode.status : 'ok', tsfNode ? tsfNode.id : '')}
+      ${drawStorageBox(608, 100, 138, 82, plantNode ? `Plant ${plantNode.target_id}` : 'Processing Plant', plantNode ? plantNode.setpoint_status.replace(/_/g, ' ') : 'none', `Slurry ${rateLbl('slurry')}`, plantNode && plantNode.status === 'ok' ? 100 : 35, plantNode ? plantNode.status : 'ok', plantNode ? plantNode.id : '')}
 
-      <!-- Internal Transfer Arrows -->
-      <line x1="162" y1="140" x2="180" y2="140" stroke="#38bdf8" stroke-width="${strokeW('dewater')}" marker-end="url(#arr-blue)" />
-      <text x="171" y="131" text-anchor="middle" font-size="8.5" fill="${muted}">Dewat</text>
-      <line x1="332" y1="140" x2="352" y2="140" stroke="#38bdf8" stroke-width="${strokeW('dewater')}" marker-end="url(#arr-blue)" />
-      <line x1="524" y1="126" x2="504" y2="126" stroke="#f59e0b" stroke-width="${strokeW('slurry')}" marker-end="url(#arr-amb)" />
-      <text x="513" y="119" text-anchor="middle" font-size="8" fill="#f59e0b">Slurry</text>
-      <line x1="500" y1="158" x2="520" y2="158" stroke="#10b981" stroke-width="${strokeW('reclaim')}" marker-end="url(#arr-grn)" />
-      <text x="513" y="172" text-anchor="middle" font-size="8" fill="#10b981">Reclaim</text>
+      <!-- Internal Transfer Arrows (generous 52-px channels, crisp centered labels) -->
+      <line x1="162" y1="141" x2="207" y2="141" stroke="${cBlue}" stroke-width="${strokeW('dewater')}" marker-end="url(#arr-blue)" />
+      <text x="186" y="131" text-anchor="middle" font-size="8.5" font-weight="600" fill="${cBlue}">Dewat</text>
+      <text x="186" y="156" text-anchor="middle" font-size="8" fill="${muted}">${shortRate('dewater')}</text>
+
+      <line x1="360" y1="141" x2="405" y2="141" stroke="${cBlue}" stroke-width="${strokeW('dewater')}" marker-end="url(#arr-blue)" />
+      <text x="384" y="131" text-anchor="middle" font-size="8.5" font-weight="600" fill="${muted}">Transfer</text>
+
+      <line x1="606" y1="125" x2="561" y2="125" stroke="${cAmb}" stroke-width="${strokeW('slurry')}" marker-end="url(#arr-amb)" />
+      <text x="582" y="116" text-anchor="middle" font-size="8.5" font-weight="700" fill="${cAmb}">Slurry</text>
+      <line x1="558" y1="160" x2="603" y2="160" stroke="${cGrn}" stroke-width="${strokeW('reclaim')}" marker-end="url(#arr-grn)" />
+      <text x="582" y="175" text-anchor="middle" font-size="8.5" font-weight="700" fill="${cGrn}">Reclaim</text>
 
       <!-- Outflow Arrows -->
-      <line x1="258" y1="182" x2="258" y2="228" stroke="#f59e0b" stroke-width="${strokeW('evap')}" marker-end="url(#arr-amb)" />
-      <line x1="406" y1="182" x2="406" y2="228" stroke="#f59e0b" stroke-width="${strokeW('seepage')}" marker-end="url(#arr-amb)" />
-      <line x1="468" y1="182" x2="468" y2="228" stroke="#f59e0b" stroke-width="${strokeW('entrained')}" marker-end="url(#arr-amb)" />
-      <line x1="92" y1="182" x2="92" y2="228" stroke="#10b981" stroke-width="${strokeW('river')}" marker-end="url(#arr-grn)" />
+      <line x1="87" y1="182" x2="87" y2="225" stroke="${cGrn}" stroke-width="${strokeW('river')}" marker-end="url(#arr-grn)" />
+      <line x1="285" y1="182" x2="285" y2="225" stroke="${cAmb}" stroke-width="${strokeW('evap')}" marker-end="url(#arr-amb)" />
+      <line x1="454" y1="182" x2="454" y2="225" stroke="${cAmb}" stroke-width="${strokeW('seepage')}" marker-end="url(#arr-amb)" />
+      <line x1="512" y1="182" x2="512" y2="225" stroke="${cAmb}" stroke-width="${strokeW('entrained')}" marker-end="url(#arr-amb)" />
 
       <!-- Bottom Outflow Boundary Nodes -->
-      ${drawBoundary(22, 232, 140, 40, tot.zero_discharge ? 'Zero Discharge' : 'River Discharge', `${fmt(linkById.river?.cumulative_m3 ?? 0)} m³ out`, '#10b981')}
-      ${drawBoundary(184, 232, 148, 40, 'Evaporation Loss', `${rateLbl('evap')} · ${fmt(linkById.evap?.cumulative_m3 ?? 0)} m³`, '#f59e0b')}
-      ${drawBoundary(356, 232, 144, 40, 'Seepage + Entrained', `${fmt((linkById.seepage?.cumulative_m3 ?? 0) + (linkById.entrained?.cumulative_m3 ?? 0))} m³`, '#f59e0b')}
-      ${drawBoundary(524, 232, 136, 40, 'Site Storage Total', `${fmt(tot.storage_m3 ?? 0)} m³ stored`, '#38bdf8')}
+      ${drawBoundary(14, 230, 146, 40, tot.zero_discharge ? 'Zero Discharge' : 'River Discharge', `${fmt(linkById.river?.cumulative_m3 ?? 0)} m³ out`, cGrn)}
+      ${drawBoundary(212, 230, 146, 40, 'Evaporation Loss', `${rateLbl('evap')} · ${fmt(linkById.evap?.cumulative_m3 ?? 0)} m³`, cAmb)}
+      ${drawBoundary(410, 230, 146, 40, 'Seepage + Entrained', `${fmt((linkById.seepage?.cumulative_m3 ?? 0) + (linkById.entrained?.cumulative_m3 ?? 0))} m³`, cAmb)}
+      ${drawBoundary(608, 230, 138, 40, 'Site Storage Total', `${fmt(tot.storage_m3 ?? 0)} m³ stored`, cBlue)}
     `;
     svg.querySelectorAll('[data-wb-target]').forEach((el) => {
       el.addEventListener('click', () => {
@@ -5807,30 +5911,35 @@ function renderWaterBalanceDiagram(wn) {
     });
   }
 
-  // 365-Day Seasonal Hydrograph SVG
+  // 365-Day Seasonal Hydrograph SVG (with explicit mm/d axis & live storm surge spike marker)
   const hsvg = $('wb-hydro-svg');
   if (hsvg) {
     const mr = Array.isArray(clim.monthly_rain) && clim.monthly_rain.length === 12 ? clim.monthly_rain : Array(12).fill(2.5);
     const me = Array.isArray(clim.monthly_evap) && clim.monthly_evap.length === 12 ? clim.monthly_evap : Array(12).fill(4.5);
     const yMax = Math.max(10, ...mr, ...me) * 1.15;
-    const x0 = 32, x1 = 664, yTop = 8, yBot = 58;
+    const x0 = 42, x1 = 744, yTop = 10, yBot = 60;
     const px = (i) => x0 + ((i + 0.5) / 12) * (x1 - x0);
     const py = (v) => yBot - (Math.max(0, v) / yMax) * (yBot - yTop);
     const rainPts = mr.map((v, i) => `${px(i).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
     const evapPts = me.map((v, i) => `${px(i).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
     const dayX = x0 + ((Number(clim.day_of_year ?? 0) % 365) / 365) * (x1 - x0);
     const mLbls = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
-    const labelsSvg = mLbls.map((m, i) => `<text x="${px(i).toFixed(1)}" y="72" text-anchor="middle" font-size="9" fill="${muted}">${m}</text>`).join('');
+    const labelsSvg = mLbls.map((m, i) => `<text x="${px(i).toFixed(1)}" y="74" text-anchor="middle" font-size="9.5" fill="${muted}">${m}</text>`).join('');
+    const stormSpike = clim.storm_active
+      ? `<line x1="${dayX.toFixed(1)}" y1="${yTop - 3}" x2="${dayX.toFixed(1)}" y2="${yBot}" stroke="#ef4444" stroke-width="2.6" />
+         <circle cx="${dayX.toFixed(1)}" cy="${yTop + 2}" r="3.5" fill="#ef4444" />
+         <text x="${Math.min(x1 - 120, dayX + 8).toFixed(1)}" y="${yTop + 6}" font-size="9" font-weight="700" fill="#ef4444">⛈ Storm ${Number(clim.eff_rain_mm_day ?? 0).toFixed(0)} mm/d</text>`
+      : `<line x1="${dayX.toFixed(1)}" y1="${yTop - 2}" x2="${dayX.toFixed(1)}" y2="${yBot}" stroke="${cGrn}" stroke-width="2" />`;
     hsvg.innerHTML = `
       <line x1="${x0}" y1="${yBot}" x2="${x1}" y2="${yBot}" stroke="${muted}" stroke-opacity="0.35" />
-      <text x="4" y="16" font-size="8.5" fill="${muted}">${yMax.toFixed(0)}</text>
-      <text x="12" y="${yBot}" font-size="8.5" fill="${muted}">0</text>
-      <polyline fill="none" stroke="#38bdf8" stroke-width="2" points="${rainPts}" />
-      <polyline fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 2" points="${evapPts}" />
-      <line x1="${dayX.toFixed(1)}" y1="${yTop - 2}" x2="${dayX.toFixed(1)}" y2="${yBot}" stroke="#10b981" stroke-width="2" />
+      <text x="4" y="16" font-size="8.5" fill="${muted}">${yMax.toFixed(0)} mm/d</text>
+      <text x="20" y="${yBot}" font-size="8.5" fill="${muted}">0</text>
+      <polyline fill="none" stroke="${cBlue}" stroke-width="2.2" points="${rainPts}" />
+      <polyline fill="none" stroke="${cAmb}" stroke-width="2" stroke-dasharray="4 2" points="${evapPts}" />
+      ${stormSpike}
       ${labelsSvg}
-      <text x="545" y="16" font-size="9" fill="#38bdf8">▬ Rain</text>
-      <text x="595" y="16" font-size="9" fill="#f59e0b">╌ Evap</text>
+      <text x="612" y="16" font-size="9.5" font-weight="600" fill="${cBlue}">▬ Rain</text>
+      <text x="670" y="16" font-size="9.5" font-weight="600" fill="${cAmb}">╌ Evap</text>
     `;
   }
 }
@@ -6920,6 +7029,7 @@ async function poll(force = false) {
         S.cutoffGrade = state.stats.cutoff_grade_gt;
       }
       // Update HUD & clock first so header day counter never stalls on scene-diff work
+      S.lastSimDt = Math.max(0, Number(state.time ?? 0) - Number(S.simTime ?? state.time ?? 0));
       updateHud(state);
       S.simTime = state.time;
       try {
@@ -7562,6 +7672,70 @@ function updateLivingMineDetails(dt) {
 }
 
 let lastFrame = performance.now();
+// Phase 13A: Lightweight 3D storm atmosphere (overcast sky tint + falling rain curtain)
+const _skyDry = new THREE.Color(0xc2d8ea);
+const _fogDry = new THREE.Color(0xc6dbea);
+const _skyStorm = new THREE.Color(0x52657a);
+const _fogStorm = new THREE.Color(0x5d7085);
+let _stormMix = 0;
+let _rainLines = null;
+let _rainDrops = null;
+
+function ensureRainCurtain() {
+  if (_rainLines) return;
+  const count = 220;
+  const pos = new Float32Array(count * 6);
+  const drops = [];
+  for (let i = 0; i < count; i++) {
+    const x = 20 + Math.random() * 440;
+    const z = -(20 + Math.random() * 340);
+    const y = 8 + Math.random() * 140;
+    const spd = 75 + Math.random() * 45;
+    drops.push({ x, y, z, spd });
+    const k = i * 6;
+    pos[k] = x; pos[k + 1] = y; pos[k + 2] = z;
+    pos[k + 3] = x - 1.2; pos[k + 4] = y - 6.5; pos[k + 5] = z;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.LineBasicMaterial({ color: 0xcbe5ff, transparent: true, opacity: 0.42 });
+  _rainLines = new THREE.LineSegments(geo, mat);
+  _rainLines.visible = false;
+  scene.add(_rainLines);
+  _rainDrops = drops;
+}
+
+function updateStormAtmosphere(dt) {
+  const clim = S.lastWaterNetwork?.climate;
+  const stormOn = Boolean(clim?.storm_active || Number(clim?.eff_rain_mm_day ?? 0) > 25);
+  const target = stormOn ? 1.0 : 0.0;
+  if (Math.abs(_stormMix - target) > 0.005) {
+    _stormMix += (target - _stormMix) * Math.min(1, dt * 2.5);
+    scene.background.copy(_skyDry).lerp(_skyStorm, _stormMix);
+    scene.fog.color.copy(_fogDry).lerp(_fogStorm, _stormMix);
+  }
+  if (stormOn) {
+    ensureRainCurtain();
+    _rainLines.visible = true;
+    const arr = _rainLines.geometry.attributes.position.array;
+    for (let i = 0; i < _rainDrops.length; i++) {
+      const d = _rainDrops[i];
+      d.y -= d.spd * dt;
+      if (d.y < -15) {
+        d.y = 125 + Math.random() * 35;
+        d.x = 20 + Math.random() * 440;
+        d.z = -(20 + Math.random() * 340);
+      }
+      const k = i * 6;
+      arr[k] = d.x; arr[k + 1] = d.y; arr[k + 2] = d.z;
+      arr[k + 3] = d.x - 1.4; arr[k + 4] = d.y - 7.0; arr[k + 5] = d.z;
+    }
+    _rainLines.geometry.attributes.position.needsUpdate = true;
+  } else if (_rainLines) {
+    _rainLines.visible = false;
+  }
+}
+
 function animate() {
   const now = performance.now();
   const dt = Math.min((now - lastFrame) / 1000, 0.1);
@@ -7591,6 +7765,7 @@ function animate() {
     }
   }
   if (S.blastEffects.length) updateBlastEffects(dt);
+  updateStormAtmosphere(dt);
   controls.update();
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);

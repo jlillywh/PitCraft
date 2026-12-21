@@ -1432,18 +1432,32 @@ class Dump:
 
         old_cap = self.design_capacity_m3
         anchor = tip_xy if tip_xy is not None else (nx0 + nw * 0.5, ny0 + nl * 0.5)
-        added_ordered = _order_by_distance(self.terrain, added_cells, *anchor)
-        added_base = self.terrain.flat[added_ordered].copy()
-
-        old_len = int(self.order.size)
         self.rect = new_rect
         self.cells = new_all
-        self.order = np.concatenate([self.order, added_ordered])
-        self.base = np.concatenate([self.base, added_base])
+        # Re-order the entire expanded pad contiguously from the entrance/tip so trucks
+        # advance outward seamlessly from the existing crest (zero detached islands/gaps).
+        self.order = self._order_cells(anchor)
+        orig_flat = self.terrain.original.reshape(-1)
+        self.base = orig_flat[self.order].copy()
         self.max_height = self._compute_max_heights(self.order)
         self._design_max_height = self.max_height.copy()
-        # Advance ptr to start filling newly unlocked ground on subsequent truck dumps
-        self.ptr = old_len
+
+        # Position (lift, ptr) at the first contiguous cell with remaining room on the lowest open lift
+        flat = self.terrain.flat
+        found = False
+        for cand_lift in range(0, max(self.lift + 1, self.max_lifts)):
+            for k in range(self.order.size):
+                _, top = self._cell_lift_bounds(k, cand_lift)
+                if top - float(flat[int(self.order[k])]) > EPS:
+                    self.lift = cand_lift
+                    self.ptr = k
+                    found = True
+                    break
+            if found:
+                break
+        if not found:
+            self.ptr = 0
+
         self.extension_count += 1
         self.extension_rects.append([round(v, 2) for v in strip_rect])
 
