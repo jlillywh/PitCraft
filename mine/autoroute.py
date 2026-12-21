@@ -220,8 +220,9 @@ def route_between_portals(
     blocked[sj, si] = False
     blocked[ej, ei] = False
 
-    # Existing road spine bonus (0.38x cost encourages clean shared trunk spines!)
-    road_bonus = _rasterize_roads(gx, gy, step_m, existing_road_segments or [], radius_m=7.5)
+    # Existing road spine bonus (0.38x cost strictly along existing road cells encourages clean T-junctions
+    # instead of parallel roads offset by 5-7 m that overwrite each other's graded benches)
+    road_bonus = _rasterize_roads(gx, gy, step_m, existing_road_segments or [], radius_m=3.2)
 
     # 16-connected A* search
     mg = max(0.03, float(max_grade))
@@ -247,6 +248,14 @@ def route_between_portals(
         cj, ci = divmod(cur, gx)
         cz = float(z_grid[cj, ci])
         cg = float(g_score[cur])
+        prev = int(came_from[cur])
+        if prev != -1:
+            pj, pi = divmod(prev, gx)
+            pdx, pdy = ci - pi, cj - pj
+            plen = math.hypot(pdx, pdy)
+        else:
+            pdx = pdy = 0
+            plen = 0.0
 
         for di, dj, d_cells in _NEIGHBORS_16:
             ni, nj = ci + di, cj + dj
@@ -273,10 +282,19 @@ def route_between_portals(
             if grade <= mg:
                 grade_mult = 1.0 + 3.0 * (grade / mg) ** 2
             else:
+                # C0-continuous above max_grade so gentle 10.5% slopes don't trigger micro-sawtooth hairpins,
+                # while steep slopes (>12-15%) still incur heavy detour penalties.
                 over = (grade - mg) / mg
-                grade_mult = 12.0 + 40.0 * (over * over)
+                grade_mult = 4.0 + 35.0 * over + 60.0 * (over * over)
             spine_mult = 0.38 if road_bonus[nj, ni] else 1.0
-            step_cost = dh * grade_mult * spine_mult
+            turn_cost = 0.0
+            if plen > 0.0:
+                cos_a = (pdx * di + pdy * dj) / (plen * d_cells)
+                if cos_a < 0.85:
+                    # Penalize tight zig-zag / micro-hairpin reversals so haul roads form
+                    # clean, sweeping contours & wide switchbacks (min truck turning radius).
+                    turn_cost = (0.85 - cos_a) * 45.0
+            step_cost = dh * grade_mult * spine_mult + turn_cost
             ng = cg + step_cost
             if ng < float(g_score[nb]):
                 g_score[nb] = ng
@@ -300,9 +318,42 @@ def route_between_portals(
     raw_pts[-1] = (float(end_xy[0]), float(end_xy[1]))
 
     simp = _douglas_peucker(raw_pts, tol=2.2)
+    # Remove micro-hairpins when a direct shortcut stays clear of obstacles and respects max_grade
+    def _seg_clear_and_gentle(pa: tuple[float, float], pb: tuple[float, float], max_g: float) -> bool:
+        seg_l = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+        if seg_l <= EPS:
+            return True
+        n_chk = max(2, int(math.ceil(seg_l / 3.0)))
+        for s in range(1, n_chk):
+            u = s / n_chk
+            px = pa[0] + u * (pb[0] - pa[0])
+            py = pa[1] + u * (pb[1] - pa[1])
+            if any(_point_in_rect(px, py, r, margin=margin_m * 0.5) for r in obstacle_rects):
+                return False
+        n_g = max(1, int(math.ceil(seg_l / 5.0)))
+        for s in range(n_g):
+            u0, u1 = s / n_g, (s + 1) / n_g
+            z0 = terrain.height_at(pa[0] + u0 * (pb[0] - pa[0]), pa[1] + u0 * (pb[1] - pa[1]))
+            z1 = terrain.height_at(pa[0] + u1 * (pb[0] - pa[0]), pa[1] + u1 * (pb[1] - pa[1]))
+            if abs(z1 - z0) / (seg_l / n_g) > max_g:
+                return False
+        return True
+
+    smoothed: list[tuple[float, float]] = [simp[0]]
+    idx_s = 0
+    while idx_s < len(simp) - 1:
+        nxt = idx_s + 1
+        # Look ahead up to 4 vertices to iron out micro-sawtooth kinks
+        for cand in range(min(len(simp) - 1, idx_s + 4), idx_s + 1, -1):
+            if _seg_clear_and_gentle(simp[idx_s], simp[cand], mg * 1.05):
+                nxt = cand
+                break
+        smoothed.append(simp[nxt])
+        idx_s = nxt
+
     # Remove any redundant near-duplicate points
-    cleaned: list[list[float]] = [[round(simp[0][0], 1), round(simp[0][1], 1)]]
-    for px, py in simp[1:]:
+    cleaned: list[list[float]] = [[round(smoothed[0][0], 1), round(smoothed[0][1], 1)]]
+    for px, py in smoothed[1:]:
         if math.hypot(px - cleaned[-1][0], py - cleaned[-1][1]) >= 2.0:
             cleaned.append([round(px, 1), round(py, 1)])
     if len(cleaned) < 2:
@@ -362,8 +413,9 @@ def plan_auto_haul_roads(
         if not pit_portals:
             pit_portals = _rect_portals(pit.rect, offset_m, max_x, max_y)
 
-        # Remember preferred main haul portal on this pit so East waste/ore/PAF share ONE entrance
+        # Remember preferred main haul portal on this pit & trunk vertices already reachable from pid
         primary_pit_portal: tuple[float, float] | None = layout.loading_points.get(pid)
+        trunk_vertices: list[tuple[float, float]] = []
 
         for did in ordered_dids:
             if did not in layout.dumps:
@@ -379,7 +431,9 @@ def plan_auto_haul_roads(
             if not dump_portals:
                 dump_portals = _rect_portals(dump.rect, offset_m, max_x, max_y)
 
-            # Pick best (pit_portal, dump_portal) pair
+            # Pick best (start_point, dump_portal) pair: include direct pit portals AND nearest
+            # reachable trunk vertices (so secondary dumps branch cleanly via T-junctions instead of
+            # duplicating parallel switchbacks!)
             dcx = dump.rect[0] + 0.5 * dump.rect[2]
             dcy = dump.rect[1] + 0.5 * dump.rect[3]
             pcx = pit.rect[0] + 0.5 * pit.rect[2]
@@ -387,7 +441,6 @@ def plan_auto_haul_roads(
 
             cand_pit_pts = list(pit_portals)
             if dump.kind != "topsoil" and primary_pit_portal is not None:
-                # Prefer reusing the primary pit portal if it's on the same side as the dump
                 same_side = (
                     (primary_pit_portal[0] - pcx) * (dcx - pcx)
                     + (primary_pit_portal[1] - pcy) * (dcy - pcy)
@@ -395,16 +448,31 @@ def plan_auto_haul_roads(
                 if same_side:
                     cand_pit_pts = [primary_pit_portal] + [p for p in pit_portals if p != primary_pit_portal]
 
+            cand_starts: list[tuple[float, float]] = list(cand_pit_pts[:2])
+            if trunk_vertices:
+                # Add up to 2 closest trunk vertices (at least 10 m clear of dump) as T-junction candidates
+                near_trunk = sorted(
+                    (
+                        (math.hypot(tx - dcx, ty - dcy), (tx, ty))
+                        for tx, ty in trunk_vertices
+                        if not any(_point_in_rect(tx, ty, r, margin=1.0) for r in obstacles)
+                    ),
+                    key=lambda item: item[0],
+                )
+                for _, tv in near_trunk[:2]:
+                    if all(math.hypot(tv[0] - s[0], tv[1] - s[1]) > 5.0 for s in cand_starts):
+                        cand_starts.append(tv)
+
             pairs = [
                 (math.hypot(sp[0] - ep[0], sp[1] - ep[1]), sp, ep)
-                for sp in cand_pit_pts[:2]
+                for sp in cand_starts
                 for ep in dump_portals
             ]
             pairs.sort(key=lambda item: item[0])
 
             best_pts: list[list[float]] | None = None
             best_prof: dict | None = None
-            for _, sp, ep in pairs[:4]:
+            for _, sp, ep in pairs[:5]:
                 pts = route_between_portals(
                     terrain, sp, ep, obstacles, existing_segs, max_grade=max_grade,
                 )
@@ -423,11 +491,10 @@ def plan_auto_haul_roads(
             if best_pts is None or best_prof is None:
                 continue
 
-            # Trim shared prefix if the new route overlaps an already-planned road closely?
-            # RoadNetwork.add_road automatically snaps & splits T-junctions within snap_m,
-            # so adding the segments to existing_segs lets subsequent destinations merge onto this spine!
             for a, b in zip(best_pts[:-1], best_pts[1:]):
                 existing_segs.append(((a[0], a[1]), (b[0], b[1])))
+            for pt in best_pts:
+                trunk_vertices.append((float(pt[0]), float(pt[1])))
             if dump.kind != "topsoil" and primary_pit_portal is None:
                 primary_pit_portal = (best_pts[0][0], best_pts[0][1])
 

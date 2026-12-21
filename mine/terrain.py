@@ -162,21 +162,26 @@ class Terrain:
         width_m: float = 12.0,
         skirt_m: float = 4.0,
         exclude_rects: list[tuple[float, float, float, float]] | None = None,
+        max_grade: float = 0.10,
+        exclude_segments: list[tuple[tuple[float, float], tuple[float, float]]] | None = None,
     ) -> dict:
-        """Bench a level cross-slope haul road corridor along a polyline on sloped terrain.
+        """Bench a level cross-slope, max-grade-clamped haul road corridor on sloped terrain.
 
-        No-op on flat terrain (cross-slope relief <= 0.15 m). Preserves existing facility footprints.
+        Enforces longitudinal design grade ``<= max_grade`` (when geometrically feasible between
+        pinned endpoints) using a symmetric convex Lipschitz forward/backward projection so
+        localized pad-skirt jumps or hillside knolls are graded into smooth engineered ramps.
+        No-op on flat terrain (relief <= 0.15 m). Preserves existing facility footprints.
         """
         if len(points) < 2:
             return {"graded": False, "cut_m3": 0.0, "fill_m3": 0.0, "earthworks_m3": 0.0}
 
-        # Densify polyline every 2.0 m along centerline
+        # Densify polyline every 1.0 m (matching terrain cell resolution) along centerline
         samples: list[tuple[float, float]] = []
         for a, b in zip(points[:-1], points[1:]):
             ax, ay = float(a[0]), float(a[1])
             bx, by = float(b[0]), float(b[1])
             seg_len = math.hypot(bx - ax, by - ay)
-            n_sub = max(1, int(math.ceil(seg_len / 2.0)))
+            n_sub = max(1, int(math.ceil(seg_len / 1.0)))
             for s in range(n_sub):
                 u = s / n_sub
                 samples.append((ax + u * (bx - ax), ay + u * (by - ay)))
@@ -191,10 +196,48 @@ class Terrain:
                 hi = min(z_raw.size, k + 3)
                 z_cl[k] = float(z_raw[lo:hi].mean())
 
+        # Symmetric forward/backward Lipschitz longitudinal grade projection (pins both endpoints)
+        if z_cl.size >= 2 and float(max_grade) > 0.0:
+            ds = np.array(
+                [
+                    math.hypot(samples[k + 1][0] - samples[k][0], samples[k + 1][1] - samples[k][1])
+                    for k in range(len(samples) - 1)
+                ],
+                dtype=np.float64,
+            )
+            tot_len = float(ds.sum())
+            if tot_len > EPS:
+                min_feasible = abs(float(z_raw[-1] - z_raw[0])) / tot_len
+                eff_g = max(float(max_grade) * 0.85, min_feasible + 1e-4)
+
+                def _clamp_fwd(arr: np.ndarray) -> np.ndarray:
+                    out = arr.copy()
+                    out[0] = z_raw[0]
+                    for k in range(1, out.size):
+                        step_lim = eff_g * float(ds[k - 1])
+                        out[k] = min(max(out[k], out[k - 1] - step_lim), out[k - 1] + step_lim)
+                    return out
+
+                def _clamp_bwd(arr: np.ndarray) -> np.ndarray:
+                    out = arr.copy()
+                    out[-1] = z_raw[-1]
+                    for k in range(out.size - 2, -1, -1):
+                        step_lim = eff_g * float(ds[k])
+                        out[k] = min(max(out[k], out[k + 1] - step_lim), out[k + 1] + step_lim)
+                    return out
+
+                # Forward-then-backward and backward-then-forward both satisfy |dz/ds| <= eff_g and pin ends;
+                # their midpoint is strictly convex-feasible, cut/fill balanced, and reversal-symmetric.
+                u_fb = _clamp_bwd(_clamp_fwd(z_cl))
+                u_bf = _clamp_fwd(_clamp_bwd(z_cl))
+                z_cl = 0.5 * (u_fb + u_bf)
+
         half_w = max(2.0, float(width_m) * 0.5)
         sk = max(1.0, float(skirt_m))
         reach = half_w + sk
         excl = exclude_rects or []
+        excl_segs = exclude_segments or []
+        excl_seg_r2 = (half_w * 0.95) ** 2
         flat = self.flat
         orig_flat = self.original.reshape(-1)
         area = self.cell_area
@@ -215,6 +258,9 @@ class Terrain:
 
         sx_arr = np.array(xs, dtype=np.float64)
         sy_arr = np.array(ys, dtype=np.float64)
+        n_samp = len(samples)
+        t0x, t0y = samples[1][0] - samples[0][0], samples[1][1] - samples[0][1]
+        t1x, t1y = samples[-1][0] - samples[-2][0], samples[-1][1] - samples[-2][1]
         j, i = np.divmod(cand, self.nx)
         cx = (i + 0.5) * self.cell
         cy = (j + 0.5) * self.cell
@@ -223,20 +269,55 @@ class Terrain:
         fill_m3 = 0.0
         graded_any = False
         for idx, px_c, py_c in zip(cand, cx, cy):
-            # Exclude existing pits, dumps, plants, TSFs, ponds
+            # Exclude existing pits, dumps, plants, TSFs, ponds & already-graded parent road benches
             skip = False
             for rx, ry, rw, rl in excl:
                 if rx <= px_c <= rx + rw and ry <= py_c <= ry + rl:
                     skip = True
                     break
+            if not skip and excl_segs:
+                for (ax_s, ay_s), (bx_s, by_s) in excl_segs:
+                    vx_s, vy_s = bx_s - ax_s, by_s - ay_s
+                    l2_s = vx_s * vx_s + vy_s * vy_s
+                    if l2_s <= EPS:
+                        d2_s = (px_c - ax_s) ** 2 + (py_c - ay_s) ** 2
+                    else:
+                        t_s = max(0.0, min(1.0, ((px_c - ax_s) * vx_s + (py_c - ay_s) * vy_s) / l2_s))
+                        d2_s = (px_c - (ax_s + t_s * vx_s)) ** 2 + (py_c - (ay_s + t_s * vy_s)) ** 2
+                    if d2_s <= excl_seg_r2:
+                        skip = True
+                        break
             if skip:
                 continue
             d2 = (sx_arr - px_c) ** 2 + (sy_arr - py_c) ** 2
             k_near = int(np.argmin(d2))
+            # Avoid stamping flat circular end-caps past road endpoints (keeps T-junctions flush!)
+            if k_near <= 4 and ((px_c - samples[0][0]) * t0x + (py_c - samples[0][1]) * t0y) < 0.0:
+                continue
+            if k_near >= n_samp - 5 and ((px_c - samples[-1][0]) * t1x + (py_c - samples[-1][1]) * t1y) > 0.0:
+                continue
             dist = math.sqrt(float(d2[k_near]))
             if dist >= reach:
                 continue
+            # Linearly interpolate centerline elevation between adjacent samples for exact
+            # reversal symmetry and smooth sub-cell longitudinal grading (zero 1 m staircase).
             target_z = float(z_cl[k_near])
+            best_seg_d2 = float(d2[k_near])
+            for ka, kb in ((k_near - 1, k_near), (k_near, k_near + 1)):
+                if 0 <= ka and kb < n_samp:
+                    ax_c, ay_c = samples[ka]
+                    bx_c, by_c = samples[kb]
+                    vx_c, vy_c = bx_c - ax_c, by_c - ay_c
+                    l2_c = vx_c * vx_c + vy_c * vy_c
+                    if l2_c > EPS:
+                        u_c = max(0.0, min(1.0, ((px_c - ax_c) * vx_c + (py_c - ay_c) * vy_c) / l2_c))
+                        sd2 = (px_c - (ax_c + u_c * vx_c)) ** 2 + (py_c - (ay_c + u_c * vy_c)) ** 2
+                        if sd2 <= best_seg_d2 + 1e-12:
+                            best_seg_d2 = sd2
+                            target_z = float(z_cl[ka] * (1.0 - u_c) + z_cl[kb] * u_c)
+            dist = math.sqrt(best_seg_d2)
+            if dist >= reach:
+                continue
             i_idx = int(idx)
             z_old = float(flat[i_idx])
             if dist <= half_w:

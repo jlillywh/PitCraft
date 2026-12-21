@@ -20,6 +20,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V12** | Subsurface 3D Resource Estimation, Ore-Domain Metallurgy & Drill-Infill Robustness: k-NN IDW convergence, JORC classes, cutoff monotonicity, domain penalties & Au-Cu dual conservation | `tests/verify/test_v12_subsurface_metallurgy_robustness.py` | ✅ PASS (9/9) |
 | **V13** | Save/Load Round-Trip, Day-1 Restart & 30-Day Campaign Replay Integrity: lossless mid-run/mid-expansion save-load, Iron dilution penalty, Day-1 rewind fidelity & 30-day multi-system stability | `tests/verify/test_v13_save_restart_replay_integrity.py` | ✅ PASS (4/4) |
 | **V14** | Pit Shell Optimizer, Blueprint Mentor Rules & API/Tool Contracts: route cost/recovery fix, sloped-wall hand calc, RF/Lane NPV curve, all 6 Mentor rules & executable fixes | `tests/verify/test_v14_optimizer_mentor_contracts.py` | ✅ PASS (7/7) |
+| **V15** | Real DEM Terrain, 3D Auto-Router, Pad/Road Earthworks & Repose Dump Geometry: C⁰ turn-penalized T-junction auto-router, symmetric Lipschitz <=10% road grading, pad cut/fill balance & 37° dump conservation | `tests/verify/test_v15_dem_autoroute_earthworks_robustness.py` | ✅ PASS (7/7) |
 
 ---
 
@@ -212,3 +213,21 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Tool registry & `/api/tool` unknown-tool HTTP 400 contract | `TOOL_SPECS` vs `TOOLS` + Django test client | 100% callable specs; clean HTTP 400 with restart hint on unknown tool | Exact match | `0` | ✅ PASS |
 
 - **Real optimizer bug caught & fixed during V14 (`mine/optimize.py`):** `_economic_params()` previously looked up `rspec.get("unit_cost_usd_t", ...)` instead of `PROCESSING_ROUTES`' actual key `"cost_usd_t"`, and always used `[plant].recovery = 0.92` from `pitcraft.toml` even on non-CIL routes — causing Iron (`$6/t`) and Heap Leach (`$7/t`) pit shells and Lane cutoff curves to be overcharged at `$18/t` (3× too high!). Fixed to read `rspec["cost_usd_t"]` and route-specific `default_recovery` (`25/25` V14 + Mentor + tools + owner tests green).
+
+---
+
+## Stage V15 — Real DEM Terrain, 3D Auto-Router, Pad/Road Earthworks & Repose Dump Geometry (`tests/verify/test_v15_dem_autoroute_earthworks_robustness.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| DEM `.asc`/`.npy`/`.npz` loaders, N→S flip, nodata fill & bilinear bounds | Synthetic `3×3` `.asc` w/ `-9999` + `.npy`/`.npz` | Exact SW/NE corners, median nodata fill (`120.0`), zero NaN, bounded `[min, max]` | Exact match | `< 1e-6 m` | ✅ PASS |
+| Pad grading (`grade_pad`) exact mean elevation, balanced cut/fill & neighbor protection | Linear `12%` ramp (`100 + 0.12x`) + excluded rect | `pad_z = 109.6 m`, `volume_change = 0.0 m³`, cut/fill == cell deltas, neighbor untouched | Exact match | `< 0.2 m³` | ✅ PASS |
+| Road corridor grading (`grade_road_corridor`) longitudinal `<=10%` clamp, symmetry & T-junction protection | `+10 m` Gaussian knoll (`>20%` flanks) fwd vs rev + branch | Post-grade `<= 10.0%`, fwd/rev identical (`< 0.5 m³`, `< 0.01 m`), parent trunk untouched | Exact match | `< 0.5 m³` | ✅ PASS |
+| Valley DEM (`sample_valley.asc`) auto-router + trunk-and-branch T-junctions + Mentor check + 8 h haulage | Pit, Waste Dump, Stockpile, Topsoil, blocking Pond | Zero obstacle clipping, `max_route_grade_pct <= 10.0%` (`8.49%`), zero Mentor grade warnings, closed mass/volume/water | `8.49%`, `0` Mentor warnings, `0.0` errors | `< 1e-5 t` / `< 1e-4 m³` | ✅ PASS |
+| Steep `25 m` cliff detour smooth pass | Synthetic vertical cliff w/ north ramp pass | Detours cleanly via north pass (`max_y > 310`), `<= 20` pts, post-grade `<= 10.0%` (`9.2%`) | `7` pts, `9.2%` | `0` | ✅ PASS |
+| Multi-lift `37°` repose dump + apex guardrail + lateral/lift expansion + reclaim on DEM | `70×60 m` pad on `sample_valley.asc` | Rejects 4th lift above `22.6 m` apex; north `+20 m` expansion unlocks 4th lift with zero teleporting; exact `volume_change == placed_loose_m3` | Exact conservation across place/expand/reclaim | `< 1e-2 m³` | ✅ PASS |
+| `RoadNetwork` T-junction splitting & Dijkstra symmetry | Trunk + mid-segment snap + diagonal | Exact `220.0 m` shortest path, `dist(a,b) == dist(b,a)` | Exact match | `< 1e-9 m` | ✅ PASS |
+
+- **Real civil/terrain engineering bugs caught & fixed during V15 (`mine/autoroute.py`, `mine/terrain.py`, `mine/tools.py`):**
+  1. `mine/autoroute.py`: A* previously had a 3× step discontinuity at `grade == max_grade` (`4.0 → 12.0`) and zero heading-change penalty, creating un-drivable 10 m accordion sawtooth zigzags and duplicating parallel switchbacks on `sample_valley.asc` (`max_route_grade_pct = 20.89%`, triggering Blueprint Mentor warnings immediately after using Mentor's own "Auto-Route Smoother Roads" fix!). Replaced with a C⁰-continuous grade penalty, switchback turn penalty, obstacle-safe micro-hairpin smoothing, and true trunk-and-branch T-junction routing (saving >300 m of redundant road).
+  2. `mine/terrain.py` & `mine/tools.py`: `grade_road_corridor()` previously used only a 5-point moving average without enforcing longitudinal `max_grade`, used nearest-sample quantization (causing 49 m³ reversal asymmetry), and stamped circular end-caps over parent trunk roads at T-junctions. Added symmetric convex forward/backward Lipschitz `<= max_grade` projection, sub-segment linear elevation interpolation (exact `< 0.5 m³` reversal symmetry), end-cap half-plane clipping, and `exclude_segments` protection for already-graded parent roads — dropping Valley DEM auto-routed `max_route_grade_pct` from **`20.89% → 8.49%`** with zero Blueprint Mentor warnings (`44/44` V15 + DEM + autoroute + roads + terrain + mentor + owner tests green).

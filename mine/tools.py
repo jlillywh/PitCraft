@@ -1231,9 +1231,34 @@ def _apply_pad_grading(world: World, rect: tuple[float, float, float, float]) ->
 
 
 def _apply_road_grading(world: World, points: list[list[float]]) -> tuple[dict, str]:
-    corridor_w = float(world.cfg.get("roads", {}).get("corridor_width_m", 12.0))
+    roads_cfg = world.cfg.get("roads", {})
+    corridor_w = float(roads_cfg.get("corridor_width_m", 12.0))
+    max_g = float(roads_cfg.get("max_grade", 0.10))
     excl = _existing_facility_rects(world)
-    g = world.sim.terrain.grade_road_corridor(points, width_m=corridor_w, skirt_m=4.0, exclude_rects=excl)
+    # Protect already-graded parent roads (excluding the just-added polyline itself)
+    excl_segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    new_segs: set[tuple[tuple[float, float], tuple[float, float]]] = set()
+    for a, b in zip(points[:-1], points[1:]):
+        pa = (round(float(a[0]), 1), round(float(a[1]), 1))
+        pb = (round(float(b[0]), 1), round(float(b[1]), 1))
+        new_segs.add((pa, pb))
+        new_segs.add((pb, pa))
+    rn = world.layout.roads
+    for nids in rn.roads.values():
+        for u, v in zip(nids[:-1], nids[1:]):
+            if u in rn.nodes and v in rn.nodes:
+                pa, pb = rn.nodes[u], rn.nodes[v]
+                key = ((round(pa[0], 1), round(pa[1], 1)), (round(pb[0], 1), round(pb[1], 1)))
+                if key not in new_segs:
+                    excl_segs.append((pa, pb))
+    g = world.sim.terrain.grade_road_corridor(
+        points,
+        width_m=corridor_w,
+        skirt_m=4.0,
+        exclude_rects=excl,
+        max_grade=max_g,
+        exclude_segments=excl_segs,
+    )
     if not g.get("graded"):
         return g, ""
     rate = float(world.cfg.get("economics", {}).get("earthworks_capex_usd_m3", 4.50))
