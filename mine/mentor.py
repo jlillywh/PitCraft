@@ -1,0 +1,244 @@
+"""Phase 17: Friendly AI Blueprint Mentor & Deterministic Engineering Rule Reviewer.
+
+Deterministic rule checks establish the exact engineering facts (zero hallucinated numbers),
+then frame each finding in friendly, plain-language student explanations ("WHY") paired with
+a one-tap Blueprint fix action that runs through PitCraft's existing tools.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+
+from .geotech import evaluate_pit_stability
+from .route import Route
+
+
+def _rect_ore_tonnes(block_model, density: float, cutoff: float, rect: tuple[float, float, float, float]) -> float:
+    """Compute payable ore tonnes in the shallow 0-30 m horizon directly beneath ``rect``."""
+    x0, y0, w, l = rect
+    bxy = block_model.block_xy
+    bz = block_model.block_z
+    ix0 = max(0, int(math.floor(x0 / bxy)))
+    iy0 = max(0, int(math.floor(y0 / bxy)))
+    ix1 = min(block_model.nx, int(math.ceil((x0 + w) / bxy)))
+    iy1 = min(block_model.ny, int(math.ceil((y0 + l) / bxy)))
+    nz = min(block_model.nz, max(1, int(round(30.0 / bz))))
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    sub = block_model.grades_gt[:nz, iy0:iy1, ix0:ix1]
+    n_ore = int(np.sum(sub >= cutoff))
+    return float(n_ore) * (bxy * bxy * bz * density)
+
+
+def _find_free_pond_rect(world, width: float = 55.0, length: float = 48.0) -> tuple[float, float]:
+    """Find a clean non-overlapping coordinate for a suggested storm/evaporation pond."""
+    t = world.sim.terrain
+    layout = world.layout
+    occupied: list[tuple[float, float, float, float]] = []
+    for p in layout.pits.values():
+        occupied.append(p.rect)
+    for d in layout.dumps.values():
+        occupied.append(d.rect)
+    for pl in layout.plants.values():
+        occupied.append(pl.rect)
+    for tsf in layout.tsfs.values():
+        occupied.append(tsf.rect)
+    for wp in layout.water_ponds.values():
+        occupied.append(wp.rect)
+
+    map_w = t.nx * t.cell
+    map_h = t.ny * t.cell
+
+    def _free(cx: float, cy: float) -> bool:
+        if cx < 15.0 or cy < 15.0 or cx + width > map_w - 15.0 or cy + length > map_h - 15.0:
+            return False
+        for ox, oy, ow, ol in occupied:
+            if not (cx + width + 6.0 <= ox or ox + ow + 6.0 <= cx or cy + length + 6.0 <= oy or oy + ol + 6.0 <= cy):
+                return False
+        return True
+
+    for cy in (30.0, 95.0, 290.0, 320.0):
+        for cx in (35.0, 110.0, 215.0, 310.0, 405.0):
+            if _free(cx, cy):
+                return cx, cy
+    return 35.0, 35.0
+
+
+def review_mine_blueprint(world) -> dict[str, Any]:
+    """Run deterministic engineering rule checks on the current mine/blueprint and return friendly fixes."""
+    with world.lock:
+        sim = world.sim
+        layout = world.layout
+        bm = sim.block_model
+        cfg = world.cfg
+        cutoff = float(sim.cutoff_grade_gt)
+        density = float(sim.density)
+        findings: list[dict[str, Any]] = []
+
+        # ── Rule 1: Non-pit facility sitting on top of economic orebody ──
+        for did, d in sorted(layout.dumps.items()):
+            if d.kind == "ore":
+                continue
+            sterilized_t = _rect_ore_tonnes(bm, density, cutoff, d.rect)
+            if sterilized_t >= 20_000.0:
+                kind_lbl = "Topsoil Pile" if d.kind == "topsoil" else ("PAF Dump" if d.waste_class == "paf" else "Waste Dump")
+                findings.append({
+                    "id": f"dump_on_ore_{did}",
+                    "severity": "warn",
+                    "rule": "ore_sterilization",
+                    "title": f"{kind_lbl} {did} sits over {sterilized_t/1e3:.0f} kt of payable ore",
+                    "fact": f"Block model shows {sterilized_t:,.0f} t >= {cutoff:.2f} {bm.unit} in the top 30 m beneath {kind_lbl} {did}.",
+                    "why": (
+                        f"Dumping waste or topsoil on top of mineralized ground buries your future ore! "
+                        f"In real mines, you would have to re-handle all that waste twice to mine underneath it."
+                    ),
+                    "fix_label": "Show Optimal Pit Shell",
+                    "fix_action": {"tool": "optimize_pit_and_cutoff", "args": {"max_depth_m": 35.0, "apply_cutoff": False}},
+                })
+
+        # ── Rule 2: TSF capacity vs 1-year tailings tonnage for slurry plants ──
+        slurry_tpd = sum(
+            pl.throughput_tpd for pl in layout.plants.values()
+            if pl.route in ("cil", "flotation", "beneficiation")
+        )
+        if slurry_tpd > 0.0:
+            annual_tailings_t = slurry_tpd * 365.0
+            tsf_dry_dens = float(cfg.get("tailings", {}).get("dry_density_t_m3", 1.40))
+            need_m3 = annual_tailings_t / max(0.5, tsf_dry_dens)
+            tot_tsf_m3 = sum(
+                max(0.0, tsf.rect[2] * tsf.rect[3] * max(0.0, tsf.dam_height_m - tsf.min_freeboard_m))
+                for tsf in layout.tsfs.values()
+            )
+            if not layout.tsfs:
+                findings.append({
+                    "id": "tsf_missing",
+                    "severity": "crit",
+                    "rule": "tsf_sizing",
+                    "title": "Slurry plant has no Tailings Storage Facility (TSF)",
+                    "fact": f"Your plant generates {slurry_tpd:,.0f} t/d of wet tailings slurry with 0 m³ of TSF storage.",
+                    "why": "Without a lined TSF dam and slurry pipeline, wet mill tailings cannot be safely stored and the plant will halt.",
+                    "fix_label": "Draft Starter TSF",
+                    "fix_action": {"tool": "propose_tsf", "args": {"x": 45.0, "y": 265.0, "width": 115.0, "length": 95.0, "dam_height_m": 15.0}},
+                })
+            elif tot_tsf_m3 < need_m3 * 0.25:  # Less than 3 months (90 days) starter capacity
+                first_tid = min(layout.tsfs)
+                days_cap = (tot_tsf_m3 / max(1.0, need_m3)) * 365.0
+                findings.append({
+                    "id": f"tsf_undersized_{first_tid}",
+                    "severity": "warn",
+                    "rule": "tsf_sizing",
+                    "title": f"TSF {first_tid} holds only ~{days_cap:.0f} days of mill tailings",
+                    "fact": f"Active TSF capacity is {tot_tsf_m3:,.0f} m³ vs {need_m3/4:,.0f} m³ needed for a 90-day starter buffer.",
+                    "why": "When tailings fill up to the 2.0 m safety freeboard, PitCraft automatically throttles and halts your mill to prevent dam overtopping!",
+                    "fix_label": f"Draft +3 m Raise on TSF {first_tid}",
+                    "fix_action": {
+                        "tool": "draft_blueprint_expansion",
+                        "args": {"kind": "tsf_raise", "target_id": first_tid, "raise_m": 3.0, "approve_now": True},
+                    },
+                })
+
+        # ── Rule 3: Steep haul road grade > 10% ──
+        gm = sim.route_grade_metrics()
+        max_g = float(gm.get("max_route_grade_pct", 0.0))
+        if max_g > sim.max_recommended_grade_pct + 0.2:
+            findings.append({
+                "id": "steep_haul_road",
+                "severity": "warn",
+                "rule": "haul_road_grade",
+                "title": f"Haul road grade reaches {max_g:.1f}% (above 10% limit)",
+                "fact": f"Max surface haul grade is {max_g:.1f}%, adding +{gm.get('haul_grade_penalty_pct', 0.0):.0f}% rimpull travel time penalty.",
+                "why": "Real 90-tonne haul trucks slow to half speed climbing grades steeper than 10% and burn much more diesel + CO₂e!",
+                "fix_label": "Auto-Route Smoother Roads",
+                "fix_action": {"tool": "propose_auto_roads", "args": {}},
+            })
+
+        # ── Rule 4: 1-in-100-yr Storm Pond Storage Check (120 mm / 24 h) ──
+        disturbed_m2 = sum(p.rect[2] * p.rect[3] for p in layout.pits.values()) + sum(
+            d.rect[2] * d.rect[3] for d in layout.dumps.values()
+        )
+        if disturbed_m2 > 0.0:
+            storm_runoff_m3 = disturbed_m2 * 0.120 * 0.45  # 120 mm storm * 0.45 runoff coeff
+            pond_cap_m3 = sum(
+                max(0.0, wp.max_volume_m3 - wp.volume_m3) for wp in layout.water_ponds.values()
+            )
+            if pond_cap_m3 < storm_runoff_m3 * 0.80:
+                px, py = _find_free_pond_rect(world, 55.0, 48.0)
+                findings.append({
+                    "id": "storm_pond_undersized",
+                    "severity": "warn",
+                    "rule": "storm_hydrology",
+                    "title": f"Ponds hold {pond_cap_m3:,.0f} m³ vs {storm_runoff_m3:,.0f} m³ 100-yr storm runoff",
+                    "fact": f"A 1-in-100-yr storm (120 mm / 24 h) over {disturbed_m2:,.0f} m² generates ~{storm_runoff_m3:,.0f} m³ of runoff.",
+                    "why": "Without enough lined Contact/Evap Pond storage, storm runoff backs up into your open pit sump and halts excavators!",
+                    "fix_label": "Propose Contact Storm Pond",
+                    "fix_action": {
+                        "tool": "propose_water_pond",
+                        "args": {"x": px, "y": py, "width": 55.0, "length": 48.0, "kind": "contact_pond", "depth_m": 4.5},
+                    },
+                })
+
+        # ── Rule 5: Pit Wall Stability & Topsoil Salvage Check ──
+        for pid, pit in sorted(layout.pits.items()):
+            pd_cfg = cfg.get("pit_design", {})
+            gt = evaluate_pit_stability(
+                depth_m=pit.depth, bench_height_m=pit.bench_height,
+                batter_angle_deg=pit.batter_angle_deg, berm_width_m=pit.berm_width_m,
+                density_t_m3=density,
+                overburden_depth_m=bm.overburden_depth_m,
+                oxide_depth_m=bm.oxide_depth_m,
+                transition_depth_m=bm.transition_depth_m,
+                dewatering_on=sim.dewatering_on,
+                pit_water_m3=getattr(sim.water, "pit_water_m3", 0.0),
+                pit_area_m2=float(pit.rect[2] * pit.rect[3]),
+                min_safe_fos=float(pd_cfg.get("min_safe_fos", 1.30)),
+                critical_fos=float(pd_cfg.get("critical_fos", 1.10)),
+            )
+            if float(gt["wall_fos"]) < 1.30:
+                findings.append({
+                    "id": f"pit_fos_low_{pid}",
+                    "severity": "crit",
+                    "rule": "geotech_fos",
+                    "title": f"Pit {pid} wall Factor of Safety is {gt['wall_fos']:.2f} (< 1.30 safe limit)",
+                    "fact": f"Current batter {pit.batter_angle_deg:.0f}° / berm {pit.berm_width_m:.1f} m yields FoS {gt['wall_fos']:.2f}.",
+                    "why": "Steep pit walls can fail when groundwater builds up! Flattening the batter angle or widening catch berms keeps workers safe.",
+                    "fix_label": f"Flatten Pit {pid} Wall (62° / 5 m berm)",
+                    "fix_action": {
+                        "tool": "draft_blueprint_expansion",
+                        "args": {
+                            "kind": "pit_redesign", "target_id": pid,
+                            "depth_m": pit.depth, "batter_angle_deg": 62.0, "berm_width_m": 5.0, "approve_now": True,
+                        },
+                    },
+                })
+
+        if layout.pits and not any(d.kind == "topsoil" for d in layout.dumps.values()):
+            findings.append({
+                "id": "missing_topsoil_pile",
+                "severity": "info",
+                "rule": "closure_rehab",
+                "title": "No Topsoil Stockpile planned for reclamation",
+                "fact": "You have a pit footprint without a dedicated Topsoil Pile.",
+                "why": "Saving organic topsoil before digging lets you revegetate waste dumps later and slash your environmental closure bond!",
+                "fix_label": "Propose Topsoil Stockpile",
+                "fix_action": {"tool": "propose_topsoil_stockpile", "args": {"x": 50.0, "y": 155.0, "width": 65.0, "length": 55.0, "lift_height": 5.0}},
+            })
+
+        # Score & friendly mentor summary
+        deductions = sum(25 if f["severity"] == "crit" else (12 if f["severity"] == "warn" else 5) for f in findings)
+        score = max(10, 100 - deductions)
+        grade = "A+" if score == 100 else ("A" if score >= 88 else ("B" if score >= 74 else "C"))
+        if not findings:
+            summary = "Blueprint Mentor Review: Grade A+ (100/100) — All deterministic checks passed (orebody clear, TSF & storm ponds sized, road grades <= 10%, walls safe)!"
+        else:
+            summary = f"Blueprint Mentor Review: Grade {grade} ({score}/100) — {len(findings)} engineering tip(s) found with one-tap fixes."
+
+    return {
+        "ok": True,
+        "score": score,
+        "grade": grade,
+        "findings": findings,
+        "summary": summary,
+        "message": summary,
+    }

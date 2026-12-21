@@ -291,7 +291,7 @@ def test_gemini_schema_conversion_converts_all_tools_and_strips_additional_prope
             "confirm_build", "cancel_build", "start", "pause", "status",
             "describe_mine", "exploration_summary", "economics_summary", "water_balance_summary",
             "closure_economics_summary", "blueprint_summary", "list_campaign_missions",
-            "evaluate_campaign_mission", "restart_simulation", "reset_mine",
+            "evaluate_campaign_mission", "review_blueprint", "restart_simulation", "reset_mine",
         }:
             assert decl.parameters is None
         else:

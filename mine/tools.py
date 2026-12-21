@@ -4039,6 +4039,12 @@ def set_geology_seed(
     }
 
 
+def review_blueprint(world: World) -> dict:
+    """Phase 17: Friendly AI Blueprint Mentor deterministic engineering review with student WHY & one-tap fixes."""
+    from .mentor import review_mine_blueprint
+    return review_mine_blueprint(world)
+
+
 def set_dispatch_mode(world: World, mode: str) -> dict:
     """Phase 16b: Switch truck dispatch between 'fixed' assignment and 'queue_aware' dynamic dispatch."""
     m = str(mode or "").strip().lower()
@@ -4312,6 +4318,7 @@ TOOLS: dict[str, Callable] = {
     "set_powder_factor": set_powder_factor,
     "optimize_pit_and_cutoff": optimize_pit_and_cutoff,
     "set_dispatch_mode": set_dispatch_mode,
+    "review_blueprint": review_blueprint,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -5415,6 +5422,15 @@ TOOL_SPECS: list[dict] = [
             },
             "required": ["mode"],
         },
+    },
+    {
+        "name": "review_blueprint",
+        "description": (
+            "Run the Friendly AI Blueprint Mentor deterministic engineering checks (ore sterilization, "
+            "TSF sizing, haul road grade > 10%, 100-yr storm pond capacity, pit wall FoS, topsoil salvage) "
+            "and return plain-English WHY explanations plus one-tap fix actions."
+        ),
+        "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
         "name": "engineering_tutor",

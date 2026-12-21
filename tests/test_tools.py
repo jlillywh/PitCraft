@@ -358,6 +358,7 @@ def test_tool_specs_match_callable_tools():
         "set_powder_factor",
         "optimize_pit_and_cutoff",
         "set_dispatch_mode",
+        "review_blueprint",
         "engineering_tutor",
         "message_developer",
     }
