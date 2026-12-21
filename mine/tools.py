@@ -1303,7 +1303,105 @@ def propose_auto_roads(
     }
 
 
+def _register_confirmed_in_blueprint(world: World, prop: dict, res: dict) -> dict:
+    """Register a facility confirmed during 2D Blueprint Mode as 'planned' (zero upfront CAPEX)."""
+    bp = world.sim.blueprint
+    kind = str(prop.get("type", res.get("type", ""))).lower()
+    capex = float(res.get("capex_usd", 0.0) or 0.0)
+    layout = world.layout
+
+    if kind == "auto_roads":
+        ids = res.get("ids") or []
+        roads_spec = prop.get("roads") or []
+        tot_len = max(1.0, float(res.get("total_length_m", 1.0)))
+        tids = []
+        for idx, rid in enumerate(ids):
+            pts = roads_spec[idx]["points"] if idx < len(roads_spec) else []
+            rlen = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+            rcap = capex * (rlen / tot_len) if rlen > 0 else capex / max(1, len(ids))
+            t = bp.add_task(
+                "road",
+                f"Haul Road {rid} ({rlen:.0f} m)",
+                target_id=int(rid),
+                geometry={"points": pts},
+                capex_usd=rcap,
+                length_m=rlen,
+            )
+            tids.append(t.id)
+        world.sim.record_cashflow_point(force=True)
+        res["planned"] = True
+        res["blueprint_task_ids"] = tids
+        res["message"] = f"Planned in 2D Blueprint: {len(ids)} haul road(s) (est. CAPEX ${capex:,.0f}; $0 spent until approved)."
+        return res
+
+    tid_val = res.get("id")
+    obj_id = int(tid_val) if tid_val is not None else None
+    geom: dict = {}
+    length_m = float(res.get("length_m", 0.0) or 0.0)
+    area_m2 = 0.0
+    if "rect" in prop:
+        rect = list(prop["rect"])
+        geom["rect"] = rect
+        area_m2 = float(rect[2] * rect[3])
+    elif "points" in prop:
+        pts = prop["points"]
+        geom["points"] = pts
+        if length_m <= 0.0:
+            length_m = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+    elif "x" in prop and "y" in prop:
+        geom["point"] = [float(prop["x"]), float(prop["y"])]
+
+    lbl_map = {
+        "pit": f"Pit {obj_id} Pioneer Prep",
+        "topsoil": f"Topsoil Pile {obj_id} Pad",
+        "dump": f"Waste Dump {obj_id} Pad",
+        "stockpile": f"Ore Stockpile {obj_id} Pad",
+        "paf_dump": f"PAF Dump {obj_id} Lined Pad",
+        "plant": f"Processing Plant {obj_id}",
+        "tsf": f"TSF {obj_id} Starter Dam",
+        "road": f"Haul Road {obj_id} ({length_m:.0f} m)",
+        "conveyor": f"Ore Conveyor {obj_id} ({length_m:.0f} m)",
+        "pipeline": f"Slurry Pipeline {obj_id} ({length_m:.0f} m)",
+        "water_pond": f"Water Pond {obj_id}",
+        "channel": f"Channel {obj_id} ({length_m:.0f} m)",
+        "water_pipe": f"Water Pipe {obj_id} ({length_m:.0f} m)",
+        "pump": f"Pump Station {obj_id}",
+    }
+    label = lbl_map.get(kind, f"{kind.replace('_', ' ').title()} {obj_id}")
+    task = bp.add_task(
+        kind,
+        label,
+        target_id=obj_id,
+        geometry=geom,
+        capex_usd=capex,
+        length_m=length_m,
+        area_m2=area_m2,
+    )
+    if kind == "plant" and obj_id is not None and obj_id in layout.plants:
+        layout.plants[obj_id].state = "planned"
+    world.sim.record_cashflow_point(force=True)
+    res["planned"] = True
+    res["blueprint_task_id"] = task.id
+    res["message"] = (
+        f"Planned in 2D Blueprint: {label} (est. {task.duration_s / 3600.0:.0f} h, "
+        f"CAPEX ${capex:,.0f} deferred until staged construction)."
+    )
+    return res
+
+
 def confirm_build(world: World) -> dict:
+    """Build the currently pending proposal (or stage it as planned in Blueprint Mode)."""
+    with world.lock:
+        prop_snap = dict(world.pending) if isinstance(world.pending, dict) else None
+    res = _confirm_build_inner(world)
+    if res.get("ok") and prop_snap is not None:
+        with world.lock:
+            if world.sim.blueprint.mode:
+                res = _register_confirmed_in_blueprint(world, prop_snap, res)
+    return res
+
+
+def _confirm_build_inner(world: World) -> dict:
     """Build the currently pending proposal and clear world.pending."""
     with world.lock:
         proposal = world.pending
@@ -3506,6 +3604,162 @@ def set_shift_availability(world: World, availability: float = 0.85) -> dict:
     }
 
 
+def set_blueprint_mode(world: World, enabled: bool = True) -> dict:
+    """Phase 14: Toggle 2D Blueprint Planning Mode (facilities placed as planned until approved)."""
+    with world.lock:
+        world.sim.blueprint.mode = bool(enabled)
+        snap = world.sim.blueprint.snapshot()
+    state_lbl = "ON (2D Blueprint Planning — builds stage as planned footprints)" if snap["mode"] else "OFF (3D Operations View)"
+    return {
+        "ok": True,
+        "mode": snap["mode"],
+        "blueprint": snap,
+        "message": f"Blueprint Mode {state_lbl}. {snap['unapproved_tasks']} planned item(s) awaiting approval.",
+    }
+
+
+def blueprint_summary(world: World) -> dict:
+    """Phase 14: Return current 2D Blueprint & Staged Construction schedule, progress, and CAPEX."""
+    with world.lock:
+        snap = world.sim.blueprint.snapshot()
+    return {
+        "ok": True,
+        "blueprint": snap,
+        "message": (
+            f"Blueprint ({'2D ON' if snap['mode'] else '3D'}): {snap['built_tasks']}/{snap['total_tasks']} built, "
+            f"{snap['unapproved_tasks']} awaiting approval, est. CAPEX ${snap['total_capex_usd']:,.0f}, "
+            f"{snap['remaining_hours']:.1f} h remaining."
+        ),
+    }
+
+
+def approve_blueprint(world: World, start_sim: bool = True) -> dict:
+    """Phase 14: Lock planned blueprint, auto-insert Stage 1 Early Works, and launch staged construction."""
+    with world.lock:
+        bp = world.sim.blueprint
+        t = world.sim.terrain
+        pit_rect = next(iter(world.layout.pits.values())).rect if world.layout.pits else None
+        approved_n = bp.approve_all(t.nx, t.ny, t.cell, pit_rect=pit_rect)
+        bp.mode = False
+        if bp.has_pending_approved():
+            world.sim.ensure_construction_process()
+            if start_sim:
+                world.running = True
+        snap = bp.snapshot()
+    return {
+        "ok": True,
+        "approved_count": approved_n,
+        "blueprint": snap,
+        "message": (
+            f"Blueprint approved ({approved_n} task(s) scheduled, {snap['total_tasks']} total, "
+            f"est. {snap['remaining_hours']:.1f} h / ${snap['total_capex_usd']:,.0f} CAPEX). "
+            "Staged construction launched in dependency order (Early Works -> Roads/Pipes -> Pads -> Facilities)."
+        ),
+    }
+
+
+def draft_blueprint_expansion(
+    world: World,
+    kind: str,
+    target_id: int = 1,
+    depth_m: float | None = None,
+    batter_angle_deg: float | None = None,
+    berm_width_m: float | None = None,
+    direction: str = "north",
+    expand_m: float = 20.0,
+    extra_lifts: int = 1,
+    raise_m: float = 3.0,
+    approve_now: bool = False,
+) -> dict:
+    """Phase 14: Draft a mid-run mine expansion into the Blueprint queue (with cost/schedule preview)."""
+    k_in = str(kind or "").strip().lower()
+    prev_kind = "dump_footprint" if k_in == "dump_extension" else k_in
+    prev = preview_modification(
+        world,
+        kind=prev_kind,
+        target_id=target_id,
+        depth_m=depth_m,
+        batter_angle_deg=batter_angle_deg,
+        berm_width_m=berm_width_m,
+        direction=direction,
+        expand_m=expand_m,
+        extra_lifts=extra_lifts,
+        raise_m=raise_m,
+    )
+    if not prev.get("ok"):
+        return prev
+
+    task_kind = "dump_extension" if prev_kind == "dump_footprint" else prev_kind
+    capex = float(prev.get("capex_usd", 0.0) or 0.0)
+    payload: dict = {}
+    geom: dict = {}
+    with world.lock:
+        if task_kind == "pit_pushback":
+            payload = {"direction": str(direction).lower(), "expand_m": float(expand_m)}
+            pit = world.layout.pits.get(int(target_id))
+            if pit is not None:
+                _, strip = Pit.compute_lateral_rect(pit.rect, direction, expand_m)
+                geom["rect"] = [round(v, 2) for v in strip]
+            label = f"Pit {target_id} Phase 2 Pushback ({direction} +{expand_m:g} m)"
+        elif task_kind == "pit_redesign":
+            payload = {
+                "depth_m": depth_m,
+                "batter_angle_deg": batter_angle_deg,
+                "berm_width_m": berm_width_m,
+            }
+            pit = world.layout.pits.get(int(target_id))
+            if pit is not None:
+                geom["rect"] = list(pit.rect)
+            label = f"Pit {target_id} Slope/Depth Redesign"
+        elif task_kind == "dump_extension":
+            payload = {"direction": str(direction).lower(), "expand_m": float(expand_m)}
+            d = world.layout.dumps.get(int(target_id))
+            if d is not None:
+                _, strip = Pit.compute_lateral_rect(d.rect, direction, expand_m)
+                geom["rect"] = [round(v, 2) for v in strip]
+            label = f"Pad {target_id} Footprint Extension ({direction} +{expand_m:g} m)"
+        elif task_kind == "dump_lift":
+            payload = {"extra_lifts": int(extra_lifts)}
+            d = world.layout.dumps.get(int(target_id))
+            if d is not None:
+                geom["rect"] = list(d.rect)
+            label = f"Pad {target_id} +{int(extra_lifts)} Lift Capacity"
+        elif task_kind == "tsf_raise":
+            payload = {"raise_m": float(raise_m)}
+            tsf = world.layout.tsfs.get(int(target_id))
+            if tsf is not None:
+                geom["rect"] = list(tsf.rect)
+            label = f"TSF {target_id} +{float(raise_m):g} m Embankment Raise"
+        else:
+            return {"ok": False, "message": f"Unsupported blueprint expansion kind: {kind!r}."}
+
+        bp = world.sim.blueprint
+        task = bp.add_task(
+            task_kind,
+            label,
+            target_id=int(target_id),
+            geometry=geom,
+            capex_usd=capex,
+            payload=payload,
+            approved=bool(approve_now),
+        )
+        if approve_now:
+            world.sim.ensure_construction_process()
+        snap = bp.snapshot()
+
+    status_txt = "approved & building progressively" if approve_now else "drafted in Blueprint (awaiting approval)"
+    return {
+        "ok": True,
+        "task": task.to_dict(),
+        "preview": prev,
+        "blueprint": snap,
+        "message": (
+            f"Blueprint Expansion {status_txt}: {label} — {prev.get('summary', '')} "
+            f"(build time {task.duration_s / 3600.0:.0f} h)."
+        ),
+    }
+
+
 def closure_economics_summary(world: World) -> dict:
     """Phase 13C: Summarize progressive rehabilitation, closure bond liability, NPV (@8%), IRR & payback."""
     with world.lock:
@@ -3698,6 +3952,10 @@ TOOLS: dict[str, Callable] = {
     "rehabilitate_dump": rehabilitate_dump,
     "set_shift_availability": set_shift_availability,
     "closure_economics_summary": closure_economics_summary,
+    "set_blueprint_mode": set_blueprint_mode,
+    "blueprint_summary": blueprint_summary,
+    "approve_blueprint": approve_blueprint,
+    "draft_blueprint_expansion": draft_blueprint_expansion,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -4652,6 +4910,49 @@ TOOL_SPECS: list[dict] = [
         "name": "closure_economics_summary",
         "description": "Return mine-life NPV (@8%), IRR, payback period, rehabilitation progress, and environmental closure bond liability.",
         "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "set_blueprint_mode",
+        "description": "Toggle 2D Blueprint Planning Mode so proposed facilities are staged as planned footprints before staged construction.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"enabled": {"type": "boolean"}},
+            "required": ["enabled"],
+        },
+    },
+    {
+        "name": "blueprint_summary",
+        "description": "Return the 2D Blueprint & Staged Construction schedule, active build progress, and CAPEX summary.",
+        "input_schema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "approve_blueprint",
+        "description": "Approve all planned Blueprint items, auto-generate Stage 1 Early Works (laydown yard, site office, access road), and launch dependency-ordered construction.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"start_sim": {"type": "boolean"}},
+            "required": [],
+        },
+    },
+    {
+        "name": "draft_blueprint_expansion",
+        "description": "Draft a mid-run mine expansion (pit pushback, pit redesign, dump extension, dump lift, or TSF raise) into the Blueprint queue with cost/schedule preview.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["pit_pushback", "pit_redesign", "dump_footprint", "dump_extension", "dump_lift", "tsf_raise"]},
+                "target_id": {"type": "integer"},
+                "depth_m": {"type": "number"},
+                "batter_angle_deg": {"type": "number"},
+                "berm_width_m": {"type": "number"},
+                "direction": {"type": "string", "enum": ["north", "south", "east", "west"]},
+                "expand_m": {"type": "number"},
+                "extra_lifts": {"type": "integer"},
+                "raise_m": {"type": "number"},
+                "approve_now": {"type": "boolean"},
+            },
+            "required": ["kind"],
+        },
     },
     {
         "name": "engineering_tutor",

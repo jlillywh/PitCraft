@@ -345,6 +345,10 @@ def test_tool_specs_match_callable_tools():
         "rehabilitate_dump",
         "set_shift_availability",
         "closure_economics_summary",
+        "set_blueprint_mode",
+        "blueprint_summary",
+        "approve_blueprint",
+        "draft_blueprint_expansion",
         "engineering_tutor",
         "message_developer",
     }

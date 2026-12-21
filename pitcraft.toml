@@ -213,6 +213,11 @@ default_speed = 1.0      # simulated seconds per real second (real-time 1x defau
 max_speed = 3600.0
 max_step_s = 3600.0      # largest single simulation step the server will take
 
+# Phase 14: Blueprint Mode & Staged Construction
+[blueprint]
+duration_scale = 1.0              # multiplier on default construction durations (1.0 = realistic hours/days)
+step_s = 600.0                    # SimPy construction progress tick (10 min)
+
 [agent]
 provider = "antigravity"          # "antigravity" (local agy CLI), "gemini", or "anthropic"
 antigravity_bin = "agy"           # local Antigravity CLI executable

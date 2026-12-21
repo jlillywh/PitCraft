@@ -18,6 +18,7 @@ import numpy as np
 import simpy
 
 from .config import merged
+from .construction import BlueprintPlan
 from .haulage import MineSim, Truck
 from .layout import MineLayout
 from .plant import ProcessingPlant
@@ -334,6 +335,7 @@ def _serialize_world(world: World, name: str) -> dict:
                 "topsoil_rehab_t": float(sim.topsoil_rehab_t),
                 "rehab_cost_usd": float(sim.rehab_cost_usd),
                 "availability_factor": float(sim.availability_factor),
+                "blueprint": sim.blueprint.to_save_dict(),
                 "explosives_kg": float(sim.explosives_kg),
                 "investor_budget_usd": float(sim.investor_budget_usd),
                 "cashflow_history": [dict(pt) for pt in sim.cashflow_history],
@@ -664,6 +666,9 @@ def _restore_world(world: World, data: dict) -> None:
         sim.topsoil_rehab_t = float(sd.get("topsoil_rehab_t", 0.0))
         sim.rehab_cost_usd = float(sd.get("rehab_cost_usd", 0.0))
         sim.availability_factor = float(sd.get("availability_factor", 1.0))
+        sim.blueprint = BlueprintPlan.from_save_dict(sd.get("blueprint"), cfg=world.cfg)
+        if sim.blueprint.has_pending_approved():
+            sim.ensure_construction_process()
         sim.explosives_kg = float(sd["explosives_kg"])
         if "investor_budget_usd" in sd:
             sim.investor_budget_usd = float(sd["investor_budget_usd"])

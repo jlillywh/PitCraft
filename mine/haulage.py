@@ -16,6 +16,7 @@ import numpy as np
 import simpy
 
 from .config import bucket_payload_t, kmh_to_ms
+from .construction import BlueprintPlan, STAGE_EXPANSION
 from .geology import TROY_OZ_G, BlockModel, Drillhole, grams_to_oz
 from .geotech import evaluate_pit_stability
 from .layout import MineLayout
@@ -273,6 +274,12 @@ class MineSim:
         self.rehab_cost_usd: float = 0.0
         self.topsoil_rehab_t: float = 0.0
         self.availability_factor: float = max(0.5, min(1.0, float(cl_cfg.get("availability_factor", 1.0))))
+        # Phase 14: Blueprint Mode & Staged Construction
+        bp_cfg = cfg.get("blueprint", {})
+        self.blueprint: BlueprintPlan = BlueprintPlan(cfg=cfg)
+        self.construction_step_s: float = float(bp_cfg.get("step_s", 600.0))
+        self._last_construction_t: float = 0.0
+        self._construction_process_started: bool = False
 
         pl = cfg.get("plant", {})
         self.plant_step_s = float(pl.get("step_s", 300.0))
@@ -464,6 +471,88 @@ class MineSim:
             self._water_process_started = True
             self._last_water_t = self.env.now
             self.env.process(self._water_loop())
+
+    def ensure_construction_process(self) -> None:
+        """Start the continuous SimPy Phase 14 staged construction loop once needed."""
+        if not self._construction_process_started:
+            self._construction_process_started = True
+            self._last_construction_t = self.env.now
+            self.env.process(self._construction_loop())
+
+    def _apply_completed_blueprint_task(self, task) -> None:
+        """Execute Stage 5 blueprint expansion payload once staged construction reaches 100%."""
+        if task.stage != STAGE_EXPANSION:
+            return
+        pl = task.payload or {}
+        k = str(task.kind or "").lower()
+        tid = int(task.target_id) if task.target_id is not None else 1
+        if k == "pit_pushback":
+            pit = self.mine_layout.pits.get(tid)
+            if pit is not None:
+                lp = self.mine_layout.loading_points.get(tid)
+                pit.pushback_lateral(
+                    str(pl.get("direction", "north")),
+                    float(pl.get("expand_m", 20.0)),
+                    start_xy=lp,
+                )
+                self.expansion_actions_count += 1
+        elif k == "pit_redesign":
+            pit = self.mine_layout.pits.get(tid)
+            if pit is not None:
+                pit.redesign(
+                    depth=pl.get("depth_m"),
+                    batter_angle_deg=pl.get("batter_angle_deg"),
+                    berm_width_m=pl.get("berm_width_m"),
+                )
+                self.expansion_actions_count += 1
+        elif k == "dump_extension":
+            dump = self.mine_layout.dumps.get(tid)
+            if dump is not None:
+                tp = self.mine_layout.tip_points.get(tid)
+                dump.expand_footprint(
+                    str(pl.get("direction", "east")),
+                    float(pl.get("expand_m", 20.0)),
+                    tip_xy=tp,
+                )
+                self._dump_bay_resources.pop(tid, None)
+                self._pad_halted[tid] = False
+                self.expansion_actions_count += 1
+        elif k == "dump_lift":
+            dump = self.mine_layout.dumps.get(tid)
+            if dump is not None:
+                dump.expand_lifts(int(pl.get("extra_lifts", 1)))
+                self._pad_halted[tid] = False
+                self.expansion_actions_count += 1
+        elif k == "tsf_raise":
+            tsf = self.mine_layout.tsfs.get(tid)
+            if tsf is not None:
+                tsf.raise_embankment(float(pl.get("raise_m", 3.0)), staged=False)
+                self.expansion_actions_count += 1
+
+    def _advance_construction(self, dt: float) -> None:
+        if dt <= EPS or not self.blueprint.has_pending_approved():
+            return
+        was_blocked = self.blueprint.has_unbuilt_core_works()
+        capex_delta, completed = self.blueprint.step(dt)
+        for task in completed:
+            if task.stage == STAGE_EXPANSION:
+                self.earthworks_capex_usd += float(task.capex_usd)
+                self._apply_completed_blueprint_task(task)
+        if was_blocked and not self.blueprint.has_unbuilt_core_works():
+            # Core early works, roads, and pads are built -> wake any waiting excavators!
+            if not self._blast_event.triggered:
+                self._blast_event.succeed()
+            self._blast_event = self.env.event()
+        if completed or capex_delta > 1.0:
+            self.record_cashflow_point(force=False)
+
+    def _construction_loop(self):
+        step = max(60.0, self.construction_step_s)
+        while True:
+            yield self.env.timeout(step)
+            dt = self.env.now - self._last_construction_t
+            self._last_construction_t = self.env.now
+            self._advance_construction(dt)
 
     def set_dewatering(self, on: bool) -> bool:
         self.dewatering_on = bool(on)
@@ -1318,6 +1407,9 @@ class MineSim:
         if dt <= EPS or not self.mine_layout.plants:
             return
         for pid, plant in sorted(self.mine_layout.plants.items()):
+            if not self.blueprint.is_built(f"plant:{pid}"):
+                plant.state = self.blueprint.get_status(f"plant:{pid}")
+                continue
             allowed_sp: list[int] | None = None
             target_tsf_id: int | None = None
             if self.require_plant_connections:
@@ -1552,9 +1644,15 @@ class MineSim:
             if self.mine_layout.plants
             else None
         )
-        capex = compute_layout_capex(self.cfg, self.mine_layout)
-        capex["earthworks_capex_usd"] = round(self.earthworks_capex_usd, 0)
-        capex["capex_usd"] = round(capex["capex_usd"] + self.earthworks_capex_usd, 0)
+        capex = compute_layout_capex(self.cfg, self.mine_layout, blueprint=self.blueprint)
+        # Also include progressive spend on in-progress Stage 5 blueprint expansions
+        exp_wip = sum(
+            t.capex_spent_usd
+            for t in self.blueprint.tasks
+            if t.stage == STAGE_EXPANSION and t.status == "building"
+        )
+        capex["earthworks_capex_usd"] = round(self.earthworks_capex_usd + exp_wip, 0)
+        capex["capex_usd"] = round(capex["capex_usd"] + self.earthworks_capex_usd + exp_wip, 0)
         return compute_economics(
             self.cfg,
             sim_time_s=self.env.now,
@@ -2886,6 +2984,8 @@ class MineSim:
     def _pit_safety_hold_reason(self, pit: Pit) -> str | None:
         if pit.complete:
             return None
+        if self.blueprint.has_unbuilt_core_works():
+            return "construction_in_progress"
         if self._update_pit_flood_state(pit):
             return "bench_flooded"
         if self._pit_wall_stability_hold(pit) is not None:
@@ -2895,6 +2995,31 @@ class MineSim:
     def feedback_alerts(self) -> list[dict]:
         """Return structured Phase 10 Cause -> Effect -> Fix operational feedback alerts."""
         alerts: list[dict] = []
+        # -1. Phase 14 Blueprint & Staged Construction status banner
+        bp_snap = self.blueprint.snapshot()
+        if bp_snap["unapproved_tasks"] > 0:
+            alerts.append({
+                "id": "blueprint_awaiting_approval",
+                "severity": "info",
+                "source": "2D Blueprint Plan",
+                "target": "Staged Construction",
+                "cause": f"{bp_snap['unapproved_tasks']} planned item(s) staged (Est. CAPEX ${bp_snap['total_capex_usd']:,.0f}, {bp_snap['remaining_hours']:.0f} h)",
+                "effect": "Nothing is built until you approve the blueprint and run the simulator",
+                "message": f"Blueprint has {bp_snap['unapproved_tasks']} planned item(s) awaiting approval.",
+                "fix": "Click 'Approve & Build Mine' in the Blueprint bar to launch staged construction.",
+            })
+        elif bp_snap["active_task"] is not None:
+            at = bp_snap["active_task"]
+            alerts.append({
+                "id": "blueprint_building_active",
+                "severity": "info",
+                "source": at["stage_name"],
+                "target": at["label"],
+                "cause": f"{at['equipment_label']} building ({at['progress'] * 100:.0f}%, {bp_snap['built_tasks']}/{bp_snap['total_tasks']} done)",
+                "effect": "CAPEX burns progressively; mining unlocks automatically once Stage 1-3 finish",
+                "message": f"Building {at['label']} ({at['progress'] * 100:.0f}%) — {bp_snap['remaining_hours']:.1f} h remaining.",
+                "fix": "Watch 3D construction live or advance simulation time to complete build stages.",
+            })
         # 0. Phase 13A Active Design Storm Surge Advisory
         if self.active_storm is not None:
             end_s = float(self.active_storm["start_s"]) + float(self.active_storm["duration_s"])
@@ -3192,7 +3317,14 @@ class MineSim:
                 or self.mine_layout.plants
             ) and not self._water_process_started:
                 self.ensure_water_process()
+            if self.blueprint.has_pending_approved() and not self._construction_process_started:
+                self.ensure_construction_process()
             self.env.run(until=self.env.now + seconds)
+            if self._construction_process_started:
+                dt_c = self.env.now - self._last_construction_t
+                if dt_c > EPS:
+                    self._last_construction_t = self.env.now
+                    self._advance_construction(dt_c)
             if self._plant_process_started:
                 dt = self.env.now - self._last_plant_t
                 if dt > EPS:
@@ -3979,6 +4111,7 @@ class MineSim:
             "topsoil_ops": self.topsoil_ops_snapshot(),
             "stats": self.stats(),
             "water_network": self.water_network_state(),
+            "blueprint": self.blueprint.snapshot(),
             "layout": self.layout(),
             "terrain_diff": {
                 "idx": idx,

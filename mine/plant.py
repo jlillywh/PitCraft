@@ -7,6 +7,7 @@ specific operating costs and multi-commodity revenue in USD.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from .geology import DOMAIN_NAMES, EPS, grams_to_oz
@@ -354,45 +355,81 @@ def estimate_pump_capex_usd(cfg: dict, count: int = 1) -> float:
     return max(0, int(count)) * rate
 
 
-def compute_layout_capex(cfg: dict, layout) -> dict:
-    """Compute itemized infrastructure CAPEX (USD) for all built facilities and water conveyance."""
+def compute_layout_capex(cfg: dict, layout, blueprint=None) -> dict:
+    """Compute itemized infrastructure CAPEX (USD) for built facilities + progressive blueprint works."""
+    def _is_built(ref: str) -> bool:
+        return True if blueprint is None else blueprint.is_built(ref)
+
     plant_capex = sum(
         estimate_plant_capex_usd(cfg, p.route, p.throughput_tpd)
-        for p in getattr(layout, "plants", {}).values()
+        for pid, p in getattr(layout, "plants", {}).items()
+        if _is_built(f"plant:{pid}")
     )
     tsf_capex = sum(
         estimate_tsf_capex_usd(cfg, t.rect[2], t.rect[3])
-        for t in getattr(layout, "tsfs", {}).values()
+        for tid, t in getattr(layout, "tsfs", {}).items()
+        if _is_built(f"tsf:{tid}")
     )
     paf_capex = sum(
         estimate_paf_dump_capex_usd(cfg, d.rect[2], d.rect[3])
-        for d in getattr(layout, "dumps", {}).values()
-        if getattr(d, "waste_class", "naf") == "paf"
+        for did, d in getattr(layout, "dumps", {}).items()
+        if getattr(d, "waste_class", "naf") == "paf" and _is_built(f"dump:{did}")
     )
     road_len = 0.0
     rn = getattr(layout, "roads", None)
-    adj = getattr(rn, "adj", None)
-    if isinstance(adj, dict):
-        for u, nbrs in adj.items():
-            for v, w in nbrs.items():
-                if u < v:
-                    road_len += float(w)
+    if rn is not None:
+        roads_dict = getattr(rn, "roads", None)
+        nodes_dict = getattr(rn, "nodes", None)
+        if blueprint is not None and isinstance(roads_dict, dict) and isinstance(nodes_dict, dict):
+            for rid, nids in roads_dict.items():
+                if not _is_built(f"road:{rid}"):
+                    continue
+                for a, b in zip(nids, nids[1:]):
+                    pa, pb = nodes_dict.get(a), nodes_dict.get(b)
+                    if pa is not None and pb is not None:
+                        road_len += math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+        else:
+            adj = getattr(rn, "adj", None)
+            if isinstance(adj, dict):
+                for u, nbrs in adj.items():
+                    for v, w in nbrs.items():
+                        if u < v:
+                            road_len += float(w)
     road_capex = estimate_road_capex_usd(cfg, road_len)
-    conv_len = sum(float(c.get("length_m", 0.0)) for c in getattr(layout, "conveyors", {}).values())
+    conv_len = sum(
+        float(c.get("length_m", 0.0))
+        for cid, c in getattr(layout, "conveyors", {}).items()
+        if _is_built(f"conveyor:{cid}")
+    )
     conv_capex = estimate_conveyor_capex_usd(cfg, conv_len)
-    pipe_len = sum(float(p.get("length_m", 0.0)) for p in getattr(layout, "pipelines", {}).values())
+    pipe_len = sum(
+        float(p.get("length_m", 0.0))
+        for pid, p in getattr(layout, "pipelines", {}).items()
+        if _is_built(f"pipeline:{pid}")
+    )
     pipe_capex = estimate_pipeline_capex_usd(cfg, pipe_len)
     wpond_capex = sum(
         estimate_water_pond_capex_usd(cfg, wp.rect[2], wp.rect[3])
-        for wp in getattr(layout, "water_ponds", {}).values()
+        for wpid, wp in getattr(layout, "water_ponds", {}).items()
+        if _is_built(f"pond:{wpid}")
     )
-    chan_len = sum(float(ch.get("length_m", 0.0)) for ch in getattr(layout, "channels", {}).values())
+    chan_len = sum(
+        float(ch.get("length_m", 0.0))
+        for chid, ch in getattr(layout, "channels", {}).items()
+        if _is_built(f"channel:{chid}")
+    )
     chan_capex = estimate_channel_capex_usd(cfg, chan_len)
-    wpipe_len = sum(float(wp.get("length_m", 0.0)) for wp in getattr(layout, "water_pipes", {}).values())
+    wpipe_len = sum(
+        float(wp.get("length_m", 0.0))
+        for wpid, wp in getattr(layout, "water_pipes", {}).items()
+        if _is_built(f"water_pipe:{wpid}")
+    )
     wpipe_capex = estimate_water_pipe_capex_usd(cfg, wpipe_len)
-    pump_capex = estimate_pump_capex_usd(cfg, len(getattr(layout, "pumps", {})))
+    pump_cnt = sum(1 for pmid in getattr(layout, "pumps", {}) if _is_built(f"pump:{pmid}"))
+    pump_capex = estimate_pump_capex_usd(cfg, pump_cnt)
+    bp_wip_capex = float(blueprint.building_and_early_works_capex_spent_usd()) if blueprint is not None else 0.0
     water_infra_capex = wpond_capex + chan_capex + wpipe_capex + pump_capex
-    total = plant_capex + tsf_capex + paf_capex + road_capex + conv_capex + pipe_capex + water_infra_capex
+    total = plant_capex + tsf_capex + paf_capex + road_capex + conv_capex + pipe_capex + water_infra_capex + bp_wip_capex
     return {
         "plant_capex_usd": round(plant_capex, 2),
         "tsf_capex_usd": round(tsf_capex, 2),

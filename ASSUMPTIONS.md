@@ -225,6 +225,12 @@ Keep the two in step.
 | closure.discount_rate_annual | 0.08 (8%/yr) | Standard mining project real discount rate for mine-life NPV and IRR valuation. |
 | closure.availability_factor | 1.0 (24/7) | Default continuous availability (tunable down to e.g. 0.85 via `set_shift_availability` for realistic shift-change/maintenance schedules). |
 
+## Blueprint Mode & Staged Construction (Phase 14)
+| Key | Value | Reason |
+|---|---|---|
+| blueprint.duration_scale | 1.0 | Multiplier on staged construction durations (Early Works 6–8 h each, roads/pipes ~6 h/100 m, pads 8–14 h, Plant/TSF 28–30 h, mid-run blueprint expansions 8–18 h). |
+| blueprint.step_s | 600 s | SimPy staged-construction integration tick (10 min) for smooth progressive CAPEX burn and dependency unlocking. |
+
 ## Haul route
 | Key | Value | Reason |
 |---|---|---|
@@ -275,3 +281,9 @@ Keep the two in step.
 - Plant feed: 4,000 t/day at 1.50 g/t and 92% recovery pours **177.5 oz/day** ($461k/day revenue at $2,600/oz) and generates 4,000 t/day of tailings solids.
 - Tailings water: 4,000 t/day at 45% solids requires **4,889 m³/day** slurry water, settles into **2,857 m³/day** beach trapping **1,376 m³/day** interstitial pore water, and releases **3,513 m³/day** supernatant for reclaim.
 - ARD & PAF segregation: 100,000 t of exposed unsegregated PAF waste generates **400 kg/day** CaCO3-eq acidity requiring **296 kg/day** hydrated lime ($74/day at $0.25/kg); segregating into an engineered PAF dump (90% cover efficiency) cuts this to **40 kg/day** ($7.40/day).
+
+## Blueprint & Staged Construction (Phase 14)
+| Key | Value | Reason |
+|---|---|---|
+| blueprint.duration_scale | 1.0 | Multiplier on dependency-ordered construction task durations (Early Works 6–8 h, Roads/Pipes ~6 h/100 m, Pads 8–14 h, Plant/TSF 28–30 h, Expansions 8–18 h). |
+| blueprint.step_s | 600 s | SimPy integration cadence for progressive construction progress & CAPEX burn (flushed exactly on `run_for`). |
