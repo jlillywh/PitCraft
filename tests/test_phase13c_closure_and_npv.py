@@ -67,3 +67,24 @@ def test_npv_irr_and_shift_availability_tools():
     assert r_av["ok"] and r_av["availability_factor"] == pytest.approx(0.80)
     assert w.sim._effective_pass_time_s() == pytest.approx(base_pass / 0.80, rel=1e-3)
     assert tools.set_shift_availability(w, availability=0.20)["ok"] is False
+
+
+def test_rehabilitate_disturbed_zero_tonne_waste_pad_for_low_strip_easy_deposits():
+    """Bug-bash regression: students on low-strip easy deposits can rehabilitate a cleared waste pad."""
+    cfg = merged(load_config(), {"scenario": {"start": "bare"}})
+    w = World(cfg)
+    assert tools.propose_pit(w, x=150.0, y=150.0, width=70.0, length=60.0, depth=15.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_topsoil_stockpile(w, x=50.0, y=150.0, width=60.0, length=50.0, lift_height=5.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_dump(w, x=320.0, y=150.0, width=70.0, length=60.0, lift_height=10.0)["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.propose_haul_road(w, points=[[145.0, 180.0], [115.0, 180.0]])["ok"]
+    assert tools.confirm_build(w)["ok"]
+    assert tools.strip_topsoil(w, pit_id=1, simulated=False)["ok"]
+    assert w.layout.dumps[2].placed_tonnes == 0.0
+
+    r = tools.rehabilitate_dump(w, dump_id=2, fraction=1.0)
+    assert r["ok"], r
+    assert r["rehab_frac"] == pytest.approx(1.0)
+    assert w.sim.mass_balance()["topsoil_balance_error_t"] == pytest.approx(0.0, abs=1e-5)

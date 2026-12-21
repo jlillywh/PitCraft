@@ -2846,9 +2846,13 @@ function updateBlueprintVisuals(bp) {
     const showBar = modeOn || unapproved > 0 || Boolean(active);
     bar.hidden = !showBar;
     if (showBar) {
-      const fb = $('feedback-strip');
-      const fbH = (fb && !fb.hidden) ? Math.min(115, Math.ceil(fb.getBoundingClientRect().height) + 8) : 0;
-      bar.style.top = fbH > 0 ? `calc(var(--top-offset) + ${fbH}px)` : '';
+      bar.style.top = '';
+      const conEl = $('console');
+      const conRect = conEl && !conEl.hidden ? conEl.getBoundingClientRect() : null;
+      const bottomPx = conRect && conRect.height > 0
+        ? Math.max(16, Math.round(window.innerHeight - conRect.top + 8))
+        : 16;
+      bar.style.bottom = `${bottomPx}px`;
       if (active) {
         if (badge) { badge.textContent = `STAGE ${active.stage}`; badge.classList.add('building'); }
         if (txt) {

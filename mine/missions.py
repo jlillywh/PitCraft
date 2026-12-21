@@ -255,20 +255,21 @@ def evaluate_mission(
             },
         ]
     else:  # m4_positive_npv_closure
-        c1 = npv > 0.0 and rehab_pct >= 50.0
-        c2 = rehab_pct >= 90.0
+        waste_rehab = float(stats.get("waste_rehab_pct", rehab_pct))
+        c1 = npv > 0.0 and waste_rehab >= 50.0
+        c2 = waste_rehab >= 90.0
         c3 = discharge <= 0.1 and fos >= 1.30
         criteria = [
             {
                 "star": 1, "label": "Positive NPV & Progressive Rehab", "passed": c1,
-                "actual": f"NPV ${npv/1e6:.2f}M, {rehab_pct:.0f}% rehab",
-                "target": "NPV > $0 & >= 50% rehab",
+                "actual": f"NPV ${npv/1e6:.2f}M, {waste_rehab:.0f}% waste rehab",
+                "target": "NPV > $0 & >= 50% waste rehab",
                 "why": "Profitable lifecycle economics paired with real waste-dump reclamation!" if c1 else "Generate NPV > $0 and rehabilitate >= 50% of waste dumps with salvaged topsoil.",
             },
             {
                 "star": 2, "label": "Full Site Reclamation", "passed": c2,
-                "actual": f"{rehab_pct:.0f}% rehabilitated",
-                "target": ">= 90% rehabilitated",
+                "actual": f"{waste_rehab:.0f}% waste dumps rehabilitated",
+                "target": ">= 90% waste dumps rehabilitated",
                 "why": "Near-complete revegetation drastically cut your closure bond liability!" if c2 else "Rehabilitate >= 90% of waste/PAF dumps to earn the reclamation star.",
             },
             {

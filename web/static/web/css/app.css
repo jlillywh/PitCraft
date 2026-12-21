@@ -121,7 +121,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 #btn-blueprint-mode.active { background: #0284c7; border-color: #bae6fd; color: #fff; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35); }
 .blueprint-bar {
   position: fixed;
-  bottom: 168px;
+  top: auto;
+  bottom: 224px;
   left: 50%;
   transform: translateX(-50%);
   max-width: min(680px, calc(100vw - var(--left-offset) - var(--right-offset) - 16px));

@@ -82,3 +82,18 @@ def test_all_four_mission_rubrics_score_0_to_3_stars():
         "npv_usd": 8_500_000.0, "rehab_pct": 95.0, "river_discharge_m3": 0.0, "pit_wall_fos": 1.9,
     })
     assert e4["completed"] and e4["stars"] == 3
+
+
+def test_mission4_scores_waste_dump_rehab_pct_not_whole_site_disturbance():
+    """Bug-bash regression: rehabilitating 100% of waste dumps must earn Mission 4's reclamation
+    stars even when whole-site disturbed footprint (pit + plant + TSF) keeps rehab_pct near 19%."""
+    e4 = missions.evaluate_mission("m4_positive_npv_closure", {
+        "npv_usd": 4_200_000.0,
+        "rehab_pct": 19.3,
+        "waste_rehab_pct": 100.0,
+        "river_discharge_m3": 0.0,
+        "pit_wall_fos": 1.85,
+    })
+    assert e4["completed"] and e4["stars"] == 3
+    assert "100% waste" in e4["criteria"][0]["actual"]
+    assert "100% waste" in e4["criteria"][1]["actual"]

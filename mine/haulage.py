@@ -1588,8 +1588,6 @@ class MineSim:
             raise ValueError(f"Unknown dump id {dump_id}.")
         if dump.kind not in ("waste",):
             raise ValueError("Only Waste Dumps and PAF Dumps can be rehabilitated.")
-        if dump.placed_tonnes <= EPS:
-            raise ValueError(f"Dump {dump_id} has no placed waste rock to rehabilitate yet.")
         target_frac = max(0.05, min(1.0, float(fraction)))
         if target_frac <= dump.rehab_frac + 1e-4:
             raise ValueError(f"Dump {dump_id} is already rehabilitated to {dump.rehab_frac * 100:.0f}%.")
@@ -1646,12 +1644,15 @@ class MineSim:
         ec = econ if econ is not None else self.economics()
         area_cell = self.terrain.cell_area
         disturbed = 0.0
+        waste_dump_area = 0.0
         rehab = 0.0
         for p in self.mine_layout.pits.values():
             disturbed += float(p.rect[2] * p.rect[3])
         for d in self.mine_layout.dumps.values():
             a = float(d.cells.size * area_cell)
             disturbed += a
+            if d.kind == "waste":
+                waste_dump_area += a
             rehab += float(getattr(d, "rehab_area_m2", 0.0))
         for pl in self.mine_layout.plants.values():
             disturbed += float(pl.rect[2] * pl.rect[3])
@@ -1661,7 +1662,7 @@ class MineSim:
         rem_pit_m3 = sum(max(0.0, p.design_volume_m3 - p.removed_bank_m3) for p in self.mine_layout.pits.values())
         ore_sp_t = sum(d.placed_tonnes for d in self.mine_layout.dumps.values() if d.kind == "ore")
         plant_tpd = sum(pl.throughput_tpd for pl in self.mine_layout.plants.values())
-        return compute_lifecycle_economics(
+        lc = compute_lifecycle_economics(
             self.cfg,
             econ=ec,
             sim_time_s=self.env.now,
@@ -1673,6 +1674,9 @@ class MineSim:
             ore_stockpile_t=ore_sp_t,
             plant_tpd=plant_tpd,
         )
+        lc["waste_dump_area_m2"] = round(waste_dump_area, 1)
+        lc["waste_rehab_pct"] = round((min(waste_dump_area, rehab) / waste_dump_area * 100.0), 1) if waste_dump_area > EPS else 0.0
+        return lc
 
     def economics(self) -> dict:
         """Compute live revenue, OPEX, CAPEX, cash balance, cashflow, and unit cash cost."""
@@ -4001,6 +4005,8 @@ class MineSim:
             "disturbed_area_m2": lc["disturbed_area_m2"],
             "rehab_area_m2": lc["rehab_area_m2"],
             "rehab_pct": lc["rehab_pct"],
+            "waste_dump_area_m2": lc["waste_dump_area_m2"],
+            "waste_rehab_pct": lc["waste_rehab_pct"],
             "rehab_cost_usd": lc["rehab_cost_usd"],
             "closure_bond_usd": lc["closure_bond_usd"],
             "npv_usd": lc["npv_usd"],
