@@ -3285,6 +3285,26 @@ def preview_modification(
                 "message": summary,
             }
 
+        if k in ("dump_lift", "dump_capacity"):
+            dump = world.layout.dumps.get(int(target_id))
+            if dump is None:
+                return {"ok": False, "message": f"Unknown dump/stockpile {target_id}."}
+            if dump.kind == "topsoil":
+                return {"ok": False, "message": "Topsoil piles are limited to shallow low-compaction lifts; build another topsoil pad instead."}
+            add = max(1, min(3, int(extra_lifts)))
+            new_max_lifts = dump.max_lifts + add
+            capex = round(120000.0 * add, 2)
+            summary = f"+{add} lift(s) -> {new_max_lifts} max lifts · CAPEX ${capex:,.0f}"
+            return {
+                "ok": True,
+                "kind": k,
+                "extra_lifts": add,
+                "new_max_lifts": new_max_lifts,
+                "capex_usd": capex,
+                "summary": summary,
+                "message": summary,
+            }
+
         if k == "tsf_raise":
             tsf = world.layout.tsfs.get(int(target_id))
             if tsf is None:
@@ -3673,7 +3693,10 @@ def draft_blueprint_expansion(
 ) -> dict:
     """Phase 14: Draft a mid-run mine expansion into the Blueprint queue (with cost/schedule preview)."""
     k_in = str(kind or "").strip().lower()
-    prev_kind = "dump_footprint" if k_in == "dump_extension" else k_in
+    prev_kind = (
+        "dump_footprint" if k_in == "dump_extension"
+        else ("dump_capacity" if k_in == "dump_lift" else k_in)
+    )
     prev = preview_modification(
         world,
         kind=prev_kind,
@@ -3689,7 +3712,10 @@ def draft_blueprint_expansion(
     if not prev.get("ok"):
         return prev
 
-    task_kind = "dump_extension" if prev_kind == "dump_footprint" else prev_kind
+    task_kind = (
+        "dump_extension" if prev_kind == "dump_footprint"
+        else ("dump_lift" if prev_kind == "dump_capacity" else prev_kind)
+    )
     capex = float(prev.get("capex_usd", 0.0) or 0.0)
     payload: dict = {}
     geom: dict = {}

@@ -7,8 +7,8 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Stage | Scope | Test Suite | Status |
 |---|---|---|---|
 | **V1** | Blueprint: placement rules, overlaps, ore sterilization, CAPEX & schedule vs. hand calc, seeded determinism | `tests/verify/test_v1_blueprint.py` | ✅ PASS (5/5) |
-| **V2** | Staged Construction: dependency order, durations, equipment, cost burn, nothing built early, concurrent expansions | `tests/verify/test_v2_construction.py` | 🔜 Next |
-| **V3** | Mining & Haulage: dug = hauled = delivered, grade-limited DEM cycle times, dispatch KPIs | `tests/verify/test_v3_haulage.py` | ⬜ Pending |
+| **V2** | Staged Construction: dependency order, durations, equipment, cost burn, nothing built early, concurrent expansions | `tests/verify/test_v2_construction.py` | ✅ PASS (2/2) |
+| **V3** | Mining & Haulage: dug = hauled = delivered, grade-limited DEM cycle times, dispatch KPIs | `tests/verify/test_v3_haulage.py` | 🔜 Next |
 | **V4** | Processing: recovery, metal & stockpile balances, throughput limits, Kuz-Ram fragmentation | `tests/verify/test_v4_processing.py` | ⬜ Pending |
 | **V5** | Water & Tailings: per-step closed water balance, TSF capacity vs. tonnage, seasonal hydrology | `tests/verify/test_v5_water_tailings.py` | ⬜ Pending |
 | **V6** | Economics, Energy & Carbon: cash flow, NPV/IRR, Scope 1/2 energy & carbon reconciled to physics | `tests/verify/test_v6_economics_energy.py` | ⬜ Pending |
@@ -29,3 +29,17 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Machine-readable JSON/CSV trace & balance invariants | `SimTracer("V1_blueprint")` | `mass_err == 0.0`, `water_err == 0.0` | `0.0 t`, `0.0 m³` | `0.0` | ✅ PASS |
 
 - **Code health finding fixed during V1:** Removed duplicate `BlueprintPlan.building_and_early_works_capex_spent_usd()` definition in `mine/construction.py`.
+
+---
+
+## Stage V2 — Staged Construction Verification (`tests/verify/test_v2_construction.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Stage 1 Early Works auto-siting & equipment labels | `AU-EASY-101` | `laydown`, `office`, `access` + exact `EQUIPMENT_LABELS` | All 3 auto-sited & labelled | 0 | ✅ PASS |
+| Strict dependency order at every 2 h step | `AU-EASY-101` (16 tasks) | Every `depends_on` built before child starts; `Stage 1 ≤ 2 ≤ 3 ≤ 4` | Strictly respected across all steps | 0 | ✅ PASS |
+| Nothing built early (zero premature mining/milling) | `AU-EASY-101` | `dug_t == 0` while Stage 1–3 unbuilt; `ore_processed_t == 0` before `plant:1` | `0.0 t` before unlock | `0.0 t` | ✅ PASS |
+| Total schedule duration & monotonic CAPEX burn | `AU-EASY-101` | Completion `== sum(duration_s)`, monotonic `capex_usd`, zero double-count | Exact match within 1 step | `< $25` / `< 2.1 h` | ✅ PASS |
+| Concurrent Stage 5 expansions (pit pushback, dump lift, TSF raise) | `copper_flotation` | Live geometry unchanged pre-approval; mine operates while building; exact `+10 m`, `+1 lift`, `+3 m` on finish | All 3 applied progressively while mining continued | `< 1e-4 t`, `< 1e-3 m³` | ✅ PASS |
+
+- **Real simulation bug caught & fixed during V2:** `preview_modification()` and `draft_blueprint_expansion()` in `mine/tools.py` were missing the `dump_lift` / `dump_capacity` preview branch, causing every mid-run Blueprint dump-lift expansion to fail with `Unknown preview kind 'dump_lift'`. Fixed with regression coverage in `tests/verify/test_v2_construction.py`.

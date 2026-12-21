@@ -230,8 +230,8 @@ The Blueprint stage is its own mode and is the **driver of the simulation**: lay
 ## 🔄 Phase 19 – End-to-End Simulation Verification Suite (V1–V7) *(Active — Top Priority, 2026-12-21)*
 Systematic stage-by-stage verification of every mine-building process with per-step machine-readable traces (`mine/trace.py`), deterministic seeded scenarios (Gold, Copper, Iron + campaign missions), strict conservation invariants + independent hand calculations, and a collected verification report in `docs/VERIFICATION.md`:
 - ✅ **V1 — Blueprint:** layout validation (bounds, overlaps, road crossing, ore sterilization), CAPEX & schedule preview vs. hand calculations, seeded determinism (`tests/verify/test_v1_blueprint.py`, `mine/trace.py`, `docs/VERIFICATION.md`).
-- 🔄 **V2 — Staged Construction:** dependency order, durations, equipment, cost burn, nothing exists before built, and concurrent mid-run expansions (pushbacks, pad extensions, TSF raises).
-- ⬜ **V3 — Mining & Haulage:** tonnes mined = hauled = delivered, grade-limited DEM cycle times, dispatch KPIs.
+- ✅ **V2 — Staged Construction:** dependency order, durations, equipment, cost burn, nothing exists before built, and concurrent mid-run expansions (`tests/verify/test_v2_construction.py`; fixed missing `dump_lift` preview branch in `mine/tools.py`).
+- 🔄 **V3 — Mining & Haulage:** tonnes mined = hauled = delivered, grade-limited DEM cycle times, dispatch KPIs.
 - ⬜ **V4 — Processing:** recovery, metal produced, stockpile balances, throughput limits, Kuz-Ram fragmentation effect.
 - ⬜ **V5 — Water & Tailings:** step-by-step closed water balance (rain, evap, ponds, TSF, process water, discharge), TSF capacity vs. tonnage, seasonal hydrology.
 - ⬜ **V6 — Economics, Energy & Carbon:** cash flow, NPV/IRR, and Scope 1/2 energy & carbon ledger reconciled against physical quantities.
