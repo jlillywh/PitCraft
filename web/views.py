@@ -1,5 +1,6 @@
 """HTTP endpoints. All mine logic lives in the mine package; these are thin."""
 import json
+import math
 from pathlib import Path
 
 from django.http import HttpResponseBadRequest, JsonResponse
@@ -46,8 +47,10 @@ def api_orebody(request):
     if raw_cutoff not in (None, ""):
         try:
             cutoff = float(raw_cutoff)
+            if not math.isfinite(cutoff):
+                raise ValueError("non-finite")
         except ValueError:
-            return HttpResponseBadRequest("cutoff must be a number")
+            return HttpResponseBadRequest("cutoff must be a finite number")
     include_mined = str(request.GET.get("include_mined", "0")).lower() in ("1", "true", "yes")
     try:
         payload = get_world().orebody(source=source, cutoff=cutoff, include_mined=include_mined)
@@ -61,7 +64,14 @@ def api_tick(request):
     """Advance by real elapsed seconds (scaled by speed) and return changes."""
     try:
         body = json.loads(request.body or b"{}")
-        real_dt = float(body.get("real_dt", 0.0))
+        if not isinstance(body, dict):
+            return HttpResponseBadRequest("bad JSON")
+        raw_dt = body.get("real_dt", 0.0)
+        if isinstance(raw_dt, bool):
+            return HttpResponseBadRequest("real_dt must be a number")
+        real_dt = float(raw_dt)
+        if not math.isfinite(real_dt):
+            return HttpResponseBadRequest("real_dt must be a finite number")
     except (ValueError, TypeError):
         return HttpResponseBadRequest("real_dt must be a number")
     return JsonResponse(get_world().tick(real_dt))
@@ -70,7 +80,10 @@ def api_tick(request):
 @require_POST
 def api_command(request):
     try:
-        text = str(json.loads(request.body or b"{}").get("text", ""))
+        body = json.loads(request.body or b"{}")
+        if not isinstance(body, dict):
+            return HttpResponseBadRequest("bad JSON")
+        text = str(body.get("text", ""))
     except ValueError:
         return HttpResponseBadRequest("bad JSON")
     world = get_world()
@@ -128,6 +141,8 @@ def api_click(request):
         if isinstance(raw_x, bool) or isinstance(raw_y, bool):
             return HttpResponseBadRequest("x and y must be numbers")
         x, y = float(raw_x), float(raw_y)
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return HttpResponseBadRequest("x and y must be finite numbers")
     except (ValueError, TypeError):
         return HttpResponseBadRequest("x and y must be numbers")
     try:

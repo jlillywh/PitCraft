@@ -23,6 +23,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V15** | Real DEM Terrain, 3D Auto-Router, Pad/Road Earthworks & Repose Dump Geometry: C⁰ turn-penalized T-junction auto-router, symmetric Lipschitz <=10% road grading, pad cut/fill balance & 37° dump conservation | `tests/verify/test_v15_dem_autoroute_earthworks_robustness.py` | ✅ PASS (7/7) |
 | **V16** | Multi-Excavator Fleet Stress, Conveyor/Pipeline Gating & Living-Mine Feedback: `needs_conveyor`/`needs_pipeline` gating, 4-EX/12-truck CAPEX/conservation, 80%/100%/96% hysteresis, all 5 Phase 18A events & Cloudburst dewatering fix | `tests/verify/test_v16_fleet_gating_events_robustness.py` | ✅ PASS (4/4) |
 | **V17** | Campaign Missions (M1–M4), Starter Scenarios & Live Star-Scoring Integrity: live `wall_fos` enforcement fix, 0–3★ rubrics, M1→M4 unlock chain & all 3 starters 48 h conservation | `tests/verify/test_v17_campaign_missions_robustness.py` | ✅ PASS (9/9) |
+| **V18** | Typed Command Parser, AI Agent Tool-Use Harness & Web API Security: malformed-command fuzzing, zero spoiler leakage, `max_turns` guard, non-dict JSON & NaN/Inf HTTP 400 guards, CSP & CSRF | `tests/verify/test_v18_commands_agent_security_robustness.py` | ✅ PASS (3/3) |
 
 ---
 
@@ -259,3 +260,17 @@ Every mine-building stage is verified against strict conservation invariants, in
 | All 4 campaign missions clean launch configuration | `M1–M4` | Exact `seed_code`, `climate_profile`, `budget_usd`, `zero_discharge=True`, `blueprint.mode=True`, `$0` initial CAPEX | Exact match across all 4 | `0.0` | ✅ PASS |
 
 - **Real campaign-scoring bug caught & fixed during V17 (`mine/missions.py`):** `evaluate_mission()` previously read `stats.get("pit_wall_fos", 2.0)` whereas live `MineSim.stats()` emits `"wall_fos"` — causing Missions 1, 2, and 4 Star 3 safety checks to silently default to `FoS = 2.0` and award the safety star even on failing pit walls (`wall_fos < 1.30`)! Fixed to read `stats.get("wall_fos")` first (with fallback to `pit_wall_fos` for unit-test compatibility), verified with `15/15` V17 + Phase 15 + owner tests green.
+
+---
+
+## Stage V18 — Typed Command Parser, AI Agent Tool-Use Harness & Web API Security (`tests/verify/test_v18_commands_agent_security_robustness.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Typed command parser lifecycle & 13 malformed/adversarial inputs | `demo` scenario | All core commands work; zero unhandled exceptions on bad quotes, NaN, out-of-range args | Clean string replies for all 13 bad inputs | `0` | ✅ PASS |
+| AI Agent tool-use loop, bad-tool recovery, `max_turns` cap & zero geology spoiler leakage | `AU-EASY-101` + fake Anthropic client | Hidden zone names/peaks absent from `describe_mine` & prompt; invalid tool returns `ok=False`; infinite loop stops at `max_turns=2` | Exact match | `0` | ✅ PASS |
+| Web API security headers, CSRF 403, non-dict JSON (`[]`/`123`/`null`), NaN/Inf & DEM magic rejection | All 7 POST endpoints + `/api/orebody` + `/api/dem/upload` | Strict CSP/nosniff/Referrer/COOP; `35/35` malformed POSTs return HTTP 400 (zero 500s); NaN/Inf & spoofed DEMs return 400; CSRF blocks with 403 | All pass cleanly | `0` | ✅ PASS |
+
+- **Real API robustness bugs caught & fixed during V18 (`web/views.py`):**
+  1. `api_tick()` and `api_command()` previously called `.get(...)` on `json.loads(...)` without checking `isinstance(body, dict)`, raising `AttributeError` (HTTP 500) on valid non-dict JSON bodies (`[]`, `123`, `null`).
+  2. `api_tick()`, `api_click()`, and `api_orebody()` previously accepted `NaN` / `Infinity` (and `bool` for `real_dt`) without `math.isfinite()` validation. Fixed all 4 endpoints to return clean HTTP 400 (`18/18` V18 + agent + CSP + rate-limit + owner tests green).
