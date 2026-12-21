@@ -26,8 +26,8 @@ def _economic_params(cfg: dict, block_model: BlockModel) -> dict[str, float]:
     pf = float(bl.get("powder_factor_kg_t", 0.25))
     route = str(pl.get("route", block_model.preset.get("default_route", "cil"))).lower()
     rspec = PROCESSING_ROUTES.get(route, PROCESSING_ROUTES["cil"])
-    recovery = float(pl.get("recovery", rspec["default_recovery"]))
-    proc_cost = float(rspec.get("unit_cost_usd_t", ec.get("processing_cost_usd_t", 18.0)))
+    recovery = float(rspec["default_recovery"] if route != "cil" else pl.get("recovery", rspec["default_recovery"]))
+    proc_cost = float(rspec.get("cost_usd_t", ec.get("processing_cost_usd_t", 18.0)))
     mine_cost = (
         float(ec.get("mining_cost_usd_t", 3.20))
         + pf * float(ec.get("explosives_cost_usd_kg", 1.50))

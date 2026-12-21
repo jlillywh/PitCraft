@@ -19,6 +19,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V11** | Geotechnical Slope Stability, Wall FoS & Pit Pushback Robustness: Culmann hand calc, C⁰ monotonic sweeps, live FoS interlock & 4-way pushbacks | `tests/verify/test_v11_geotech_pushback_robustness.py` | ✅ PASS (7/7) |
 | **V12** | Subsurface 3D Resource Estimation, Ore-Domain Metallurgy & Drill-Infill Robustness: k-NN IDW convergence, JORC classes, cutoff monotonicity, domain penalties & Au-Cu dual conservation | `tests/verify/test_v12_subsurface_metallurgy_robustness.py` | ✅ PASS (9/9) |
 | **V13** | Save/Load Round-Trip, Day-1 Restart & 30-Day Campaign Replay Integrity: lossless mid-run/mid-expansion save-load, Iron dilution penalty, Day-1 rewind fidelity & 30-day multi-system stability | `tests/verify/test_v13_save_restart_replay_integrity.py` | ✅ PASS (4/4) |
+| **V14** | Pit Shell Optimizer, Blueprint Mentor Rules & API/Tool Contracts: route cost/recovery fix, sloped-wall hand calc, RF/Lane NPV curve, all 6 Mentor rules & executable fixes | `tests/verify/test_v14_optimizer_mentor_contracts.py` | ✅ PASS (7/7) |
 
 ---
 
@@ -197,3 +198,17 @@ Every mine-building stage is verified against strict conservation invariants, in
 - **Real serialization & rewind bugs caught & fixed during V13 (`mine/save.py`, `mine/world.py`):**
   1. `mine/save.py`: `ProcessingPlant.iron_revenue_penalty_usd`, `sim.powder_factor`, `sim.dispatch_mode`, `sim.dump_queue_s`, and campaign progression (`active_mission_id`, `unlocked_missions`, `mission_best_stars`, `active_scenario`, `expansion_actions_count`) were previously omitted on save/load (causing Iron cash balance jumps and lost mission/dispatch/Kuz-Ram state on reload); also initialized `sim._last_construction_t = t_now` on restore.
   2. `mine/world.py`: `restart_simulation()` previously dropped `dump.max_lifts`, `tsf.target_freeboard_m`, `wp.target_depth_m`, `climate_profile`, `powder_factor`, `dispatch_mode`, `availability_factor`, and campaign mission state on Day-1 rewind. All preserved cleanly with `16/16` V13 + save + restart + events + owner tests green.
+
+---
+
+## Stage V14 — Pit Shell Optimizer, Blueprint Mentor Rules & Contract Verification (`tests/verify/test_v14_optimizer_mentor_contracts.py`)
+
+| Check | Scenario / Seed | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Optimizer route economics (`cost_usd_t` & `default_recovery`) | `gold/cil`, `gold/heap_leach`, `copper/flotation`, `iron/beneficiation` | Exact match to `PROCESSING_ROUTES` (`$18/$7/$14/$6`, `0.92/0.82/0.88/0.90`) | Exact match across all 4 routes | `0.0` | ✅ PASS |
+| 3D sloped-wall pit shell evaluation vs. independent bench loop & slope-cone monotonicity | `AU-EASY-101` (`75°/2m` vs `58°/6m`) | Exact ore/waste/revenue/cost/net value match; flatter cone `<` steeper cone rock volume | Exact hand-calc match; flatter cone strictly smaller | `< $1.00` / `< 1.0 t` | ✅ PASS |
+| Nested RF 0.65 / RF 1.0 shells & 8-point Lane NPV cutoff curve | `AU-EASY-101`, `CU-EASY-404`, `FE-STD-303` | Positive bounded shells; monotonic non-increasing ore & non-decreasing grade; optimal NPV == curve max | Exact across all 3 commodities | `0.0` | ✅ PASS |
+| All 6 Blueprint Mentor rules, deduction/grade math & one-tap fix execution | `AU-EASY-101` + `sample` DEM | All 6 rules (`ore_sterilization`, `tsf_sizing`, `haul_road_grade`, `storm_hydrology`, `geotech_fos`, `closure_rehab`) triggered; exact score/grade; fixes execute cleanly | All 6 triggered & fixes executed (`ok=True`) | `0` | ✅ PASS |
+| Tool registry & `/api/tool` unknown-tool HTTP 400 contract | `TOOL_SPECS` vs `TOOLS` + Django test client | 100% callable specs; clean HTTP 400 with restart hint on unknown tool | Exact match | `0` | ✅ PASS |
+
+- **Real optimizer bug caught & fixed during V14 (`mine/optimize.py`):** `_economic_params()` previously looked up `rspec.get("unit_cost_usd_t", ...)` instead of `PROCESSING_ROUTES`' actual key `"cost_usd_t"`, and always used `[plant].recovery = 0.92` from `pitcraft.toml` even on non-CIL routes — causing Iron (`$6/t`) and Heap Leach (`$7/t`) pit shells and Lane cutoff curves to be overcharged at `$18/t` (3× too high!). Fixed to read `rspec["cost_usd_t"]` and route-specific `default_recovery` (`25/25` V14 + Mentor + tools + owner tests green).
