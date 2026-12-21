@@ -290,7 +290,7 @@ def test_gemini_schema_conversion_converts_all_tools_and_strips_additional_prope
         if decl.name in {
             "confirm_build", "cancel_build", "start", "pause", "status",
             "describe_mine", "exploration_summary", "economics_summary", "water_balance_summary",
-            "restart_simulation", "reset_mine",
+            "closure_economics_summary", "restart_simulation", "reset_mine",
         }:
             assert decl.parameters is None
         else:

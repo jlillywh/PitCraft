@@ -128,6 +128,14 @@ processing_cost_usd_t = 18.00 # milling & leaching cost (USD per tonne ore mille
 ga_cost_usd_day = 15000.0   # site G&A overhead (USD per simulated day)
 drilling_cost_usd_m = 120.0 # exploration drilling cost (USD per metre drilled)
 
+[closure]
+rehab_cost_usd_m2 = 8.50         # progressive waste/PAF pad re-contouring, topsoil spreading & revegetation cost (USD/m2)
+closure_bond_usd_m2 = 4.00       # environmental closure bond liability per m2 of unrehabilitated disturbed footprint (USD/m2)
+rehab_topsoil_thickness_m = 0.30 # organic topsoil cover depth spread onto rehabilitated pads (m)
+rehab_runoff_coeff = 0.20        # reduced post-rehabilitation vegetated surface runoff coefficient
+discount_rate_annual = 0.08      # annual real discount rate (8%) for mine-life NPV & IRR valuation
+availability_factor = 1.0        # equipment shift availability multiplier (1.0 = 24/7, 0.85 = typical two-12h-shift)
+
 [tailings]
 default_width_m = 120.0     # default TSF basin east-west width
 default_length_m = 100.0    # default TSF basin north-south length

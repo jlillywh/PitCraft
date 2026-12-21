@@ -994,13 +994,28 @@ function buildLayout(layout) {
     const isPaf = dump.waste_class === 'paf';
     const isTopsoil = dump.kind === 'topsoil';
     const capState = String(dump.capacity_state || 'normal');
-    const outlineCol = capState === 'full'
-      ? 0xef4444
-      : (capState === 'high'
-        ? 0xf59e0b
-        : (isOre ? 0xffd54f : (isPaf ? 0xc084fc : (isTopsoil ? 0x4ade80 : 0xffffff))));
+    const isRehab = !isTopsoil && Number(dump.rehab_frac || 0) > 0.05;
+    const outlineCol = isRehab
+      ? 0x22c55e
+      : (capState === 'full'
+        ? 0xef4444
+        : (capState === 'high'
+          ? 0xf59e0b
+          : (isOre ? 0xffd54f : (isPaf ? 0xc084fc : (isTopsoil ? 0x4ade80 : 0xffffff)))));
     g.add(outline(dump.rect, outlineCol));
     const [dx, dy, dw, dl] = dump.rect;
+    // Phase 13C 3D visual: lush reclaimed green vegetation cover on rehabilitated waste/PAF dumps
+    if (isRehab) {
+      const rf = Math.min(1.0, Number(dump.rehab_frac));
+      const vegZ = heightAt(dx + dw * 0.5, dy + dl * 0.5) + 0.35;
+      const vegMat = new THREE.MeshStandardMaterial({
+        color: 0x3f8f47, roughness: 0.92, metalness: 0.02, transparent: true, opacity: 0.55 + 0.30 * rf,
+      });
+      const veg = new THREE.Mesh(new THREE.PlaneGeometry(dw * (0.5 + 0.45 * rf), dl * (0.5 + 0.45 * rf)), vegMat);
+      veg.rotation.x = -Math.PI / 2;
+      veg.position.copy(toV(dx + dw * 0.5, dy + dl * 0.5, vegZ));
+      g.add(veg);
+    }
     // Phase 11 3D visual cue: expanded engineered lift envelope wireframe when max_lifts > 3
     if (!isTopsoil && Number(dump.max_lifts || 3) > 3) {
       const baseZ = heightAt(dx + dw * 0.5, dy + dl * 0.5);
@@ -4573,9 +4588,12 @@ function renderInspectorActions(hit, pinned) {
     });
   } else if (hit.type === 'dump') {
     const lifts = Number(it.max_lifts ?? 3);
+    const rehabBtn = it.kind === 'waste' && Number(it.rehab_frac || 0) < 0.99
+      ? `<button id="btn-ed-dump-rehab" type="button" class="insp-edit-btn secondary" title="Re-spread salvaged organic topsoil onto this pad to revegetate and reduce closure bond">Rehabilitate Pad</button>`
+      : '';
     const liftRow = it.kind !== 'topsoil'
-      ? `<div class="insp-edit-title">Expand Pad Storage (Current: ${lifts} lifts)</div>
-         <div class="insp-edit-row"><button id="btn-ed-dump-lift" type="button" class="insp-edit-btn">+1 Lift Capacity ($120k CAPEX)</button></div>
+      ? `<div class="insp-edit-title">Expand Pad Storage (Current: ${lifts} lifts${Number(it.rehab_frac || 0) > 0 ? ` · Rehab ${Math.round(Number(it.rehab_frac) * 100)}%` : ''})</div>
+         <div class="insp-edit-row"><button id="btn-ed-dump-lift" type="button" class="insp-edit-btn">+1 Lift ($120k)</button>${rehabBtn}</div>
          <div class="insp-edit-sep"></div>`
       : '';
     box.innerHTML = `
@@ -4608,6 +4626,10 @@ function renderInspectorActions(hit, pinned) {
     refreshExtPrev();
     $('btn-ed-dump-lift')?.addEventListener('click', async () => {
       await callTool('expand_dump_capacity', { dump_id: hit.id, extra_lifts: 1 });
+      lastInspActionKey = '';
+    });
+    $('btn-ed-dump-rehab')?.addEventListener('click', async () => {
+      await callTool('rehabilitate_dump', { dump_id: hit.id, fraction: 1.0 });
       lastInspActionKey = '';
     });
     $('btn-ed-dump-ext')?.addEventListener('click', async () => {
@@ -5017,6 +5039,18 @@ function updateHud(state) {
     pcfEl.textContent = fmtUsd(projCf);
     pcfEl.classList.toggle('pos', projCf > 0);
     pcfEl.classList.toggle('neg', projCf < 0);
+  }
+  if ($('s-npv-irr')) {
+    const npv = Number(s.npv_usd ?? 0);
+    const irr = s.irr_pct != null ? `${Number(s.irr_pct).toFixed(1)}%` : '–';
+    $('s-npv-irr').textContent = `${fmtUsdM(npv)} · ${irr}`;
+    $('s-npv-irr').className = npv > 0 ? 'pos' : (npv < 0 ? 'neg' : '');
+  }
+  if ($('s-closure-bond')) $('s-closure-bond').textContent = fmtUsd(Number(s.closure_bond_usd ?? 0));
+  if ($('s-rehab-pct')) {
+    const rp = Number(s.rehab_pct ?? 0);
+    $('s-rehab-pct').textContent = `${rp.toFixed(1)}%`;
+    $('s-rehab-pct').className = rp > 0 ? 'pos' : '';
   }
   renderCashflowChart(s.cashflow_history, budget, cashBal, fmtUsdM);
 

@@ -342,6 +342,9 @@ def test_tool_specs_match_callable_tools():
         "set_climate_profile",
         "trigger_storm_event",
         "load_scenario",
+        "rehabilitate_dump",
+        "set_shift_availability",
+        "closure_economics_summary",
         "engineering_tutor",
         "message_developer",
     }

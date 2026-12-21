@@ -175,8 +175,27 @@ Planned future scope:
 ## 🔜 Phase 13 – Deep Local Mining Engineering & Hydrology
 1. ✅ **13A — Seasonal Climate Time-Series, Storm Surge Hydrology & GoldSim-Style Water Balance Flow Diagram:** Multi-year wet/dry seasonal rainfall & evaporation regimes (`steady`, `temperate_seasonal`, `monsoon_tropical`, `arid_desert`, plus custom 12-month arrays via `set_climate_profile`), analytically integrated 1-in-100-year design storm surges (`trigger_storm_event` with triangular SCS hyetograph & live Storm Surge feedback alert), lossless save/load persistence, and an interactive GoldSim-style SVG Water Balance Flow Diagram + 365-day Seasonal Hydrograph (`#water-diagram-panel`, click-node 3D inspection, exact `0.0 m³` closure).
 2. ✅ **13B — True Lateral Pit Pushbacks & Phase-2 Expansion Polygons:** Completed above in Phase 11b/13B (`Pit.pushback_lateral`, `Dump.expand_footprint`, live pre-confirm delta previews, 3D upstream/downstream network highlighting, road-crossing guard, and wall-ramp re-anchoring), plus **Phase 13A/13B Visual & Simulation Realism Audit** (`scripts/record_phase13_audit.mjs`: eliminated 5–7 m mid-air equipment floating during pushback relocations & blast-hold returns via ground-hugging `moveToward`, refined translucent blast dust wisps & skipped stale plumes on multi-hour time-skips, fixed `#fp-mat-sub` ellipsis truncation and `1280px` toolbar clipping).
-3. ⏸️ **13C — Mine Closure, Progressive Rehabilitation & NPV/IRR Lifecycle Economics *(Held per CEO — parked on branch `wip/13c`)*:** Re-spread salvaged organic topsoil from Topsoil Pile onto finished waste dump lifts, track closure bonding/rehab costs, and compute full mine-life NPV, IRR, and payback dashboard alongside equipment availability/shift schedules.
-4. ⬜ **13D — Grade-Limited Real DEM Haulage & Custom GeoTIFF Site Import:** Couple rimpull-limited truck speeds to actual 3D terrain slope on sloped DEM haul roads (`data/sample_valley.asc` + GeoTIFF upload) and add interactive haul-road/pipe waypoint re-routing.
+3. ✅ **13C — Mine Closure, Progressive Rehabilitation & NPV/IRR Lifecycle Economics:** Re-spread salvaged organic topsoil from Topsoil Pile onto finished waste/PAF dump lifts (`rehabilitate_dump` with exact `0.0 t` topsoil balance closure, 3D reclaimed vegetation overlay + emerald outline, and reduced environmental closure bond), shift availability factor (`set_shift_availability`), and full mine-life NPV (@8%), IRR (bisection solver), payback, and closure bond metrics (`compute_lifecycle_economics`, `closure_economics_summary`, Dashboard KPIs, lossless save/load).
+## 🔜 Phase 14 – Blueprint Mode & Automated Staged Construction *(Top Priority — Inbox #9)*
+Two-phase greenfield mine development from a blank canvas: lay out the full mine plan in 2D top-down blueprint view first, then watch the simulator build the mine from scratch in engineering dependency order before mining operations begin.
+
+**Design Note:**
+- **UX Flow:** Toggle `Blueprint Mode (2D)` in the toolbar/View menu → camera smoothly snaps to top-down 2D plan view with a blueprint grid overlay. Every draw/propose tool places **planned** dashed-cyan footprints (zero instant 3D construction, `$0` upfront CAPEX, live estimated total CAPEX & schedule readout). Clicking **Start / Launch Construction** returns to 3D and executes the staged build queue in simulated time with a live Construction Schedule HUD pill and animated earthworks/site-prep equipment.
+- **Data Model (`planned` → `building` → `built`):** Every facility (`Pit`, `Dump`, `Plant`, `TSF`, `WaterPond`, `Road`, `Conveyor`, `Pipeline`, `Channel`, `WaterPipe`, `Pump`) carries `build_status` (default `"built"`), `build_progress` (`0.0..1.0`), and `build_duration_s`. A site-level `early_works` block tracks auto-sited temporary construction trailer/office, equipment laydown stockyard, and initial pit access road.
+- **Sequencing & Durations (Dependency-Ordered SimPy Process):**
+  1. *Stage 1 — Early Works (`12–24 h`):* Site office trailer, equipment laydown yard, initial pit access road.
+  2. *Stage 2 — Roads, Channels & Water Pipes (`~6 h / 100 m`):* Grade haul roads, excavate diversion/drainage channels, lay dewatering pipes & pump stations.
+  3. *Stage 3 — Pad Site-Prep & Liners (`12–18 h / pad`):* Topsoil Pile, Waste/PAF Dumps, Ore Stockpile, Water Ponds (progressive CAPEX debit as each completes).
+  4. *Stage 4 — Heavy Facilities & Conveyors (`24–48 h / unit`):* Processing Plant, Ore Conveyor, Slurry Pipeline, TSF starter dam.
+  5. *Stage 5 — Operations Handover:* Once Early Works + Pit access + Topsoil/Waste pads are `built`, pit topsoil stripping, overburden free-dig, and haulage unlock automatically.
+- **Backwards Compatibility:** Existing saves (`save.py`), `load_scenario` presets, and direct `propose_*`/`confirm_build` outside Blueprint Mode default to `build_status = "built"` (`build_progress = 1.0`) — zero breaking changes. `save.py` serializes `blueprint_mode`, `early_works`, and per-facility `build_status`/`build_progress` losslessly.
+
+**Dev Inbox Triage (IDs #7–#8):**
+- **Inbox #7 (Day counter bug after 30-day fast-forward):** Fixed in `app.js` (`updateHud(state)` runs before `applyTerrainDiff`/`updateLayout` inside a guarded try/catch); add an explicit `advance 30 d` → `Day 31` regression assertion in the browser audit.
+- **Inbox #8 (Stockpile tipping / dozer spreading / FEL reclaim hopper animations):** Core 3D elements are in place (multi-bay dump-crest tipping, stockpile spreading dozer, ROM wheel loader + reclaim hopper); schedule a focused choreography polish pass to make the dozer push-across-lift and FEL scoop-to-hopper cycles unmistakably legible in close-up.
+
+## ⬜ Phase 13D – Grade-Limited Real DEM Haulage & Custom GeoTIFF Site Import *(Queued after Phase 14)*
+- Couple rimpull-limited truck speeds to actual 3D terrain slope on sloped DEM haul roads (`data/sample_valley.asc` + GeoTIFF upload) and add interactive haul-road/pipe waypoint re-routing.
 
 ## Quality gaps (`WEB_APP_STANDARDS.md` audit — close 1 gap/shift with automated check)
 1. ✅ **Strict CSP header + automated enforcement test:** Added `web/middleware.py` (`ContentSecurityPolicyMiddleware` with per-request cryptographic nonce, zero `'unsafe-inline'`/`'unsafe-eval'` in `script-src`, `object-src 'none'`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`) + `tests/test_csp_security.py`.
@@ -187,6 +206,5 @@ Planned future scope:
 6. **Performance & Release Hygiene:** Track Lighthouse performance (≥ 80 target) and main-thread long-task budget (< 200 ms during normal sim), and add `CHANGELOG.md` + `DEPLOY_LOG.md` before first hosted release.
 
 ## Open CEO Questions
-- **Next milestone after 13A/13B Visual Audit:** Resume **13C** (from `wip/13c`), jump to **13D** (Grade-Limited DEM Haulage), or focus on closing the `WEB_APP_STANDARDS.md` Quality gaps first?
-- **Git push gate:** Local `main` has verified Phase 11b/13B + Phase 13A + Visual Realism Audit commits ready — approve push to `origin/main`, or keep local?
-- **Phase 12 Heroku timing:** Keep cloud hosting deferred while advancing local engineering depth and quality gates?
+- **Git push gate:** Local `main` has verified Phase 11b/13B + 13A + Realism Audit + CSP Gap #1 + Phase 13C commits ready — approve push to `origin/main`, or keep local?
+- **Phase 12 Heroku timing:** Keep cloud hosting deferred while building Phase 14 (Blueprint & Staged Construction) and closing `WEB_APP_STANDARDS.md` quality gates?

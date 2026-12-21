@@ -519,3 +519,96 @@ def compute_economics(
         "budget_remaining_pct": round((cash_balance / budget) * 100.0, 1) if budget > EPS else 0.0,
         "cost_per_oz_usd": round(cost_per_oz, 2) if cost_per_oz is not None else None,
     }
+
+
+def compute_lifecycle_economics(
+    cfg: dict,
+    *,
+    econ: dict,
+    sim_time_s: float,
+    disturbed_area_m2: float,
+    rehab_area_m2: float,
+    rehab_cost_usd: float,
+    remaining_pit_bank_m3: float,
+    dug_t: float,
+    ore_stockpile_t: float,
+    plant_tpd: float,
+) -> dict:
+    """Phase 13C: Compute Closure Bond Liability, Progressive Rehab %, Mine-Life NPV (@8%), IRR & Payback."""
+    cl = cfg.get("closure", {})
+    bond_rate = float(cl.get("closure_bond_usd_m2", 4.00))
+    disc_r = max(0.001, min(0.50, float(cl.get("discount_rate_annual", 0.08))))
+
+    disturbed = max(0.0, float(disturbed_area_m2))
+    rehab = min(disturbed, max(0.0, float(rehab_area_m2)))
+    unrehab = max(0.0, disturbed - rehab)
+    rehab_pct = (rehab / disturbed * 100.0) if disturbed > EPS else 0.0
+    closure_bond_usd = unrehab * bond_rate
+
+    capex_usd = float(econ.get("capex_usd", 0.0)) + float(econ.get("drilling_cost_usd", 0.0))
+    net_op_cf = float(econ.get("net_cashflow_usd", 0.0))
+    sim_days = max(sim_time_s / 86400.0, 0.0)
+    daily_net_cf = (net_op_cf / sim_days) if sim_days >= 0.05 else 0.0
+
+    # Estimate remaining mine life from unmined pit rock + ROM stockpile
+    bank_dens = float(cfg.get("material", {}).get("bank_density_t_m3", 2.7))
+    rem_rock_t = max(0.0, float(remaining_pit_bank_m3)) * bank_dens
+    if sim_days >= 0.05 and dug_t > EPS:
+        mine_tpd = max(500.0, dug_t / sim_days)
+        rem_mine_days = rem_rock_t / mine_tpd
+    else:
+        rem_mine_days = 0.0
+    rem_mill_days = (max(0.0, float(ore_stockpile_t)) / max(float(plant_tpd), 1.0)) if plant_tpd > EPS else 0.0
+    rem_life_days = min(3650.0, max(rem_mine_days, rem_mill_days))
+    total_life_years = max(0.25, (sim_days + rem_life_days) / 365.0)
+
+    # Build annual cashflow stream [CF_0 = -CAPEX, CF_1..CF_N = annual operating CF, CF_N -= closure_bond]
+    n_years = max(1, min(15, int(round(total_life_years + 0.49))))
+    ann_cf = daily_net_cf * 365.0
+    if sim_days < 0.05 or capex_usd <= EPS:
+        npv_usd = -capex_usd - float(rehab_cost_usd)
+        irr_pct = None
+        payback_days = None
+    else:
+        flows = [-capex_usd - float(rehab_cost_usd)]
+        # Project remaining operating years proportionally (realized + remaining)
+        total_op_days = sim_days + rem_life_days
+        for yr in range(1, n_years + 1):
+            yr_days = min(365.0, max(0.0, total_op_days - (yr - 1) * 365.0))
+            cf_y = daily_net_cf * yr_days
+            if yr == n_years:
+                cf_y -= closure_bond_usd
+            flows.append(cf_y)
+        npv_usd = sum(cf / ((1.0 + disc_r) ** t) for t, cf in enumerate(flows))
+        payback_days = (capex_usd / daily_net_cf) if daily_net_cf > 1.0 else None
+
+        # Robust bisection IRR solver when cashflow stream changes sign
+        def _npv_at(rate: float) -> float:
+            return sum(cf / ((1.0 + rate) ** t) for t, cf in enumerate(flows))
+
+        lo, hi = -0.45, 2.50
+        f_lo, f_hi = _npv_at(lo), _npv_at(hi)
+        if f_lo * f_hi <= 0.0:
+            for _ in range(36):
+                mid = 0.5 * (lo + hi)
+                if _npv_at(mid) * f_lo <= 0.0:
+                    hi = mid
+                else:
+                    lo = mid
+                    f_lo = _npv_at(mid)
+            irr_pct = round(0.5 * (lo + hi) * 100.0, 1)
+        else:
+            irr_pct = None
+
+    return {
+        "disturbed_area_m2": round(disturbed, 1),
+        "rehab_area_m2": round(rehab, 1),
+        "rehab_pct": round(rehab_pct, 1),
+        "rehab_cost_usd": round(float(rehab_cost_usd), 2),
+        "closure_bond_usd": round(closure_bond_usd, 2),
+        "discount_rate_pct": round(disc_r * 100.0, 1),
+        "remaining_life_days": round(rem_life_days, 1),
+        "npv_usd": round(npv_usd, 2),
+        "irr_pct": irr_pct,
+        "payback_days": round(payback_days, 1) if payback_days is not None else None,
+    }

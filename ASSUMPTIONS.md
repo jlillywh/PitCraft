@@ -215,6 +215,16 @@ Keep the two in step.
 | feedback.fleet_queue_warn_pct | 0.25 (25%) | Truck queue-time share of cycle above which the Fleet Advisor recommends adding an excavator or upgrading bucket capacity. |
 | feedback.fleet_idle_warn_pct | 0.35 (35%) | Excavator idle fraction (with no upstream holds) above which the Fleet Advisor recommends adding haul trucks. |
 
+## Mine Closure, Rehabilitation & Lifecycle Economics (Phase 13C)
+| Key | Value | Reason |
+|---|---|---|
+| closure.rehab_cost_usd_m2 | $8.50 / m² | Progressive waste/PAF dump re-contouring, topsoil re-spreading, and revegetation unit cost. |
+| closure.closure_bond_usd_m2 | $4.00 / m² | Environmental financial assurance bond held per m² of unrehabilitated disturbed mine footprint (released as pads are rehabilitated). |
+| closure.rehab_topsoil_thickness_m | 0.30 m | Organic topsoil cover thickness reclaimed from Topsoil Pile and spread onto rehabilitated dump lifts. |
+| closure.rehab_runoff_coeff | 0.20 | Vegetated post-rehabilitation surface runoff coefficient (down from 0.45 bare waste rock) plus 80% ARD infiltration reduction. |
+| closure.discount_rate_annual | 0.08 (8%/yr) | Standard mining project real discount rate for mine-life NPV and IRR valuation. |
+| closure.availability_factor | 1.0 (24/7) | Default continuous availability (tunable down to e.g. 0.85 via `set_shift_availability` for realistic shift-change/maintenance schedules). |
+
 ## Haul route
 | Key | Value | Reason |
 |---|---|---|

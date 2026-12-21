@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+import numpy as np
 import simpy
 
 from .config import bucket_payload_t, kmh_to_ms
@@ -23,6 +24,7 @@ from .plant import (
     ProcessingPlant,
     compute_economics,
     compute_layout_capex,
+    compute_lifecycle_economics,
 )
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
@@ -266,6 +268,11 @@ class MineSim:
         self.dump_queue_s: float = 0.0
         self.active_scenario: str = ""
         self.expansion_actions_count: int = 0
+        # Phase 13C: Progressive rehabilitation, closure bonding & shift availability
+        cl_cfg = cfg.get("closure", {})
+        self.rehab_cost_usd: float = 0.0
+        self.topsoil_rehab_t: float = 0.0
+        self.availability_factor: float = max(0.5, min(1.0, float(cl_cfg.get("availability_factor", 1.0))))
 
         pl = cfg.get("plant", {})
         self.plant_step_s = float(pl.get("step_s", 300.0))
@@ -1444,6 +1451,99 @@ class MineSim:
             # Keep first point + thin middle evenly + recent tail
             self.cashflow_history = [self.cashflow_history[0]] + self.cashflow_history[2::2]
 
+    def rehabilitate_dump(self, dump_id: int, fraction: float = 1.0) -> dict:
+        """Phase 13C: Progressively rehabilitate a Waste or PAF Dump by re-spreading salvaged organic topsoil."""
+        dump = self.mine_layout.dumps.get(dump_id)
+        if dump is None:
+            raise ValueError(f"Unknown dump id {dump_id}.")
+        if dump.kind not in ("waste",):
+            raise ValueError("Only Waste Dumps and PAF Dumps can be rehabilitated.")
+        if dump.placed_tonnes <= EPS:
+            raise ValueError(f"Dump {dump_id} has no placed waste rock to rehabilitate yet.")
+        target_frac = max(0.05, min(1.0, float(fraction)))
+        if target_frac <= dump.rehab_frac + 1e-4:
+            raise ValueError(f"Dump {dump_id} is already rehabilitated to {dump.rehab_frac * 100:.0f}%.")
+
+        delta_frac = target_frac - dump.rehab_frac
+        pad_area = float(dump.cells.size * self.terrain.cell_area)
+        delta_area = pad_area * delta_frac
+        cl = self.cfg.get("closure", {})
+        unit_cost = float(cl.get("rehab_cost_usd_m2", 8.50))
+        cover_m = float(cl.get("rehab_topsoil_thickness_m", 0.30))
+
+        # Reclaim organic topsoil from any Topsoil Pile (exact mass balance!)
+        want_ts_t = delta_area * cover_m * self.topsoil_density
+        used_ts_t = 0.0
+        for d_ts in self.mine_layout.dumps.values():
+            if d_ts.kind != "topsoil" or d_ts.placed_tonnes <= EPS:
+                continue
+            need = max(0.0, want_ts_t - used_ts_t)
+            if need <= EPS:
+                break
+            got_t, _ = d_ts.reclaim(need, self.topsoil_density, self.topsoil_swell)
+            used_ts_t += got_t
+
+        cost_usd = round(delta_area * unit_cost, 2)
+        dump.rehab_frac = target_frac
+        dump.rehab_area_m2 = round(pad_area * target_frac, 1)
+        dump.rehab_topsoil_t = round(dump.rehab_topsoil_t + used_ts_t, 1)
+        self.topsoil_rehab_t += used_ts_t
+        self.rehab_cost_usd += cost_usd
+        self.earthworks_capex_usd += cost_usd
+        self.expansion_actions_count += 1
+        self.record_cashflow_point(force=True)
+        lc = self.lifecycle_economics()
+        return {
+            "dump_id": dump_id,
+            "rehab_frac": round(dump.rehab_frac, 3),
+            "rehab_area_m2": dump.rehab_area_m2,
+            "topsoil_used_t": round(used_ts_t, 1),
+            "rehab_cost_usd": cost_usd,
+            "closure_bond_usd": lc["closure_bond_usd"],
+            "rehab_pct": lc["rehab_pct"],
+        }
+
+    def set_shift_availability(self, availability: float) -> float:
+        """Set equipment shift availability factor (0.5..1.0; e.g. 0.85 for two 12h shifts)."""
+        val = float(availability)
+        if not (0.5 <= val <= 1.0):
+            raise ValueError("availability must be between 0.50 and 1.00.")
+        self.availability_factor = val
+        return val
+
+    def lifecycle_economics(self, econ: dict | None = None) -> dict:
+        """Compute Phase 13C closure bond, rehab progress, mine-life NPV (@8%), IRR & payback."""
+        ec = econ if econ is not None else self.economics()
+        area_cell = self.terrain.cell_area
+        disturbed = 0.0
+        rehab = 0.0
+        for p in self.mine_layout.pits.values():
+            disturbed += float(p.rect[2] * p.rect[3])
+        for d in self.mine_layout.dumps.values():
+            a = float(d.cells.size * area_cell)
+            disturbed += a
+            rehab += float(getattr(d, "rehab_area_m2", 0.0))
+        for pl in self.mine_layout.plants.values():
+            disturbed += float(pl.rect[2] * pl.rect[3])
+        for tsf in self.mine_layout.tsfs.values():
+            disturbed += float(tsf.rect[2] * tsf.rect[3])
+
+        rem_pit_m3 = sum(max(0.0, p.design_volume_m3 - p.removed_bank_m3) for p in self.mine_layout.pits.values())
+        ore_sp_t = sum(d.placed_tonnes for d in self.mine_layout.dumps.values() if d.kind == "ore")
+        plant_tpd = sum(pl.throughput_tpd for pl in self.mine_layout.plants.values())
+        return compute_lifecycle_economics(
+            self.cfg,
+            econ=ec,
+            sim_time_s=self.env.now,
+            disturbed_area_m2=disturbed,
+            rehab_area_m2=rehab,
+            rehab_cost_usd=self.rehab_cost_usd,
+            remaining_pit_bank_m3=rem_pit_m3,
+            dug_t=self.dug_t,
+            ore_stockpile_t=ore_sp_t,
+            plant_tpd=plant_tpd,
+        )
+
     def economics(self) -> dict:
         """Compute live revenue, OPEX, CAPEX, cash balance, cashflow, and unit cash cost."""
         drilled_m = sum(dh.depth_m for dh in self.mine_layout.drillholes.values())
@@ -2282,7 +2382,40 @@ class MineSim:
             bx, by = self.terrain.cell_center(cell)
         if slot_idx <= 0:
             return bx, by, pit.floor_elevation()
-        # Space additional excavators laterally along the bench (~20 m bay spacing) inside the pit
+
+        # Place additional excavators (EX2, EX3...) on real remaining cells of the active bench
+        # ~18-26 m away from EX1 so they never stack on EX1 or overhang a deeper Phase 1 hole.
+        if not pit.complete and 0 <= pit.bench < len(pit.bench_orders):
+            b_ord = pit.bench_orders[pit.bench]
+            b_done = pit.bench_dug_done[pit.bench]
+            if b_ord.size > 1:
+                stride = max(1, b_ord.size // 180)
+                sub_ord = b_ord[::stride]
+                sub_done = b_done[::stride]
+                sample = sub_ord[~sub_done]
+                if sample.size == 0:
+                    sample = b_ord[~b_done][:180]
+                if sample.size > 0:
+                    nx = self.terrain.nx
+                    cs = self.terrain.cell
+                    sj, si = np.divmod(sample, nx)
+                    sx = (si + 0.5) * cs
+                    sy = (sj + 0.5) * cs
+                    dists = np.hypot(sx - bx, sy - by)
+                    target_d = 22.0 * ((slot_idx + 1) // 2)
+                    dx, dy = lx - bx, ly - by
+                    d0 = math.hypot(dx, dy)
+                    ux, uy = (-dy / d0, dx / d0) if d0 > EPS else (0.0, 1.0)
+                    sign = 1.0 if (slot_idx % 2 == 1) else -1.0
+                    side_proj = (sx - bx) * (sign * ux) + (sy - by) * (sign * uy)
+                    valid = dists >= 14.0
+                    if np.any(valid):
+                        score = np.abs(dists - target_d) - np.where(side_proj >= 0.0, 3.0, 0.0)
+                        score = np.where(valid, score, 1e9)
+                        best_i = int(np.argmin(score))
+                        return float(sx[best_i]), float(sy[best_i]), pit.floor_elevation()
+
+        # Fallback: space laterally along the bench (~20 m bay spacing) inside the pit
         dx, dy = lx - bx, ly - by
         d = math.hypot(dx, dy)
         ux, uy = (-dy / d, dx / d) if d > EPS else (0.0, 1.0)
@@ -2567,8 +2700,8 @@ class MineSim:
         return float(self.cfg.get("feedback", {}).get(key, default))
 
     def _effective_pass_time_s(self) -> float:
-        """Apply Phase 10.1 ore stockpile backpressure throttling when ROM stockpile is >= 80% full."""
-        base = self.pass_time_s
+        """Apply Phase 10.1 ore stockpile backpressure throttling and Phase 13C shift availability."""
+        base = self.pass_time_s / max(0.5, self.availability_factor)
         if self.stockpile is not None:
             thr = self._feedback_cfg("stockpile_throttle_pct", 0.80)
             fac = max(0.2, min(1.0, self._feedback_cfg("stockpile_throttle_factor", 0.50)))
@@ -3107,7 +3240,9 @@ class MineSim:
         topsoil_stockpiled_t = sum(
             d.placed_tonnes for d in self.mine_layout.dumps.values() if d.kind == "topsoil"
         )
-        topsoil_balance_error_t = self.topsoil_stripped_t - (topsoil_stockpiled_t + self.topsoil_on_trucks_t)
+        topsoil_balance_error_t = self.topsoil_stripped_t - (
+            topsoil_stockpiled_t + self.topsoil_on_trucks_t + self.topsoil_rehab_t
+        )
         ore_mass_error_t = self.ore_dumped_t - ore_stockpiled_t - self.ore_processed_t
         gold_balance_error_g = (
             self.gold_dug_g
@@ -3481,6 +3616,7 @@ class MineSim:
             pit_benches = 0
             pit_complete = False
         econ = self.economics()
+        lc = self.lifecycle_economics(econ)
         wb = self.water_balance()
         primary_tsf = self._primary_tsf()
         pit_for_geo = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
@@ -3609,6 +3745,15 @@ class MineSim:
             "cash_balance_usd": econ["cash_balance_usd"],
             "budget_remaining_pct": econ["budget_remaining_pct"],
             "cost_per_oz_usd": econ["cost_per_oz_usd"],
+            "disturbed_area_m2": lc["disturbed_area_m2"],
+            "rehab_area_m2": lc["rehab_area_m2"],
+            "rehab_pct": lc["rehab_pct"],
+            "rehab_cost_usd": lc["rehab_cost_usd"],
+            "closure_bond_usd": lc["closure_bond_usd"],
+            "npv_usd": lc["npv_usd"],
+            "irr_pct": lc["irr_pct"],
+            "payback_days": lc["payback_days"],
+            "availability_factor": round(self.availability_factor, 2),
             "cashflow_history": list(self.cashflow_history),
             "feedback_alerts": self.feedback_alerts(),
             "active_scenario": self.active_scenario,

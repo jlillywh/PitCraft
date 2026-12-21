@@ -125,6 +125,9 @@ def _serialize_world(world: World, name: str) -> dict:
                 "max_lifts": int(d.max_lifts),
                 "extension_count": int(getattr(d, "extension_count", 0)),
                 "extension_rects": list(getattr(d, "extension_rects", [])),
+                "rehab_frac": float(getattr(d, "rehab_frac", 0.0)),
+                "rehab_area_m2": float(getattr(d, "rehab_area_m2", 0.0)),
+                "rehab_topsoil_t": float(getattr(d, "rehab_topsoil_t", 0.0)),
                 "order": d.order.tolist() if getattr(d, "extension_count", 0) > 0 else None,
                 "placed_domains": {k: float(v) for k, v in d.placed_domains.items()},
             }
@@ -328,6 +331,9 @@ def _serialize_world(world: World, name: str) -> dict:
                 "free_dig_bank_m3": float(sim.free_dig_bank_m3),
                 "topsoil_stripped_m3": float(sim.topsoil_stripped_m3),
                 "topsoil_stripped_t": float(sim.topsoil_stripped_t),
+                "topsoil_rehab_t": float(sim.topsoil_rehab_t),
+                "rehab_cost_usd": float(sim.rehab_cost_usd),
+                "availability_factor": float(sim.availability_factor),
                 "explosives_kg": float(sim.explosives_kg),
                 "investor_budget_usd": float(sim.investor_budget_usd),
                 "cashflow_history": [dict(pt) for pt in sim.cashflow_history],
@@ -464,6 +470,9 @@ def _restore_world(world: World, data: dict) -> None:
                 dump.max_lifts = int(dd["max_lifts"])
             dump.extension_count = int(dd.get("extension_count", 0))
             dump.extension_rects = [list(r) for r in dd.get("extension_rects", [])]
+            dump.rehab_frac = float(dd.get("rehab_frac", 0.0))
+            dump.rehab_area_m2 = float(dd.get("rehab_area_m2", 0.0))
+            dump.rehab_topsoil_t = float(dd.get("rehab_topsoil_t", 0.0))
             if dd.get("order"):
                 dump.order = np.array(dd["order"], dtype=np.int64)
                 dump.base = orig_flat[dump.order].copy()
@@ -652,6 +661,9 @@ def _restore_world(world: World, data: dict) -> None:
         sim.free_dig_bank_m3 = float(sd.get("free_dig_bank_m3", 0.0))
         sim.topsoil_stripped_m3 = float(sd.get("topsoil_stripped_m3", 0.0))
         sim.topsoil_stripped_t = float(sd.get("topsoil_stripped_t", 0.0))
+        sim.topsoil_rehab_t = float(sd.get("topsoil_rehab_t", 0.0))
+        sim.rehab_cost_usd = float(sd.get("rehab_cost_usd", 0.0))
+        sim.availability_factor = float(sd.get("availability_factor", 1.0))
         sim.explosives_kg = float(sd["explosives_kg"])
         if "investor_budget_usd" in sd:
             sim.investor_budget_usd = float(sd["investor_budget_usd"])

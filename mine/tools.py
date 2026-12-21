@@ -3465,6 +3465,64 @@ def load_scenario(world: World, scenario_id: str) -> dict:
     return load_starter_scenario(world, scenario_id)
 
 
+def rehabilitate_dump(world: World, dump_id: int, fraction: float = 1.0) -> dict:
+    """Phase 13C: Progressively rehabilitate a Waste or PAF Dump by re-spreading organic topsoil and revegetating."""
+    try:
+        did = _to_int(dump_id, "dump_id")
+        frac = _to_float(fraction, "fraction")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        try:
+            res = world.sim.rehabilitate_dump(did, fraction=frac)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+    return {
+        "ok": True,
+        "message": (
+            f"Rehabilitated Dump {did} to {res['rehab_frac'] * 100:.0f}% ({res['rehab_area_m2']:,.0f} m2, "
+            f"topsoil re-spread {res['topsoil_used_t']:,.0f} t, cost ${res['rehab_cost_usd']:,.0f}; "
+            f"site closure bond reduced to ${res['closure_bond_usd']:,.0f})."
+        ),
+        **res,
+    }
+
+
+def set_shift_availability(world: World, availability: float = 0.85) -> dict:
+    """Phase 13C: Set equipment shift availability factor (0.50-1.00; e.g. 0.85 for two 12h shifts)."""
+    try:
+        val = _to_float(availability, "availability")
+    except ValueError as e:
+        return {"ok": False, "message": str(e)}
+    with world.lock:
+        try:
+            applied = world.sim.set_shift_availability(val)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+    return {
+        "ok": True,
+        "message": f"Equipment shift availability set to {applied * 100:.0f}% ({'24/7 continuous' if applied >= 0.99 else 'shift-adjusted'}).",
+        "availability_factor": round(applied, 2),
+    }
+
+
+def closure_economics_summary(world: World) -> dict:
+    """Phase 13C: Summarize progressive rehabilitation, closure bond liability, NPV (@8%), IRR & payback."""
+    with world.lock:
+        lc = world.sim.lifecycle_economics()
+    irr_txt = f"{lc['irr_pct']:.1f}%" if lc["irr_pct"] is not None else "n/a"
+    pb_txt = f"{lc['payback_days']:.0f} d" if lc["payback_days"] is not None else "n/a"
+    return {
+        "ok": True,
+        "message": (
+            f"Lifecycle Economics (r={lc['discount_rate_pct']:g}%): NPV ${lc['npv_usd']:,.0f} | IRR {irr_txt} | "
+            f"Payback {pb_txt} | Rehab {lc['rehab_pct']:.1f}% ({lc['rehab_area_m2']:,.0f}/{lc['disturbed_area_m2']:,.0f} m2) | "
+            f"Closure bond ${lc['closure_bond_usd']:,.0f}."
+        ),
+        **lc,
+    }
+
+
 def engineering_tutor(world: World, topic: str = "bottlenecks") -> dict:
     """Phase 11 Embedded AI Engineering Tutor: live telemetry diagnosis with Cause -> Effect -> Fix guidance."""
     t = str(topic or "bottlenecks").strip().lower()
@@ -3637,6 +3695,9 @@ TOOLS: dict[str, Callable] = {
     "set_climate_profile": set_climate_profile,
     "trigger_storm_event": trigger_storm_event,
     "load_scenario": load_scenario,
+    "rehabilitate_dump": rehabilitate_dump,
+    "set_shift_availability": set_shift_availability,
+    "closure_economics_summary": closure_economics_summary,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -4560,6 +4621,37 @@ TOOL_SPECS: list[dict] = [
             },
             "required": [],
         },
+    },
+    {
+        "name": "rehabilitate_dump",
+        "description": (
+            "Progressively rehabilitate a Waste Dump or PAF Dump by re-spreading organic topsoil from Topsoil Pile "
+            "and revegetating it, reducing site environmental closure bond liability and surface runoff."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "dump_id": {"type": "integer"},
+                "fraction": {"type": "number", "description": "Target rehabilitated fraction (0.05 to 1.0, default 1.0)."},
+            },
+            "required": ["dump_id"],
+        },
+    },
+    {
+        "name": "set_shift_availability",
+        "description": "Set equipment shift availability factor (0.50 to 1.00; e.g. 0.85 for two 12h shifts with shift changes).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "availability": {"type": "number"},
+            },
+            "required": ["availability"],
+        },
+    },
+    {
+        "name": "closure_economics_summary",
+        "description": "Return mine-life NPV (@8%), IRR, payback period, rehabilitation progress, and environmental closure bond liability.",
+        "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
         "name": "engineering_tutor",

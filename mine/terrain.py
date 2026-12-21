@@ -1282,6 +1282,10 @@ class Dump:
         }
         self.extension_count = 0
         self.extension_rects: list[list[float]] = []
+        # Phase 13C progressive rehabilitation & closure tracking
+        self.rehab_frac: float = 0.0
+        self.rehab_area_m2: float = 0.0
+        self.rehab_topsoil_t: float = 0.0
 
     def _order_cells(self, tip_xy: tuple[float, float]) -> np.ndarray:
         """Order placement cells: topsoil piles use back-to-front row layering (paddock dumping) so trucks
