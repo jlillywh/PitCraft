@@ -16,7 +16,7 @@
   </script>
 </head>
 <body class="hide-labels hide-dh-labels">
-  <div id="view"></div>
+  <main id="view" aria-label="3D Mine Simulation Viewport"></main>
 
   <header id="topbar">
     <nav class="menubar" role="menubar" aria-label="Application menu">
@@ -281,24 +281,24 @@
       </div>
       <div class="sub-slider">
         <div class="sub-slider-head"><span>Cutoff</span><span id="val-sub-cutoff">0.80 g/t</span></div>
-        <input id="rng-sub-cutoff" type="range" min="0" max="4" step="0.05" value="0.8">
+        <input id="rng-sub-cutoff" type="range" min="0" max="4" step="0.05" value="0.8" aria-label="Subsurface cutoff grade">
       </div>
       <div class="sub-slider">
         <div class="sub-slider-head"><span>Ground opacity</span><span id="val-sub-opacity">30%</span></div>
-        <input id="rng-sub-opacity" type="range" min="0.08" max="1" step="0.02" value="0.30">
+        <input id="rng-sub-opacity" type="range" min="0.08" max="1" step="0.02" value="0.30" aria-label="Subsurface ground opacity">
       </div>
       <hr class="opt-sep">
       <div class="sub-slider">
         <div class="sub-slider-head"><span>E–W Slice (X)</span><span id="val-sub-sx">500 m</span></div>
-        <input id="rng-sub-slice-x" type="range" min="10" max="500" step="5" value="500">
+        <input id="rng-sub-slice-x" type="range" min="10" max="500" step="5" value="500" aria-label="East-West cross-section slice">
       </div>
       <div class="sub-slider">
         <div class="sub-slider-head"><span>N–S Slice (Y)</span><span id="val-sub-sy">400 m</span></div>
-        <input id="rng-sub-slice-y" type="range" min="10" max="400" step="5" value="400">
+        <input id="rng-sub-slice-y" type="range" min="10" max="400" step="5" value="400" aria-label="North-South cross-section slice">
       </div>
       <div class="sub-slider">
         <div class="sub-slider-head"><span>Depth Cut (Z)</span><span id="val-sub-sz">0 m</span></div>
-        <input id="rng-sub-slice-z" type="range" min="0" max="95" step="5" value="0">
+        <input id="rng-sub-slice-z" type="range" min="0" max="95" step="5" value="0" aria-label="Depth slice elevation">
       </div>
       <div class="sub-checks">
         <label class="toggle"><input id="chk-sub-traces" type="checkbox" checked> Downhole traces</label>
@@ -723,7 +723,7 @@
         <button type="button" class="tutor-chip" data-tutor="geotech" title="Evaluate pit wall Factor of Safety and pore pressure">Wall FoS check</button>
       </div>
       <form id="cmd-form" autocomplete="off">
-        <input id="cmd" type="text" placeholder="Chat with the AI agent in plain English (e.g. 'propose a 60x40 evap pond here') or type a command">
+        <input id="cmd" type="text" aria-label="Chat with the AI mining engineer or type a command" placeholder="Chat with the AI agent in plain English (e.g. 'propose a 60x40 evap pond here') or type a command">
         <button id="btn-voice" type="button" title="Speak a command or plain-English request (Web Speech API)">Voice</button>
         <button type="submit">Send</button>
         <button id="btn-clear-clicks" type="button" title="Clear clicked P1–P10 map waypoint markers (use the Drillholes checkbox in the top bar to hide drillholes)">Clear points</button>

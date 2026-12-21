@@ -25,6 +25,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V17** | Campaign Missions (M1–M4), Starter Scenarios & Live Star-Scoring Integrity: live `wall_fos` enforcement fix, 0–3★ rubrics, M1→M4 unlock chain & all 3 starters 48 h conservation | `tests/verify/test_v17_campaign_missions_robustness.py` | ✅ PASS (9/9) |
 | **V18** | Typed Command Parser, AI Agent Tool-Use Harness & Web API Security: malformed-command fuzzing, zero spoiler leakage, `max_turns` guard, non-dict JSON & NaN/Inf HTTP 400 guards, CSP & CSRF | `tests/verify/test_v18_commands_agent_security_robustness.py` | ✅ PASS (3/3) |
 | **V19** | Full-Suite Release Security, 6-Stage Modeler Visual Audit & 3D Laptop-GPU Perf Gate: fixed WebGL geometry leak (`393 → 38`, 10.3× cut), 0 errors, refreshed `latest.png` + `demo.webm` | `scripts/release_security_audit.py` + `modeler_audit.mjs` + `test_3d_experience_perf.mjs` | ✅ PASS |
+| **V20** | WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene: `<main>` viewport landmark, 100% labeled controls (`6` subsurface/chat controls fixed), unique IDs, zero inline handlers, `:focus-visible` & `modeler_audit.mjs` | `tests/verify/test_v20_a11y_and_contracts.py` + `scripts/modeler_audit.mjs` | ✅ PASS (2/2) |
 
 ---
 
@@ -289,3 +290,15 @@ Every mine-building stage is verified against strict conservation invariants, in
 - **Real Three.js WebGL GPU geometry leak caught & fixed during V19 (`web/static/web/js/app.js`):**
   1. `box(w, h, d, m, x, y, z)` previously allocated a new `THREE.BoxGeometry(w, h, d)` on every call (~200+ static boxes across trucks, excavators, plants, and site props), AND `removeExcavator()`, `clearTopsoilCrew()`, `clearEquipment()`, `updateTopsoilCrewTargets()`, and `setTargets()` called `scene.remove(obj)` without disposing geometries — pushing WebGL `geometries` to **`393`** (failing the `<= 300` leak budget).
   2. Switched `box()` to share a single `UNIT_BOX_GEO` (`userData.shared = true`, scaled via `b.scale.set(w, h, d)`, keeping `load` on its own unscaled geometry), guarded `removeGroup()` against disposing shared geometries, and routed all equipment/topsoil-crew teardown through `removeGroup(obj, false)` — cutting WebGL geometries **10.3×** from **`393 → 38`** (`30` during construction, `38` during full operations) with zero visual regressions verified in rendered screenshots.
+
+---
+
+## Stage V20 — WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene (`tests/verify/test_v20_a11y_and_contracts.py`)
+
+| Check | Scope | Expected | Observed | Result |
+|---|---|---|---|---|
+| HTML5 landmarks, `lang="en"`, unique DOM IDs & CSP importmap nonce | Rendered `/` response | `<main>`, `<header>`, `<nav>`, `role="dialog"`, `0` duplicate IDs, `0` inline `on*=` handlers | All pass cleanly | ✅ PASS |
+| 100% accessible names across all `<button>`, `<input>`, `<select>`, `<textarea>` controls | `web/templates/web/index.html` (`137` buttons, `55` form controls) | `0` unlabeled controls | `0` unlabeled (fixed `6` subsurface sliders + `#cmd` input) | ✅ PASS |
+| Keyboard `:focus-visible` & light/dark CSS theme tokens + 6-stage `modeler_audit.mjs` | `web/static/web/css/app.css` + headless Chromium | Visible focus ring, theme parity, `0` console/layout errors | Passed (`7/7` pytest + `6/6` modeler audit) | ✅ PASS |
+
+- **Real WCAG 2.1 AA accessibility gaps fixed during V20 (`web/templates/web/index.html`):** Upgraded `#view` from `<div>` to a `<main id="view" aria-label="3D Mine Simulation Viewport">` landmark and added descriptive `aria-label` attributes to the 5 subsurface 3D sliders (`#rng-sub-cutoff`, `#rng-sub-opacity`, `#rng-sub-slice-x/y/z`) and `#cmd` console input, reaching 100% accessible-name coverage across all 192 interactive controls.
