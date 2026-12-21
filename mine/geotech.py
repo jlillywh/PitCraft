@@ -59,28 +59,31 @@ def culmann_fos(
     gamma = max(1.0, float(unit_weight_kn_m3))
     ru_c = min(max(float(ru), 0.0), 0.65)
 
-    # When the overall slope is gentler than the effective friction angle, purely frictional
-    # infinite-slope resistance plus cohesion keeps it unconditionally stable.
-    alpha_rad = math.radians(alpha_deg)
+    def _wedge_fos(a_deg: float) -> float:
+        a_rad = math.radians(a_deg)
+        b_deg = min(0.5 * (a_deg + phi), a_deg - 0.5)
+        b_rad = math.radians(b_deg)
+        cot_b = 1.0 / math.tan(b_rad)
+        cot_a = 0.0 if abs(a_deg - 90.0) <= EPS else 1.0 / math.tan(a_rad)
+        w_area = 0.5 * h * h * max(cot_b - cot_a, 1e-6)
+        w_kn = gamma * w_area
+        p_len = h / math.sin(b_rad)
+        res = c * p_len + w_kn * math.cos(b_rad) * (1.0 - ru_c) * math.tan(phi_rad)
+        drv = max(w_kn * math.sin(b_rad), 1e-6)
+        return res / drv
+
+    # For slopes gentler than the friction angle (alpha <= phi + 0.5), extend continuously from the
+    # Culmann boundary at (phi + 0.5) with additional frictional margin so flattening always raises FoS.
     phi_rad = math.radians(phi)
     if alpha_deg <= phi + 0.5:
-        tan_a = max(math.tan(alpha_rad), 1e-4)
-        fric_fos = ((1.0 - ru_c) * math.tan(phi_rad)) / tan_a
-        coh_fos = (4.0 * c) / (gamma * h * max(math.sin(2.0 * alpha_rad), 0.1))
-        return round(min(9.99, fric_fos + coh_fos), 2)
+        a_bound = min(89.5, phi + 0.5)
+        base_fos = _wedge_fos(a_bound)
+        tan_a = max(math.tan(math.radians(alpha_deg)), 1e-4)
+        tan_b = max(math.tan(math.radians(a_bound)), 1e-4)
+        extra_fric = max(0.0, (1.0 - ru_c) * math.tan(phi_rad) * (1.0 / tan_a - 1.0 / tan_b))
+        return round(min(9.99, base_fos + extra_fric), 2)
 
-    beta_deg = min(0.5 * (alpha_deg + phi), alpha_deg - 0.5)
-    beta_rad = math.radians(beta_deg)
-    cot_beta = 1.0 / math.tan(beta_rad)
-    cot_alpha = 0.0 if abs(alpha_deg - 90.0) <= EPS else 1.0 / math.tan(alpha_rad)
-
-    wedge_area = 0.5 * h * h * max(cot_beta - cot_alpha, 1e-6)
-    weight_kn = gamma * wedge_area
-    plane_len = h / math.sin(beta_rad)
-
-    resisting = c * plane_len + weight_kn * math.cos(beta_rad) * (1.0 - ru_c) * math.tan(phi_rad)
-    driving = max(weight_kn * math.sin(beta_rad), 1e-6)
-    return round(min(9.99, resisting / driving), 2)
+    return round(min(9.99, _wedge_fos(alpha_deg)), 2)
 
 
 def effective_wall_strength(

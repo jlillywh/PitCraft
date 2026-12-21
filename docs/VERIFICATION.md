@@ -16,7 +16,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V8** | Unbroken Full Lifecycle & Browser HUD E2E: V1→V7 single-run + live HUD reconciliation | `tests/verify/test_v8_full_lifecycle_trace.py` + `scripts/test_v1_v7_browser_e2e.mjs` | ✅ PASS |
 | **V9** | TSF Robustness: independent reference model, 20+ yr multi-raise run, dt convergence, storm/drought & random stress | `tests/verify/test_v9_tsf_robustness.py` + `tsf_reference_model.py` | ✅ PASS (5/5) |
 | **V10** | Site Water Network & Physical TSF Evaporation: wet-pool vs. moist-beach evap, 5-yr multi-pond/pipe/channel/setpoint & PAF/ARD stoichiometry | `tests/verify/test_v10_site_water_network_robustness.py` | ✅ PASS (3/3) |
-| **V8** | Unbroken Greenfield-to-Closure Lifecycle & Browser HUD Reconciliation (V1–V7 live in Chromium) | `tests/verify/test_v8_full_lifecycle_trace.py` + `scripts/test_v1_v7_browser_e2e.mjs` | ✅ PASS (1/1 + E2E) |
+| **V11** | Geotechnical Slope Stability, Wall FoS & Pit Pushback Robustness: Culmann hand calc, C⁰ monotonic sweeps, live FoS interlock & 4-way pushbacks | `tests/verify/test_v11_geotech_pushback_robustness.py` | ✅ PASS (7/7) |
 
 ---
 
@@ -152,3 +152,16 @@ Every mine-building stage is verified against strict conservation invariants, in
 | 5-year (1,830-day) full interconnected site water network | `copper_flotation` + Evap Pond + Water Pipe + Contact Pond `2.0 m` setpoint + Diversion Channel + 120 mm storm + Arid drought + TSF raises | Zero-discharge (`0.0 m³` river), zero negative ponds/NaN, site water & TSF flux vs `ReferenceTSFState` closed every 30 d | All 61 steps closed & matched reference | `< 1e-3 m³`, `< 1e-4 m` | ✅ PASS |
 | Diversion channel 50% runoff cut & PAF/ARD lime stoichiometry | `8,000 m²` pad (`72.0 m³` gross runoff); `2 kt` unseg + `10 kt` seg PAF × `5 d` | `36.0 m³` diverted + `36.0 m³` runoff; `60.0 kg` acid neutralized by `44.4 kg` hydrated lime | `36.0 m³`, `60.0 kg`, `44.4 kg` | `< 1e-3` | ✅ PASS |
 | Live Chromium V1–V7 HUD-vs-engine reconciliation & GPU budget | Headless Chromium (`1280×800`, SwiftShader) | Clock, cash, dug, P80, ticker & `100% dumps` rehab match `/api/state`; `0` NaN/console/CSP errors; `jsUpdateMsP95 <= 5.0 ms` | Reconciled across all stages; `jsUpdateMsP95=1.0ms`, `geometries=66`, `0` errors | `0` errors | ✅ PASS |
+
+---
+
+## Stage V11 — Geotechnical Slope Stability, Wall FoS & Pit Pushback Robustness (`tests/verify/test_v11_geotech_pushback_robustness.py`)
+
+| Check | Scenario / Stress | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Independent Culmann / Mohr-Coulomb planar wedge hand calc | Standard `70°/4 m`, steep `85°/0.5 m` (`40 m`), gentle `28°` | Exact OSA & Culmann FoS | Matches independent hand calc | `< 0.01` | ✅ PASS |
+| Monotonic FoS sweeps (batter, berm, dewatering & pore pressure) | Batter `50°–85°`, berm `0–10 m`, `ru` dry vs wet | Flatter batter, wider berm, and lower `ru` monotonically raise FoS | Strictly monotonic after C⁰ fix | `0` | ✅ PASS |
+| Live Wall FoS safety interlock & slope-flattening recovery | `88°/0 m` wet pit (`45 m`) → `60°/6 m` drained | Unstable `< 1.10` halts digging (`0.0 t`); redesign raises FoS `>= 1.30`, mining resumes | Halted cleanly, resumed cleanly (`0.0 t` mass err) | `< 1e-5 t` | ✅ PASS |
+| Mid-run lateral pit pushbacks (N, S, E, W) | `10–15 m` pushbacks on operating pit | Exact bank-volume & mass conservation (`in_situ + blasted + removed + topsoil == design_m3`) | All 4 cardinal pushbacks closed | `< 1e-2 m³`, `< 1e-5 t` | ✅ PASS |
+
+- **Real geotechnical bug caught & fixed during V11 (`mine/geotech.py`):** `culmann_fos()` previously had a discontinuous 0.60 FoS cliff across `alpha == phi + 0.5` where widening a catch berm from `4 m → 6 m` caused FoS to *drop* from `1.69 → 1.09`. Replaced with a C⁰-continuous extension from the Culmann boundary (`phi + 0.5`) plus additional frictional margin so flattening slopes or widening berms always monotonically increases FoS (`25/25` V11 + Phase 10/11 tests green).
