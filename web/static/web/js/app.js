@@ -4987,9 +4987,14 @@ function renderInspector(hit, pinned = false) {
   if ($('insp-title')) $('insp-title').textContent = pinned ? `${info.title} (pinned)` : info.title;
   const body = $('insp-rows');
   if (body) {
-    body.innerHTML = info.rows
-      .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
-      .join('');
+    body.replaceChildren();
+    for (const [k, v] of info.rows) {
+      const dt = document.createElement('dt');
+      dt.textContent = String(k ?? '');
+      const dd = document.createElement('dd');
+      dd.textContent = String(v ?? '');
+      body.append(dt, dd);
+    }
   }
   card.classList.toggle('pinned', pinned);
   card.hidden = false;
@@ -5554,8 +5559,8 @@ function updateHud(state) {
     const matTag = t.payload_t > 0 && t.material === 'ore'
       ? ' <span class="state st-ore">ore</span>'
       : (t.payload_t > 0 && t.material === 'paf' ? ' <span class="state st-paf">PAF</span>' : '');
-    return `<li><span>T${t.id}${t.retiring ? ' (leaving)' : ''}</span>` +
-      `<span>${fmt(t.payload_t)} t · ${t.loads} loads${matTag} <span class="state st-${t.state}">${stateLabel(t.state)}</span></span></li>`;
+    return `<li><span>T${Number(t.id)}${t.retiring ? ' (leaving)' : ''}</span>` +
+      `<span>${fmt(t.payload_t)} t · ${Number(t.loads)} loads${matTag} <span class="state st-${escHtml(t.state)}">${escHtml(stateLabel(t.state))}</span></span></li>`;
   });
   const exList = Array.isArray(state.excavators) && state.excavators.length
     ? state.excavators
@@ -5563,7 +5568,7 @@ function updateHud(state) {
   for (const ex of exList) {
     const exState = ex.state;
     const exClass = exState === 'loading' ? 'load' : (exState === 'waiting_for_blast' ? 'waiting_for_blast' : 'parked');
-    items.push(`<li><span>EX${ex.id ?? 1}</span><span class="state st-${exClass}">${stateLabel(exState)}</span></li>`);
+    items.push(`<li><span>EX${Number(ex.id ?? 1)}</span><span class="state st-${escHtml(exClass)}">${escHtml(stateLabel(exState))}</span></li>`);
   }
   $('fleet').innerHTML = items.join('');
 }
@@ -6259,9 +6264,20 @@ async function refreshSavesList() {
     const r = await fetch('/api/saves');
     const data = await r.json();
     const list = data.saves || [];
-    sel.innerHTML = list.length
-      ? list.map((s) => `<option value="${s.name}">${s.name} (${s.pits} pits, ${(s.sim_time_s / 3600).toFixed(1)} h)</option>`).join('')
-      : '<option value="">No saved projects</option>';
+    sel.replaceChildren();
+    if (!list.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'No saved projects';
+      sel.appendChild(opt);
+    } else {
+      for (const s of list) {
+        const opt = document.createElement('option');
+        opt.value = String(s.name ?? '');
+        opt.textContent = `${s.name} (${s.pits} pits, ${(s.sim_time_s / 3600).toFixed(1)} h)`;
+        sel.appendChild(opt);
+      }
+    }
   } catch (e) {
     log(`Error loading saves list: ${e.message}`);
   }
