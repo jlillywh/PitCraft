@@ -568,6 +568,9 @@ class MineSim:
                         new_rn.add_road(poly)
                 new_rn.add_road(pts)
                 self.mine_layout.roads = new_rn
+                new_route = self._resolve_route()
+                if new_route is not None:
+                    self.route = new_route
                 self.expansion_actions_count += 1
         elif k == "pipe_reroute":
             pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in (pl.get("points") or [])]
@@ -584,7 +587,10 @@ class MineSim:
         capex_delta, completed = self.blueprint.step(dt)
         for task in completed:
             if task.stage == STAGE_EXPANSION:
-                self.earthworks_capex_usd += float(task.capex_usd)
+                # road_reroute and pipe_reroute update layout.roads/water_pipes lengths, which
+                # compute_layout_capex() already prices — avoid double-counting them in earthworks_capex_usd.
+                if task.kind not in ("road_reroute", "pipe_reroute"):
+                    self.earthworks_capex_usd += float(task.capex_usd)
                 self._apply_completed_blueprint_task(task)
         if was_blocked and not self.blueprint.has_unbuilt_core_works():
             # Core early works, roads, and pads are built -> wake any waiting excavators!

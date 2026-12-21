@@ -28,6 +28,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V20** | WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene: `<main>` viewport landmark, 100% labeled controls (`6` subsurface/chat controls fixed), unique IDs, zero inline handlers, `:focus-visible` & `modeler_audit.mjs` | `tests/verify/test_v20_a11y_and_contracts.py` + `scripts/modeler_audit.mjs` | ✅ PASS (3/3) |
 | **V21** | 3-Pillar Mine Engineering Report & Bit-for-Bit Export Determinism: `/api/export/report.md`, `/api/export/water.csv`, `/api/export/economics.csv` live telemetry parity & byte-identical replay determinism | `tests/verify/test_v21_report_and_determinism.py` | ✅ PASS (2/2) |
 | **V22** | Kuz-Ram Blasting, Scope 1/2 Energy & Carbon Ledger & Export Key Parity: PF clamping/monotonicity, all 4 route kWh/t hand calcs & live `diesel_total_l`/`plant_kwh` export fix | `tests/verify/test_v22_energy_blast_and_export_parity.py` | ✅ PASS (6/6) |
+| **V23** | Road/Pipe Rerouting CAPEX & Active-Route Sync, Route Profile & Dev Inbox Robustness: fixed stale `sim.route` on reroute, eliminated 2× reroute CAPEX double-counting & hardened waypoint bounds/NaN checks | `tests/verify/test_v23_reroute_capex_and_inbox_robustness.py` | ✅ PASS (4/4) |
 
 ---
 
@@ -325,3 +326,19 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Live non-zero `diesel_total_l`, `plant_kwh` & CO₂e export parity | `copper_flotation` (24 h) → `economics.csv` & `report.md` | Exact match to live `sim.stats()` | Exact non-zero parity | `< 0.2 L` | ✅ PASS |
 
 - **Real export key-mismatch bug caught & fixed during V22 (`mine/plant.py`, `mine/report.py`):** `export_economics_csv()` and `build_engineering_report_md()` previously looked up `diesel_litres` and `electricity_kwh` instead of `sim.stats()`'s actual keys `diesel_total_l` and `plant_kwh`, silently exporting `0` L diesel and `0` kWh electricity while reporting non-zero CO₂e. Fixed both exporters and verified exact non-zero parity (`14/14` V22 + V21 + V20 + owner checks green).
+
+---
+
+## Stage V23 — Road/Pipe Rerouting CAPEX & Route-Sync, Route Profile & Dev Inbox (`tests/verify/test_v23_reroute_capex_and_inbox_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Haul-road reroute (`staged_blueprint=True` & `False`) active `sim.route` update & single CAPEX delta | Pit + Dump dogleg reroutes (`+45 m` & `+93 m`) | `sim.route.length == new_len`; `ΔCAPEX == estimate_road_capex_usd(ΔL)` (no 2× double-count) | Exact match | `< $5.00` | ✅ PASS |
+| Water-pipe reroute bounds/NaN validation & single CAPEX delta | Pit + Pond pipe reroute + 4 invalid payloads | Out-of-bounds/NaN/malformed rejected (`ok=False`); `ΔCAPEX == estimate_water_pipe_capex_usd(ΔL)` | Exact match | `< $5.00` | ✅ PASS |
+| `Route.travel_profile()` degenerate zero-length & sloped reversal invariants | Zero-length polyline + `+8%` bent ramp | `0.0 s` on zero-length; `elev_gain(fwd)-elev_gain(rev) == z1-z0`; symmetric `max_grade`; `t_up > t_dn > t_flat` | Exact match | `< 0.1 m` | ✅ PASS |
+| `mine/inbox.py` persistence, partial `mark_all_read` & corrupt JSONL resilience | Isolated `tmp_path` inbox | Empty rejected, unknown category sanitized, corrupt/non-dict lines ignored, `up_to_id=1` marks only ID 1 | Exact match | `0` | ✅ PASS |
+
+- **Real rerouting & CAPEX accounting bugs caught & fixed during V23 (`mine/haulage.py`, `mine/tools.py`):**
+  1. `mine/haulage.py` & `mine/tools.py`: Completing a `road_reroute` (staged Blueprint or immediate) replaced `layout.roads` without updating `sim.route` (`self._resolve_route()`), leaving trucks and `route_grade_metrics()` on the old deleted polyline. Fixed both paths to refresh `sim.route` immediately.
+  2. `mine/haulage.py` & `mine/tools.py`: Both `road_reroute` and `pipe_reroute` added `capex_delta` to `earthworks_capex_usd` even though `compute_layout_capex()` already prices the updated `layout.roads` / `layout.water_pipes` length — double-counting every reroute extension 2×! Removed the duplicate `earthworks_capex_usd` addition.
+  3. `mine/tools.py`: Added map-bounds and finite-number (`math.isfinite`) waypoint validation to both `reroute_haul_road()` and `reroute_water_pipe()` (`9/9` V23 + Phase 13D + owner checks green).

@@ -3820,7 +3820,17 @@ def reroute_haul_road(
     """Phase 13D + Phase 14: Reroute an existing haul road (staged through Blueprint flow by default)."""
     if not isinstance(points, list) or len(points) < 2:
         return {"ok": False, "message": "Provide at least 2 [x, y] waypoints."}
-    pts = [(float(p[0]), float(p[1])) for p in points]
+    pts: list[tuple[float, float]] = []
+    for p in points:
+        if not isinstance(p, (list, tuple)) or len(p) < 2:
+            return {"ok": False, "message": "Each waypoint must be a [x, y] pair."}
+        try:
+            x, y = float(p[0]), float(p[1])
+        except (TypeError, ValueError):
+            return {"ok": False, "message": "Waypoints must be numeric [x, y] pairs."}
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return {"ok": False, "message": "Waypoints must be finite numbers."}
+        pts.append((x, y))
     with world.lock:
         layout = world.layout
         rn = layout.roads
@@ -3885,9 +3895,10 @@ def reroute_haul_road(
         new_rid = new_rn.add_road(pts)
         layout.roads = new_rn
         _refresh_access_points(world)
-        if capex_delta > 0.0:
-            world.sim.earthworks_capex_usd += capex_delta
-            world.sim.record_cashflow_point(force=True)
+        new_route = world.sim._resolve_route()
+        if new_route is not None:
+            world.sim.route = new_route
+        world.sim.record_cashflow_point(force=True)
         gm = world.sim.route_grade_metrics()
     return {
         "ok": True,
@@ -3912,8 +3923,22 @@ def reroute_water_pipe(
     """Phase 13D + Phase 14: Reroute an existing water transfer pipe (staged through Blueprint flow by default)."""
     if not isinstance(points, list) or len(points) < 2:
         return {"ok": False, "message": "Provide at least 2 [x, y] waypoints."}
-    pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in points]
+    pts: list[list[float]] = []
+    for p in points:
+        if not isinstance(p, (list, tuple)) or len(p) < 2:
+            return {"ok": False, "message": "Each waypoint must be a [x, y] pair."}
+        try:
+            x, y = float(p[0]), float(p[1])
+        except (TypeError, ValueError):
+            return {"ok": False, "message": "Waypoints must be numeric [x, y] pairs."}
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return {"ok": False, "message": "Waypoints must be finite numbers."}
+        pts.append([round(x, 2), round(y, 2)])
     with world.lock:
+        bounds = _map_bounds(world)
+        for x, y in pts:
+            if not (0.0 <= x <= bounds[0] and 0.0 <= y <= bounds[1]):
+                return {"ok": False, "message": f"Waypoint ({x:.1f}, {y:.1f}) is outside map bounds."}
         wp = world.layout.water_pipes.get(int(pipe_id))
         if wp is None:
             return {"ok": False, "message": f"Unknown water pipe {pipe_id}."}
@@ -3949,9 +3974,7 @@ def reroute_water_pipe(
 
         wp["points"] = pts
         wp["length_m"] = round(new_len, 1)
-        if capex_delta > 0.0:
-            world.sim.earthworks_capex_usd += capex_delta
-            world.sim.record_cashflow_point(force=True)
+        world.sim.record_cashflow_point(force=True)
     return {
         "ok": True,
         "staged": False,
