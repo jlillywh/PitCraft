@@ -19,6 +19,7 @@ import simpy
 
 from .config import merged
 from .construction import BlueprintPlan
+from .events import EventEngine
 from .haulage import MineSim, Truck
 from .layout import MineLayout
 from .plant import ProcessingPlant
@@ -336,6 +337,9 @@ def _serialize_world(world: World, name: str) -> dict:
                 "rehab_cost_usd": float(sim.rehab_cost_usd),
                 "availability_factor": float(sim.availability_factor),
                 "blueprint": sim.blueprint.to_save_dict(),
+                "events": sim.events.to_dict(),
+                "event_revenue_delta_usd": float(sim.event_revenue_delta_usd),
+                "event_opex_delta_usd": float(sim.event_opex_delta_usd),
                 "explosives_kg": float(sim.explosives_kg),
                 "investor_budget_usd": float(sim.investor_budget_usd),
                 "cashflow_history": [dict(pt) for pt in sim.cashflow_history],
@@ -667,6 +671,14 @@ def _restore_world(world: World, data: dict) -> None:
         sim.rehab_cost_usd = float(sd.get("rehab_cost_usd", 0.0))
         sim.availability_factor = float(sd.get("availability_factor", 1.0))
         sim.blueprint = BlueprintPlan.from_save_dict(sd.get("blueprint"), cfg=world.cfg)
+        sim.events = EventEngine.from_dict(
+            sd.get("events"),
+            seed=int(sim.block_model.seed),
+            deposit=str(sim.block_model.deposit),
+        )
+        sim.event_revenue_delta_usd = float(sd.get("event_revenue_delta_usd", 0.0))
+        sim.event_opex_delta_usd = float(sd.get("event_opex_delta_usd", 0.0))
+        sim._last_event_dug_t = float(sim.dug_t)
         if sim.blueprint.has_pending_approved():
             sim.ensure_construction_process()
         sim.explosives_kg = float(sd["explosives_kg"])

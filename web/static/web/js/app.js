@@ -5471,6 +5471,7 @@ function updateHud(state) {
   if ($('s-mill-kwh')) $('s-mill-kwh').textContent = `${fmt(s.mill_kwh_per_t ?? 0, 1)} kWh/t`;
   if ($('s-max-grade')) $('s-max-grade').textContent = `${Number(s.max_route_grade_pct ?? 0).toFixed(1)}%`;
   updateOptimalPitShellVisual(s.optimal_pit_shell || null);
+  updateNewsTicker(s.news_events || null);
   renderCashflowChart(s.cashflow_history, budget, cashBal, fmtUsdM);
 
   const pStEl = $('s-plant-state');
@@ -6595,6 +6596,89 @@ $('btn-pf-set')?.addEventListener('click', async () => {
   const pf = Number($('inp-pf')?.value || 0.25);
   await callTool('set_powder_factor', { powder_factor_kg_t: pf });
 });
+
+// Phase 18A: Living Mine News Ticker & Student Decision Modal (100% safe DOM textContent)
+let _lastShownEventId = null;
+let _lastNewsState = null;
+
+function openNewsEventModal(ev) {
+  const modal = $('event-modal');
+  if (!modal || !ev) return;
+  const cat = $('event-cat-badge');
+  const h = $('event-headline');
+  const why = $('event-why');
+  const choices = $('event-choices');
+  const note = $('event-status-note');
+  if (cat) cat.textContent = String(ev.category || 'market').toUpperCase();
+  if (h) h.textContent = String(ev.headline || 'Breaking Mine News');
+  if (why) why.textContent = String(ev.why || '');
+  if ($('event-opt-a-lbl')) $('event-opt-a-lbl').textContent = String(ev.option_a?.label || 'Option A');
+  if ($('event-opt-a-hint')) $('event-opt-a-hint').textContent = String(ev.option_a?.hint || '');
+  if ($('event-opt-b-lbl')) $('event-opt-b-lbl').textContent = String(ev.option_b?.label || 'Option B');
+  if ($('event-opt-b-hint')) $('event-opt-b-hint').textContent = String(ev.option_b?.hint || '');
+  modal.dataset.eventId = String(ev.id || '');
+  const answered = ev.chosen === 'a' || ev.chosen === 'b';
+  if (choices) choices.hidden = answered;
+  if (note) {
+    note.hidden = !answered;
+    note.textContent = answered ? String(ev.resolution_note || 'Decision applied.') : '';
+  }
+  modal.hidden = false;
+}
+
+function updateNewsTicker(news) {
+  _lastNewsState = news || null;
+  const el = $('news-ticker');
+  if (!el || !news) return;
+  const pending = news.pending_event || null;
+  const active = Array.isArray(news.active_events) ? news.active_events : [];
+  el.classList.remove('breaking', 'active-market', 'active-weather');
+  if (pending) {
+    el.classList.add('breaking');
+    el.textContent = `BREAKING: ${pending.ticker_label} — Decide!`;
+    if (_lastShownEventId !== pending.id) {
+      _lastShownEventId = pending.id;
+      openNewsEventModal(pending);
+    }
+  } else if (active.length > 0) {
+    const cur = active[active.length - 1];
+    el.classList.add(cur.category === 'weather' ? 'active-weather' : 'active-market');
+    const rem = Number(cur.remaining_hours || 0);
+    const remTxt = rem >= 24 ? `${(rem / 24).toFixed(1)}d` : `${rem.toFixed(0)}h`;
+    el.textContent = `LIVE: ${cur.ticker_label} (${remTxt} left)`;
+  } else {
+    const sp = news.spot_prices || {};
+    const au = fmt(sp.gold_usd_oz ?? 2600, 0);
+    const cu = fmt(sp.copper_usd_t ?? 9120, 0);
+    const fe = fmt(sp.iron_usd_t ?? 110, 0);
+    el.textContent = `Au $${au}/oz · Cu $${cu}/t · Fe $${fe}/t`;
+  }
+}
+
+$('news-ticker')?.addEventListener('click', () => {
+  const pending = _lastNewsState?.pending_event;
+  const active = _lastNewsState?.active_events || [];
+  const target = pending || active[active.length - 1] || (_lastNewsState?.recent_history || []).slice(-1)[0];
+  if (target) openNewsEventModal(target);
+  else log('Market calm — no active breaking news events yet. Keep operating your mine!', 'agent');
+});
+
+$('btn-event-close')?.addEventListener('click', () => {
+  const modal = $('event-modal');
+  if (modal) modal.hidden = true;
+});
+
+async function submitNewsChoice(choice) {
+  const modal = $('event-modal');
+  const eid = modal?.dataset?.eventId ? Number(modal.dataset.eventId) : undefined;
+  const r = await callTool('respond_market_event', { event_id: eid, choice });
+  if (r?.ok) {
+    if (modal) modal.hidden = true;
+    await loadFull();
+  }
+}
+$('btn-event-opt-a')?.addEventListener('click', () => submitNewsChoice('a'));
+$('btn-event-opt-b')?.addEventListener('click', () => submitNewsChoice('b'));
 
 // Phase 17: Friendly AI Blueprint Mentor panel & one-tap engineering fixes (100% safe DOM textContent)
 async function openBlueprintMentor() {

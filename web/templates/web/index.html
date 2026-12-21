@@ -132,6 +132,8 @@
         </div>
       </div>
 
+      <button id="news-ticker" class="news-ticker" type="button" aria-label="Living Mine News Ticker" title="Live commodity prices and breaking mine news events">Au $2,600/oz · Cu $9,120/t · Fe $110/t</button>
+
       <span id="clock">Day 1 00:00:00</span>
       <span id="cursor" class="muted">x –, y –</span>
     </nav>
@@ -780,6 +782,32 @@
       </div>
       <div id="campaign-results" class="camp-results" hidden></div>
       <div id="campaign-list" class="camp-grid"></div>
+    </div>
+  </section>
+
+  <section id="event-modal" class="panel event-modal" hidden role="dialog" aria-modal="false" aria-label="Living Mine News Event">
+    <div class="panel-head sub-header">
+      <div class="event-hdr-left">
+        <span id="event-cat-badge" class="wb-badge">MARKET</span>
+        <h2 id="event-headline">Breaking Mine News</h2>
+      </div>
+      <div class="head-btns">
+        <button id="btn-event-close" type="button" aria-label="Close news event" title="Close news event">×</button>
+      </div>
+    </div>
+    <div class="panel-body event-body">
+      <p id="event-why" class="event-why"></p>
+      <div id="event-choices" class="event-choices">
+        <button id="btn-event-opt-a" type="button" class="event-choice-btn opt-a">
+          <strong id="event-opt-a-lbl">Option A</strong>
+          <span id="event-opt-a-hint" class="event-choice-hint"></span>
+        </button>
+        <button id="btn-event-opt-b" type="button" class="event-choice-btn opt-b">
+          <strong id="event-opt-b-lbl">Option B</strong>
+          <span id="event-opt-b-hint" class="event-choice-hint"></span>
+        </button>
+      </div>
+      <div id="event-status-note" class="event-status-note" hidden></div>
     </div>
   </section>
 

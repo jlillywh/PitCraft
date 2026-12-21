@@ -1027,3 +1027,99 @@ body.hide-dh-labels .label-ore { display: none !important; }
 @media (prefers-color-scheme: light) {
   .mentor-card { background: rgba(248, 250, 252, 0.96); }
 }
+
+/* Phase 18A: Living Mine News Ticker & Student Decision Modal */
+.news-ticker {
+  margin-left: auto;
+  margin-right: 10px;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--line);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+.news-ticker:hover { border-color: #38bdf8; color: #fff; }
+.news-ticker.breaking {
+  background: rgba(180, 83, 9, 0.92);
+  border-color: #fbbf24;
+  color: #fffbeb;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.35);
+}
+.news-ticker.active-market {
+  background: rgba(6, 95, 70, 0.88);
+  border-color: #34d399;
+  color: #ecfdf5;
+}
+.news-ticker.active-weather {
+  background: rgba(3, 105, 161, 0.9);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+.event-modal {
+  position: fixed;
+  top: calc(var(--top-offset) + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(500px, calc(100vw - var(--left-offset) - var(--right-offset) - 20px));
+  padding: 11px 13px;
+  z-index: 38;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.58);
+}
+.event-hdr-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.event-hdr-left h2 { font-size: 13.5px; margin: 0; color: var(--text); }
+.event-body { display: flex; flex-direction: column; gap: 9px; margin-top: 6px; }
+.event-why { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text); }
+.event-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.event-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(15, 23, 42, 0.65);
+  color: var(--text);
+  cursor: pointer;
+}
+.event-choice-btn.opt-a { border-color: rgba(56, 189, 248, 0.65); background: rgba(12, 74, 110, 0.55); }
+.event-choice-btn.opt-a:hover { background: rgba(2, 132, 199, 0.72); border-color: #7dd3fc; }
+.event-choice-btn.opt-b:hover { background: rgba(51, 65, 85, 0.8); border-color: #94a3b8; }
+.event-choice-btn strong { font-size: 12px; color: #fff; }
+.event-choice-hint { font-size: 11px; color: #cbd5e1; line-height: 1.3; }
+.event-status-note {
+  font-size: 11.5px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: rgba(6, 78, 59, 0.35);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+}
+@media (prefers-color-scheme: light) {
+  .news-ticker { background: rgba(241, 245, 249, 0.95); color: #0f172a; border-color: #cbd5e1; }
+  .news-ticker:hover { color: #0284c7; border-color: #0284c7; }
+  .news-ticker.breaking { background: #fef3c7; border-color: #d97706; color: #78350f; }
+  .news-ticker.active-market { background: #d1fae5; border-color: #059669; color: #065f46; }
+  .news-ticker.active-weather { background: #e0f2fe; border-color: #0284c7; color: #0c4a6e; }
+  .event-choice-btn { background: rgba(248, 250, 252, 0.96); color: #0f172a; }
+  .event-choice-btn.opt-a { background: #e0f2fe; border-color: #0284c7; }
+  .event-choice-btn.opt-a:hover { background: #bae6fd; }
+  .event-choice-btn strong { color: #0f172a; }
+  .event-choice-hint { color: #475569; }
+  .event-status-note { background: rgba(16, 185, 129, 0.14); color: #047857; }
+}
+@media (max-width: 960px) {
+  .news-ticker { display: none; }
+}
+@media (max-width: 680px) {
+  .event-choices { grid-template-columns: 1fr; }
+}

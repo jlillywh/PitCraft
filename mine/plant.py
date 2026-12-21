@@ -461,6 +461,8 @@ def compute_economics(
     equipment_capex_usd: float = 0.0,
     topsoil_stripped_t: float = 0.0,
     iron_revenue_penalty_usd: float = 0.0,
+    event_revenue_delta_usd: float = 0.0,
+    event_opex_delta_usd: float = 0.0,
 ) -> dict:
     """Compute cumulative operating costs, CAPEX, revenue, cash balance, and cashflow in USD."""
     ec = cfg.get("economics", {})
@@ -501,7 +503,7 @@ def compute_economics(
     au_rev = gold_oz * gold_price
     cu_rev = float(cu_recovered_t) * cu_price
     fe_rev = max(0.0, float(fe_recovered_t) * fe_price - max(0.0, float(iron_revenue_penalty_usd)))
-    revenue = au_rev + cu_rev + fe_rev
+    revenue = max(0.0, au_rev + cu_rev + fe_rev + float(event_revenue_delta_usd))
 
     mining_cost = (dug_t + float(topsoil_stripped_t)) * mining_rate
     haul_cost = haul_tkm * haul_rate
@@ -515,7 +517,10 @@ def compute_economics(
     ard_cost = float(lime_consumed_kg) * lime_price
     active = dug_t > EPS or ore_processed_t > EPS
     ga_cost = (sim_time_s / 86400.0) * ga_rate if active else 0.0
-    total_cost = mining_cost + haul_cost + blasting_cost + processing_cost + drilling_cost + ga_cost + ard_cost
+    total_cost = (
+        mining_cost + haul_cost + blasting_cost + processing_cost
+        + drilling_cost + ga_cost + ard_cost + max(0.0, float(event_opex_delta_usd))
+    )
     net_cashflow = revenue - total_cost
     project_cashflow = revenue - total_cost - capex_usd
     cash_balance = budget + project_cashflow
@@ -539,6 +544,8 @@ def compute_economics(
         "drilling_cost_usd": round(drilling_cost, 2),
         "ard_treatment_cost_usd": round(ard_cost, 2),
         "ga_cost_usd": round(ga_cost, 2),
+        "event_revenue_delta_usd": round(float(event_revenue_delta_usd), 2),
+        "event_opex_delta_usd": round(max(0.0, float(event_opex_delta_usd)), 2),
         "total_cost_usd": round(total_cost, 2),
         "plant_capex_usd": round(plant_capex, 2),
         "tsf_capex_usd": round(tsf_capex, 2),

@@ -18,6 +18,7 @@ import simpy
 from .config import bucket_payload_t, kmh_to_ms
 from .construction import BlueprintPlan, STAGE_EXPANSION
 from .energy_blast import compute_energy_carbon_ledger, compute_kuz_ram
+from .events import EventEngine
 from .geology import TROY_OZ_G, BlockModel, Drillhole, grams_to_oz
 from .geotech import evaluate_pit_stability
 from .layout import MineLayout
@@ -291,6 +292,15 @@ class MineSim:
         # Phase 16a & 16b: Optimised pit shell overlay & truck dispatch mode
         self.optimal_pit_shell: dict | None = None
         self.dispatch_mode: str = "fixed"  # "fixed" | "queue_aware"
+        # Phase 18A: Living Mine News Ticker (deterministic market & weather events)
+        self.events: EventEngine = EventEngine(
+            seed=int(self.block_model.seed),
+            deposit=str(self.block_model.deposit),
+            enabled=True,
+        )
+        self.event_revenue_delta_usd: float = 0.0
+        self.event_opex_delta_usd: float = 0.0
+        self._last_event_dug_t: float = 0.0
         self._construction_process_started: bool = False
 
         pl = cfg.get("plant", {})
@@ -1254,6 +1264,87 @@ class MineSim:
             dt = self.env.now - self._last_water_t
             self._last_water_t = self.env.now
             self._advance_water(dt)
+            self._advance_news_events()
+
+    def _advance_news_events(self) -> None:
+        """Phase 18A: Accrue fuel-spike OPEX incrementally and trigger scheduled seeded events."""
+        now_s = float(self.env.now)
+        delta_dug = max(0.0, self.dug_t - self._last_event_dug_t)
+        self._last_event_dug_t = self.dug_t
+        if delta_dug > EPS:
+            fm = self.events.fuel_mult(now_s)
+            if fm > 1.0001:
+                ec = self.cfg.get("economics", {})
+                fuel_base_usd_t = float(ec.get("mining_cost_usd_t", 3.20)) * 0.50
+                self.event_opex_delta_usd += delta_dug * fuel_base_usd_t * (fm - 1.0)
+        self.events.maybe_trigger(now_s, mine_operating=(self.dug_t > 1000.0))
+
+    def trigger_market_event(self, kind: str | None = None) -> dict:
+        """Trigger a deterministic (or specific) Phase 18A market/weather news event."""
+        ev = self.events.trigger(float(self.env.now), kind=kind)
+        return ev.to_dict(float(self.env.now))
+
+    def respond_market_event(self, event_id: int | None = None, choice: str = "a") -> dict:
+        """Apply a student's engineering decision (Option A or B) to a pending news event."""
+        ev = self.events.get_event(event_id)
+        if ev is None:
+            raise ValueError("No pending news event to respond to.")
+        ch = str(choice or "a").strip().lower()
+        if ch not in ("a", "b"):
+            raise ValueError("choice must be 'a' or 'b'.")
+        now_s = float(self.env.now)
+        ev.chosen = ch
+        if self.events.pending_event_id == ev.id:
+            self.events.pending_event_id = None
+
+        if ev.kind == "metal_rally":
+            if ch == "a":
+                ev.plant_rate_mult = 1.15
+                ev.plant_wear_usd_t = 0.80
+                ev.resolution_note = "Ramped mill throughput +15% (+$0.80/t wear) to capture the +18% price rally."
+            else:
+                ev.resolution_note = "Held steady throughput with zero extra wear while banking the +18% rally."
+        elif ev.kind == "metal_dip":
+            if ch == "a":
+                new_cut = round(self.cutoff_grade_gt * 1.20, 3)
+                self.cutoff_grade_gt = new_cut
+                ev.resolution_note = f"High-graded mine plan: raised cutoff grade +20% to {new_cut:.2f} {self.block_model.unit}."
+            else:
+                ev.resolution_note = "Kept current cutoff grade and steady mill feed through the dip."
+        elif ev.kind == "fuel_spike":
+            if ch == "a":
+                self.dispatch_mode = "queue_aware"
+                ev.fuel_mult = 1.22
+                ev.resolution_note = "Enabled Queue-Aware GPS Dispatch — trimmed idle fuel surcharge from +35% to +22%."
+            else:
+                ev.resolution_note = "Kept current dispatch mode and absorbed the +35% diesel surcharge."
+        elif ev.kind == "cloudburst":
+            if ch == "a":
+                self.dewater_pit = True
+                self.trigger_storm_event(
+                    depth_mm=ev.storm_depth_mm,
+                    duration_hours=ev.storm_duration_h,
+                    label=f"Cloudburst ({ev.storm_depth_mm:.0f} mm / {ev.storm_duration_h:.0f} h)",
+                )
+                ev.resolution_note = "Activated Pit Dewatering Surge ahead of the 85 mm / 12 h cloudburst."
+            else:
+                self.trigger_storm_event(
+                    depth_mm=ev.storm_depth_mm,
+                    duration_hours=ev.storm_duration_h,
+                    label=f"Cloudburst ({ev.storm_depth_mm:.0f} mm / {ev.storm_duration_h:.0f} h)",
+                )
+                ev.resolution_note = "Left pump settings unchanged as the 85 mm / 12 h cloudburst arrived."
+        elif ev.kind == "truck_breakdown":
+            if ch == "a":
+                self.event_opex_delta_usd += 35000.0
+                ev.end_s = min(ev.end_s, now_s + 2.0 * 3600.0)
+                ev.availability_mult = 0.85
+                ev.resolution_note = "Paid $35,000 for expedited field repair — downtime cut from 12 h to 2 h."
+            else:
+                ev.resolution_note = "Scheduled standard workshop repair ($0 extra, 75% fleet availability for 12 h)."
+
+        self.record_cashflow_point(force=True)
+        return ev.to_dict(now_s)
 
     def water_balance(self) -> dict:
         tsf_pond = sum(t.pond_volume_m3 for t in self.mine_layout.tsfs.values())
@@ -1472,6 +1563,8 @@ class MineSim:
             low_feed = avail_ore_t > EPS and plant.rom_buffer_hours < low_feed_h - 1e-6
             if low_feed and plant.route_spec["generates_slurry"]:
                 want_t *= 0.75
+            # Phase 18A: Apply active event plant throughput multiplier (e.g. +15% rally ramp)
+            want_t *= self.events.plant_rate_mult(float(self.env.now))
 
             tsf_throttled = False
             if plant.route_spec["generates_slurry"]:
@@ -1516,6 +1609,17 @@ class MineSim:
                 self.fe_recovered_t += res["fe_recovered_t"]
                 self.fe_tailings_t += res["fe_tailings_t"]
                 self.tailings_solids_t += res["tailings_t"]
+                # Phase 18A: Strictly incremental revenue/wear deltas during active market events
+                now_s = float(self.env.now)
+                pm = self.events.price_mult(now_s)
+                if abs(pm - 1.0) > 1e-6:
+                    au_base = (res["gold_recovered_g"] / 31.1034768) * float(ec.get("gold_price_usd_oz", 2600.0))
+                    cu_base = res["cu_recovered_t"] * float(ec.get("copper_price_usd_t", 9120.0))
+                    fe_base = res["fe_recovered_t"] * float(ec.get("iron_price_usd_t", 110.0))
+                    self.event_revenue_delta_usd += (au_base + cu_base + fe_base) * (pm - 1.0)
+                wear = self.events.plant_wear_usd_t(now_s)
+                if wear > EPS:
+                    self.event_opex_delta_usd += res["ore_t"] * wear
                 if res["tailings_t"] > EPS and res["generates_slurry"]:
                     self._on_tailings_generated(res["tailings_t"], dt, tsf_id=target_tsf_id)
 
@@ -1711,6 +1815,8 @@ class MineSim:
             equipment_capex_usd=self.equipment_capex_usd,
             topsoil_stripped_t=self.topsoil_stripped_t,
             iron_revenue_penalty_usd=sum(p.iron_revenue_penalty_usd for p in self.mine_layout.plants.values()),
+            event_revenue_delta_usd=self.event_revenue_delta_usd,
+            event_opex_delta_usd=self.event_opex_delta_usd,
         )
 
     # --- blasting ---------------------------------------------------------
@@ -2867,8 +2973,9 @@ class MineSim:
         return float(self.cfg.get("feedback", {}).get(key, default))
 
     def _effective_pass_time_s(self) -> float:
-        """Apply Phase 10.1 ore stockpile backpressure throttling and Phase 13C shift availability."""
-        base = self.pass_time_s / max(0.5, self.availability_factor)
+        """Apply Phase 10.1 ore stockpile backpressure throttling, Phase 13C shift availability & Phase 18A breakdowns."""
+        eff_avail = max(0.5, self.availability_factor * self.events.availability_mult(float(self.env.now)))
+        base = self.pass_time_s / eff_avail
         if self.stockpile is not None:
             thr = self._feedback_cfg("stockpile_throttle_pct", 0.80)
             fac = max(0.2, min(1.0, self._feedback_cfg("stockpile_throttle_factor", 0.50)))
@@ -4019,6 +4126,7 @@ class MineSim:
             "mission_best_stars": dict(self.mission_best_stars),
             "dispatch_mode": self.dispatch_mode,
             "dispatch_comparison": self.dispatch_comparison(),
+            "news_events": self.events.snapshot(float(self.env.now), self.cfg),
             "optimal_pit_shell": self.optimal_pit_shell,
             **self.route_grade_metrics(),
             **self.energy_and_blast_metrics(),

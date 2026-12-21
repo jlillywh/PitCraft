@@ -4271,6 +4271,37 @@ def trigger_storm_event(
     }
 
 
+def trigger_market_event(world: World, kind: str | None = None) -> dict:
+    """Phase 18A: Trigger the next seeded (or specific) Living Mine News Ticker event."""
+    with world.lock:
+        try:
+            ev = world.sim.trigger_market_event(kind=kind)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        return {"ok": True, "event": ev, "message": f"Breaking News: {ev['headline']}"}
+
+
+def respond_market_event(world: World, event_id: int | None = None, choice: str = "a") -> dict:
+    """Phase 18A: Respond to a pending market or weather news event (Option A or B)."""
+    with world.lock:
+        try:
+            ev = world.sim.respond_market_event(event_id=event_id, choice=choice)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        return {"ok": True, "event": ev, "message": ev.get("resolution_note") or "Decision applied."}
+
+
+def set_news_events(world: World, enabled: bool = True) -> dict:
+    """Phase 18A: Enable or disable dynamic market & weather news events."""
+    with world.lock:
+        world.sim.events.enabled = bool(enabled)
+        return {
+            "ok": True,
+            "enabled": world.sim.events.enabled,
+            "message": f"Living Mine News Events {'ON' if world.sim.events.enabled else 'OFF'}.",
+        }
+
+
 # --- tool registry & JSON-schema specs for the Anthropic agent (Task 5) -----
 TOOLS: dict[str, Callable] = {
     "restart_simulation": restart_simulation,
@@ -4319,6 +4350,9 @@ TOOLS: dict[str, Callable] = {
     "optimize_pit_and_cutoff": optimize_pit_and_cutoff,
     "set_dispatch_mode": set_dispatch_mode,
     "review_blueprint": review_blueprint,
+    "trigger_market_event": trigger_market_event,
+    "respond_market_event": respond_market_event,
+    "set_news_events": set_news_events,
     "engineering_tutor": engineering_tutor,
     "confirm_build": confirm_build,
     "cancel_build": cancel_build,
@@ -5444,6 +5478,38 @@ TOOL_SPECS: list[dict] = [
                 "topic": {"type": "string", "enum": ["bottlenecks", "expansion", "water", "geotech"]},
             },
             "required": [],
+        },
+    },
+    {
+        "name": "trigger_market_event",
+        "description": "Trigger a Phase 18A market or weather news event (metal_rally, metal_dip, fuel_spike, cloudburst, truck_breakdown).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["metal_rally", "metal_dip", "fuel_spike", "cloudburst", "truck_breakdown"]},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "respond_market_event",
+        "description": "Choose Option A or Option B in response to a pending Living Mine News Ticker event.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "event_id": {"type": "integer"},
+                "choice": {"type": "string", "enum": ["a", "b"]},
+            },
+            "required": ["choice"],
+        },
+    },
+    {
+        "name": "set_news_events",
+        "description": "Enable or disable automatic Living Mine News Ticker events.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"enabled": {"type": "boolean"}},
+            "required": ["enabled"],
         },
     },
     {
