@@ -1550,6 +1550,12 @@ class MineSim:
                         plant.state = "needs_pipeline"
                         continue
             want_t = plant.rate_t_per_s * dt
+            # Stage V4 / Phase 16c: Couple Kuz-Ram blast fragmentation to live mill throughput (1.00x at baseline 0.25 kg/t)
+            base_pf = float(self.cfg.get("blasting", {}).get("powder_factor_kg_t", 0.25))
+            if abs(self.powder_factor - base_pf) > 1e-6:
+                kr_cur = compute_kuz_ram(self.powder_factor)["mill_throughput_mult"]
+                kr_base = max(0.1, compute_kuz_ram(base_pf)["mill_throughput_mult"])
+                want_t *= (kr_cur / kr_base)
             # Phase 10.4: ROM stockpile buffer hours & <4 h mill starvation turndown
             sp_candidates = (
                 [self.mine_layout.dumps[sid] for sid in allowed_sp if sid in self.mine_layout.dumps]

@@ -232,8 +232,8 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - ✅ **V1 — Blueprint:** layout validation (bounds, overlaps, road crossing, ore sterilization), CAPEX & schedule preview vs. hand calculations, seeded determinism (`tests/verify/test_v1_blueprint.py`, `mine/trace.py`, `docs/VERIFICATION.md`).
 - ✅ **V2 — Staged Construction:** dependency order, durations, equipment, cost burn, nothing exists before built, and concurrent mid-run expansions (`tests/verify/test_v2_construction.py`; fixed missing `dump_lift` preview branch in `mine/tools.py`).
 - ✅ **V3 — Mining & Haulage:** tonnes mined = hauled = delivered, pit bank-volume conservation, grade-limited DEM cycle times vs. hand calc, dispatch KPIs (`tests/verify/test_v3_haulage.py`).
-- 🔄 **V4 — Processing:** recovery, metal produced, stockpile balances, throughput limits, Kuz-Ram fragmentation effect.
-- ⬜ **V5 — Water & Tailings:** step-by-step closed water balance (rain, evap, ponds, TSF, process water, discharge), TSF capacity vs. tonnage, seasonal hydrology.
+- ✅ **V4 — Processing:** metal/stockpile conservation, hand-calc recovery & throughput cap, Kuz-Ram fragmentation coupled to live mill rate (`tests/verify/test_v4_processing.py`; fixed missing Kuz-Ram throughput coupling in `mine/haulage.py`).
+- 🔄 **V5 — Water & Tailings:** step-by-step closed water balance (rain, evap, ponds, TSF, process water, discharge), TSF capacity vs. tonnage, seasonal hydrology.
 - ⬜ **V6 — Economics, Energy & Carbon:** cash flow, NPV/IRR, and Scope 1/2 energy & carbon ledger reconciled against physical quantities.
 - ⬜ **V7 — Closure:** rehab areas, topsoil salvage/re-spread conservation, closure bond & end state.
 
