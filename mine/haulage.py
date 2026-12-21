@@ -285,6 +285,10 @@ class MineSim:
         self.blueprint: BlueprintPlan = BlueprintPlan(cfg=cfg)
         self.construction_step_s: float = float(bp_cfg.get("step_s", 600.0))
         self._last_construction_t: float = 0.0
+        # Phase 15: Student Campaign Missions state
+        self.active_mission_id: str | None = None
+        self.unlocked_missions: list[str] = ["m1_first_gold"]
+        self.mission_best_stars: dict[str, int] = {}
         self._construction_process_started: bool = False
 
         pl = cfg.get("plant", {})
@@ -3947,6 +3951,9 @@ class MineSim:
             "geology_seed": int(self.block_model.seed),
             "geology_difficulty": str(self.block_model.difficulty),
             "geology_seed_code": str(self.block_model.seed_code),
+            "active_mission_id": self.active_mission_id,
+            "unlocked_missions": list(self.unlocked_missions),
+            "mission_best_stars": dict(self.mission_best_stars),
             **self.route_grade_metrics(),
             "cashflow_history": list(self.cashflow_history),
             "feedback_alerts": self.feedback_alerts(),
