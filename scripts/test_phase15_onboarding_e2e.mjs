@@ -19,6 +19,15 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  findChrome,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'scratch', 'vis_audit');
@@ -26,16 +35,6 @@ const PROG_PATH = path.join(ROOT, 'saves', 'campaign_progress.json');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (c, m) => { if (!c) throw new Error(`ONBOARDING E2E FAILED: ${m}`); };
 
-function findChrome() {
-  const pwDir = path.join(process.env.HOME || '', '.cache', 'ms-playwright');
-  for (const d of fs.readdirSync(pwDir).filter((x) => x.startsWith('chromium-')).sort().reverse()) {
-    for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-      const p = path.join(pwDir, d, rel);
-      if (fs.existsSync(p)) return p;
-    }
-  }
-  throw new Error('Chrome not found');
-}
 const getPort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 async function waitHttp(u) { for (let i = 0; i < 120; i++) { try { if ((await fetch(u)).ok) return; } catch {} await sleep(150); } throw new Error('timeout ' + u); }
 
@@ -46,15 +45,14 @@ async function main() {
 
   const chromeBin = findChrome();
   const port = await getPort();
-  const srv = spawn(path.join(ROOT, '.venv/bin/python'), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], { cwd: ROOT, stdio: 'ignore' });
+  const srv = spawn(findPython(ROOT), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], { cwd: ROOT, stdio: 'ignore' });
   const baseUrl = `http://127.0.0.1:${port}`;
   await waitHttp(`${baseUrl}/api/state`);
   const cPort = await getPort();
-  const chrome = spawn(chromeBin, [
-    '--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-    `--remote-debugging-port=${cPort}`, '--window-size=1280,800', 'about:blank',
-  ], { stdio: 'ignore' });
+  const userDataDir = createChromeProfile('pitcraft-p15-');
+  const chrome = spawn(chromeBin, headlessChromeArgs({ port: cPort, width: 1280, height: 800, userDataDir }), {
+    stdio: 'ignore',
+  });
   await waitHttp(`http://127.0.0.1:${cPort}/json/list`);
   const t = (await (await fetch(`http://127.0.0.1:${cPort}/json/list`)).json())[0];
   const ws = new WebSocket(t.webSocketDebuggerUrl);
@@ -138,8 +136,9 @@ async function main() {
     console.log('✅ PHASE 15 FIRST-10-MINUTES STUDENT ONBOARDING PLAYTEST PASSED (0 errors)!');
   } finally {
     ws.close();
-    try { chrome.kill('SIGTERM'); } catch {}
-    try { srv.kill('SIGTERM'); } catch {}
+    killChild(chrome);
+    cleanupChromeProfile(userDataDir);
+    killChild(srv);
     if (prevProg !== null) fs.writeFileSync(PROG_PATH, prevProg);
     else if (fs.existsSync(PROG_PATH)) fs.unlinkSync(PROG_PATH);
   }

@@ -29,6 +29,15 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  findChrome,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const VIEW_W = 1440;
@@ -47,26 +56,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`AUDIT FAILED: ${msg}`);
-}
-
-function findChrome() {
-  const envBin = process.env.CHROME_BIN || process.env.CHROMIUM_BIN;
-  if (envBin && fs.existsSync(envBin)) return envBin;
-  const home = process.env.HOME || '';
-  const pwDir = path.join(home, '.cache', 'ms-playwright');
-  if (fs.existsSync(pwDir)) {
-    const dirs = fs.readdirSync(pwDir).filter((d) => d.startsWith('chromium-')).sort().reverse();
-    for (const d of dirs) {
-      for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-        const p = path.join(pwDir, d, rel);
-        if (fs.existsSync(p)) return p;
-      }
-    }
-  }
-  for (const p of ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('Could not find Chrome/Chromium binary (set CHROME_BIN).');
 }
 
 function getFreePort() {
@@ -94,12 +83,10 @@ async function waitForHttp(url, timeoutMs = 20000) {
 }
 
 function startDjangoServer(port) {
-  const py = fs.existsSync(path.join(ROOT, '.venv/bin/python'))
-    ? path.join(ROOT, '.venv/bin/python')
-    : 'python3';
+  const py = findPython(ROOT);
   const child = spawn(py, ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
     cwd: ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'ignore', 'pipe'],
     env: { ...process.env, PYTHONUNBUFFERED: '1' },
   });
   let stderr = '';
@@ -114,23 +101,15 @@ function startDjangoServer(port) {
 
 async function launchChrome(bin) {
   const port = await getFreePort();
-  const child = spawn(bin, [
-    '--headless=new',
-    '--no-sandbox',
-    '--disable-gpu-sandbox',
-    '--use-gl=angle',
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
-    '--ignore-gpu-blocklist',
-    `--remote-debugging-port=${port}`,
-    `--window-size=${VIEW_W},${VIEW_H}`,
-    'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const userDataDir = createChromeProfile('pitcraft-modeler-');
+  const child = spawn(bin, headlessChromeArgs({ port, width: VIEW_W, height: VIEW_H, userDataDir }), {
+    stdio: 'ignore',
+  });
   await waitForHttp(`http://127.0.0.1:${port}/json/list`, 15000);
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const page = targets.find((t) => t.type === 'page') || targets[0];
   if (!page?.webSocketDebuggerUrl) throw new Error('No Chrome CDP page target found');
-  return { child, wsUrl: page.webSocketDebuggerUrl };
+  return { child, wsUrl: page.webSocketDebuggerUrl, userDataDir };
 }
 
 class CDP {
@@ -250,9 +229,11 @@ async function main() {
       assert(info && !info.hidden, `Element not visible: ${selector}`);
       assert(!info.disabled, `Element disabled: ${selector}`);
       assert(!info.covered, `Element ${selector} covered by ${info.hitId}`);
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: info.x, y: info.y });
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: info.x, y: info.y, button: 'left', clickCount: 1 });
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: info.x, y: info.y, button: 'left', clickCount: 1 });
+      await Promise.all([
+        cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: info.x, y: info.y }),
+        cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: info.x, y: info.y, button: 'left', clickCount: 1 }),
+        cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: info.x, y: info.y, button: 'left', clickCount: 1 }),
+      ]);
       await sleep(160);
     };
 
@@ -576,9 +557,10 @@ async function main() {
     console.log(`   Day 3: dug=${Math.round(day3Snap.stats.tonnes_dug).toLocaleString()} t | ramp_drop=${day3Snap.pits[0].wall_ramp_drop_m} m | EX/Trucks above grade=100% | errors=0`);
   } finally {
     cdp.close();
-    try { chrome.child.kill('SIGTERM'); } catch {}
+    killChild(chrome.child);
+    cleanupChromeProfile(chrome.userDataDir);
     if (server) {
-      try { server.kill('SIGTERM'); } catch {}
+      killChild(server);
     }
   }
 }

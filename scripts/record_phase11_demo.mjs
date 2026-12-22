@@ -16,6 +16,17 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  defaultPreviewDir,
+  findChrome,
+  findFfmpeg,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const VIEW_W = 1440;
@@ -25,49 +36,16 @@ const FPS = 2;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function parseArgs(argv) {
+  const prevDir = defaultPreviewDir();
   const out = {
-    screenshot: '/home/jason/MissionControl/previews/pitcraft/latest.png',
-    video: '/home/jason/MissionControl/previews/pitcraft/demo.webm',
+    screenshot: path.join(prevDir, 'latest.png'),
+    video: path.join(prevDir, 'demo.webm'),
   };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--screenshot' && argv[i + 1]) out.screenshot = path.resolve(argv[++i]);
     else if (argv[i] === '--video' && argv[i + 1]) out.video = path.resolve(argv[++i]);
   }
   return out;
-}
-
-function findChrome() {
-  const home = process.env.HOME || '';
-  const pwDir = path.join(home, '.cache', 'ms-playwright');
-  if (fs.existsSync(pwDir)) {
-    const dirs = fs.readdirSync(pwDir).filter((d) => d.startsWith('chromium-')).sort().reverse();
-    for (const d of dirs) {
-      for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-        const p = path.join(pwDir, d, rel);
-        if (fs.existsSync(p)) return p;
-      }
-    }
-  }
-  for (const p of ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('Chrome binary not found');
-}
-
-function findFfmpeg() {
-  const home = process.env.HOME || '';
-  const pwDir = path.join(home, '.cache', 'ms-playwright');
-  if (fs.existsSync(pwDir)) {
-    const dirs = fs.readdirSync(pwDir).filter((d) => d.startsWith('ffmpeg-')).sort().reverse();
-    for (const d of dirs) {
-      const p = path.join(pwDir, d, 'ffmpeg-linux');
-      if (fs.existsSync(p)) return p;
-    }
-  }
-  for (const p of ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg']) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('ffmpeg binary not found');
 }
 
 function getFreePort() {
@@ -95,32 +73,24 @@ async function waitForHttp(url, timeoutMs = 20000) {
 }
 
 function startDjangoServer(port) {
-  const py = fs.existsSync(path.join(ROOT, '.venv/bin/python')) ? path.join(ROOT, '.venv/bin/python') : 'python3';
+  const py = findPython(ROOT);
   return spawn(py, ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
     cwd: ROOT,
-    stdio: ['ignore', 'ignore', 'pipe'],
+    stdio: 'ignore',
     env: { ...process.env, PYTHONUNBUFFERED: '1' },
   });
 }
 
 async function launchChrome(bin) {
   const port = await getFreePort();
-  const child = spawn(bin, [
-    '--headless=new',
-    '--no-sandbox',
-    '--disable-gpu-sandbox',
-    '--use-gl=angle',
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
-    '--ignore-gpu-blocklist',
-    `--remote-debugging-port=${port}`,
-    `--window-size=${VIEW_W},${VIEW_H}`,
-    'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const userDataDir = createChromeProfile('pitcraft-p11demo-');
+  const child = spawn(bin, headlessChromeArgs({ port, width: VIEW_W, height: VIEW_H, userDataDir }), {
+    stdio: 'ignore',
+  });
   await waitForHttp(`http://127.0.0.1:${port}/json/list`, 15000);
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const page = targets.find((t) => t.type === 'page') || targets[0];
-  return { child, wsUrl: page.webSocketDebuggerUrl };
+  return { child, wsUrl: page.webSocketDebuggerUrl, userDataDir };
 }
 
 class CDP {
@@ -321,8 +291,9 @@ async function main() {
     console.log(`✅ Saved preview screenshot (${args.screenshot}) and demo video (${args.video})`);
   } finally {
     cdp.close();
-    try { chrome.child.kill('SIGTERM'); } catch {}
-    try { server.kill('SIGTERM'); } catch {}
+    killChild(chrome.child);
+    cleanupChromeProfile(chrome.userDataDir);
+    killChild(server);
   }
 }
 

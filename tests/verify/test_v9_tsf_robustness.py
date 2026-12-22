@@ -12,6 +12,7 @@ Tests:
 from __future__ import annotations
 
 import math
+import os
 import random
 from pathlib import Path
 
@@ -338,9 +339,10 @@ def test_v9_extreme_stress_20_year_long_run_wet_storm_drought_and_throughput():
     assert tsf.raises_count >= 1, "Expected >= 1 staged dam raise over 20-year tailings deposition"
     assert tsf.solids_t == pytest.approx(80 * 3200.0, abs=1e-2)
 
-    # Save 20-year verification plot SVG to MissionControl preview folder (if accessible)
-    preview_dir = Path("/home/jason/MissionControl/previews/pitcraft")
-    if preview_dir.exists():
+    # Save 20-year verification plot SVG to preview folder when PITCRAFT_PREVIEW_DIR is set
+    env_preview = os.environ.get("PITCRAFT_PREVIEW_DIR", "").strip()
+    preview_dir = Path(env_preview) if env_preview else None
+    if preview_dir and preview_dir.exists():
         write_v9_tsf_plots_svg(
             rows,
             preview_dir / "v9_tsf_robustness.svg",

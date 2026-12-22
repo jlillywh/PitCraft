@@ -18,10 +18,20 @@ import { spawn, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  defaultPreviewDir,
+  findChrome,
+  findFfmpeg,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'scratch', 'vis_audit', '3d_perf');
-const PREVIEW_DIR = '/home/jason/MissionControl/previews/pitcraft';
+const PREVIEW_DIR = defaultPreviewDir();
 fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.mkdirSync(PREVIEW_DIR, { recursive: true });
 
@@ -29,33 +39,6 @@ function assert(cond, msg) {
   if (!cond) throw new Error(`3D-PERF AUDIT FAILED: ${msg}`);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function findChrome() {
-  const roots = ['/home/jason/.cache/ms-playwright', '/root/.cache/ms-playwright'];
-  for (const r of roots) {
-    if (!fs.existsSync(r)) continue;
-    const dirs = fs.readdirSync(r).filter((d) => d.startsWith('chromium-')).sort().reverse();
-    for (const d of dirs) {
-      for (const sub of ['chrome-linux/chrome', 'chrome-linux64/chrome']) {
-        const p = path.join(r, d, sub);
-        if (fs.existsSync(p)) return p;
-      }
-    }
-  }
-  return 'chromium';
-}
-
-function findFfmpeg() {
-  const r = '/home/jason/.cache/ms-playwright';
-  if (fs.existsSync(r)) {
-    const dirs = fs.readdirSync(r).filter((d) => d.startsWith('ffmpeg-')).sort().reverse();
-    for (const d of dirs) {
-      const p = path.join(r, d, 'ffmpeg-linux');
-      if (fs.existsSync(p)) return p;
-    }
-  }
-  return 'ffmpeg';
-}
 
 async function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -102,12 +85,13 @@ async function main() {
   const port = await getFreePort();
   const cdpPort = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const srv = spawn(path.join(ROOT, '.venv/bin/python'), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
+  const srv = spawn(findPython(ROOT), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
     cwd: ROOT,
     env: { ...process.env, PITCRAFT_RL_TOOL_PER_MIN: '600', PITCRAFT_RL_CMD_PER_MIN: '600' },
     stdio: 'ignore',
   });
   let chrome = null;
+  let userDataDir = null;
   let cdp = null;
   const errors = [];
   const frames = [];
@@ -125,17 +109,10 @@ async function main() {
     assert(up, 'Django test server failed to start');
 
     const chromeBin = findChrome();
-    chrome = spawn(chromeBin, [
-      `--remote-debugging-port=${cdpPort}`,
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-dev-shm-usage',
-      '--use-gl=angle',
-      '--use-angle=swiftshader',
-      '--enable-unsafe-swiftshader',
-      '--window-size=1280,800',
-      'about:blank',
-    ], { stdio: 'ignore' });
+    userDataDir = createChromeProfile('pitcraft-3dperf-');
+    chrome = spawn(chromeBin, headlessChromeArgs({ port: cdpPort, width: 1280, height: 800, userDataDir }), {
+      stdio: 'ignore',
+    });
 
     let target = null;
     for (let i = 0; i < 60; i++) {
@@ -299,19 +276,24 @@ async function main() {
     assert(Math.abs(snapDiag.stats.water_balance_error_m3) < 1e-2, `Water balance drift: ${snapDiag.stats.water_balance_error_m3}`);
     assert(errors.length === 0, `Browser errors detected: ${errors.join(' | ')}`);
 
-    // Encode fresh demo.webm via Playwright ffmpeg-linux
+    // Encode fresh demo.webm when ffmpeg is available
     const mjpegPath = path.join(OUT_DIR, 'frames.mjpeg');
     fs.writeFileSync(mjpegPath, Buffer.concat(frames));
-    const ffmpeg = findFfmpeg();
-    const outWebm = path.join(PREVIEW_DIR, 'demo.webm');
-    execSync(`"${ffmpeg}" -y -f image2pipe -vcodec mjpeg -r 3 -i "${mjpegPath}" -c:v libvpx-vp9 -b:v 1400k -pix_fmt yuv420p "${outWebm}"`, { stdio: 'ignore' });
-    const sz = fs.statSync(outWebm).size;
-    assert(sz > 50000, `demo.webm suspiciously small: ${sz} bytes`);
-    console.log(`\n✅ 3D EXPERIENCE & LAPTOP-GPU PERF AUDIT PASSED! (${frames.length} frames -> demo.webm ${(sz / 1024).toFixed(0)} KB, 0 errors)`);
+    const ffmpeg = findFfmpeg({ optional: true });
+    if (ffmpeg) {
+      const outWebm = path.join(PREVIEW_DIR, 'demo.webm');
+      execSync(`"${ffmpeg}" -y -f image2pipe -vcodec mjpeg -r 3 -i "${mjpegPath}" -c:v libvpx-vp9 -b:v 1400k -pix_fmt yuv420p "${outWebm}"`, { stdio: 'ignore' });
+      const sz = fs.statSync(outWebm).size;
+      assert(sz > 50000, `demo.webm suspiciously small: ${sz} bytes`);
+      console.log(`\n✅ 3D EXPERIENCE & LAPTOP-GPU PERF AUDIT PASSED! (${frames.length} frames -> demo.webm ${(sz / 1024).toFixed(0)} KB, 0 errors)`);
+    } else {
+      console.log(`\n✅ 3D EXPERIENCE & LAPTOP-GPU PERF AUDIT PASSED! (${frames.length} frames captured; ffmpeg not installed, skipped demo.webm encode, 0 errors)`);
+    }
   } finally {
     try { if (cdp?.ws) cdp.ws.close(); } catch {}
-    try { if (chrome) chrome.kill('SIGTERM'); } catch {}
-    try { srv.kill('SIGTERM'); } catch {}
+    killChild(chrome);
+    cleanupChromeProfile(userDataDir);
+    killChild(srv);
   }
 }
 

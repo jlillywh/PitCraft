@@ -19,27 +19,20 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  findChrome,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const VIEW_W = 1440;
 const VIEW_H = 900;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function findChrome() {
-  const pwDir = path.join(process.env.HOME || '', '.cache', 'ms-playwright');
-  if (fs.existsSync(pwDir)) {
-    for (const d of fs.readdirSync(pwDir).filter((x) => x.startsWith('chromium-')).sort().reverse()) {
-      for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-        const p = path.join(pwDir, d, rel);
-        if (fs.existsSync(p)) return p;
-      }
-    }
-  }
-  for (const p of ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('Chrome not found');
-}
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -96,19 +89,18 @@ async function main() {
   const outDir = path.join(ROOT, 'scratch', 'vis_audit', 'phase11');
   fs.mkdirSync(outDir, { recursive: true });
   const port = await getFreePort();
-  const py = fs.existsSync(path.join(ROOT, '.venv/bin/python')) ? path.join(ROOT, '.venv/bin/python') : 'python3';
+  const py = findPython(ROOT);
   const server = spawn(py, ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
-    cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    cwd: ROOT, stdio: 'ignore', env: { ...process.env, PYTHONUNBUFFERED: '1' },
   });
   const baseUrl = `http://127.0.0.1:${port}`;
   await waitForHttp(`${baseUrl}/api/state`, 20000);
 
   const cPort = await getFreePort();
-  const chrome = spawn(findChrome(), [
-    '--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-    `--remote-debugging-port=${cPort}`, `--window-size=${VIEW_W},${VIEW_H}`, 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const userDataDir = createChromeProfile('pitcraft-p11audit-');
+  const chrome = spawn(findChrome(), headlessChromeArgs({ port: cPort, width: VIEW_W, height: VIEW_H, userDataDir }), {
+    stdio: 'ignore',
+  });
   await waitForHttp(`http://127.0.0.1:${cPort}/json/list`, 15000);
   const targets = await (await fetch(`http://127.0.0.1:${cPort}/json/list`)).json();
   const cdp = new CDP((targets.find((t) => t.type === 'page') || targets[0]).webSocketDebuggerUrl);
@@ -252,8 +244,9 @@ async function main() {
     console.log(`✅ Saved Phase 11 audit filmstrip -> ${path.relative(ROOT, outPng)}`);
   } finally {
     cdp.close();
-    try { chrome.kill('SIGTERM'); } catch {}
-    try { server.kill('SIGTERM'); } catch {}
+    killChild(chrome);
+    cleanupChromeProfile(userDataDir);
+    killChild(server);
   }
 }
 

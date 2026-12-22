@@ -9,21 +9,21 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  findChrome,
+  findFfmpeg,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'scratch', 'vis_audit');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function findBin(prefix, rels) {
-  const pwDir = path.join(process.env.HOME || '', '.cache', 'ms-playwright');
-  for (const d of fs.readdirSync(pwDir).filter((x) => x.startsWith(prefix)).sort().reverse()) {
-    for (const rel of rels) {
-      const p = path.join(pwDir, d, rel);
-      if (fs.existsSync(p)) return p;
-    }
-  }
-  throw new Error(`${prefix} binary not found`);
-}
 function getPort() {
   return new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 }
@@ -31,18 +31,17 @@ async function waitHttp(u) { for (let i = 0; i < 120; i++) { try { if ((await fe
 
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  const chromeBin = findBin('chromium-', ['chrome-linux64/chrome', 'chrome-linux/chrome']);
-  const ffBin = findBin('ffmpeg-', ['ffmpeg-linux']);
+  const chromeBin = findChrome();
+  const ffBin = findFfmpeg();
   const port = await getPort();
-  const srv = spawn(path.join(ROOT, '.venv/bin/python'), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], { cwd: ROOT, stdio: 'ignore' });
+  const srv = spawn(findPython(ROOT), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], { cwd: ROOT, stdio: 'ignore' });
   const baseUrl = `http://127.0.0.1:${port}`;
   await waitHttp(`${baseUrl}/api/state`);
   const cPort = await getPort();
-  const chrome = spawn(chromeBin, [
-    '--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-    `--remote-debugging-port=${cPort}`, '--window-size=1280,800', 'about:blank',
-  ], { stdio: 'ignore' });
+  const userDataDir = createChromeProfile('pitcraft-p17-');
+  const chrome = spawn(chromeBin, headlessChromeArgs({ port: cPort, width: 1280, height: 800, userDataDir }), {
+    stdio: 'ignore',
+  });
   await waitHttp(`http://127.0.0.1:${cPort}/json/list`);
   const t = (await (await fetch(`http://127.0.0.1:${cPort}/json/list`)).json())[0];
   const ws = new WebSocket(t.webSocketDebuggerUrl);
@@ -104,7 +103,7 @@ async function main() {
     if (errors.length) throw new Error(`Console/CSP errors: ${errors.join(' | ')}`);
     console.log(`✅ PHASE17_MENTOR_OK before="${beforeScore}" after="${afterScore}" size=${fs.statSync(outWebm).size}`);
   } finally {
-    ws.close(); try { chrome.kill('SIGTERM'); } catch {} try { srv.kill('SIGTERM'); } catch {}
+    ws.close(); killChild(chrome); cleanupChromeProfile(userDataDir); killChild(srv);
   }
 }
 

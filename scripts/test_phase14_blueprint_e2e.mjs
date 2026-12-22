@@ -21,30 +21,24 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  defaultPreviewDir,
+  findChrome,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'scratch', 'vis_audit', 'phase14');
-const PREV_PATH = '/home/jason/MissionControl/previews/pitcraft/latest.png';
+const PREV_PATH = path.join(defaultPreviewDir(), 'latest.png');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`PHASE 14 E2E FAILED: ${msg}`);
-}
-
-function findChrome() {
-  const pwDir = path.join(process.env.HOME || '', '.cache', 'ms-playwright');
-  if (fs.existsSync(pwDir)) {
-    for (const d of fs.readdirSync(pwDir).filter((x) => x.startsWith('chromium-')).sort().reverse()) {
-      for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-        const p = path.join(pwDir, d, rel);
-        if (fs.existsSync(p)) return p;
-      }
-    }
-  }
-  for (const p of ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('Chrome binary not found');
 }
 
 function getFreePort() {
@@ -113,19 +107,18 @@ async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const chromeBin = findChrome();
   const port = await getFreePort();
-  const py = fs.existsSync(path.join(ROOT, '.venv/bin/python')) ? path.join(ROOT, '.venv/bin/python') : 'python3';
+  const py = findPython(ROOT);
   const server = spawn(py, ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
-    cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    cwd: ROOT, stdio: 'ignore', env: { ...process.env, PYTHONUNBUFFERED: '1' },
   });
   const baseUrl = `http://127.0.0.1:${port}`;
   await waitForHttp(`${baseUrl}/api/state`, 20000);
 
   const cPort = await getFreePort();
-  const chrome = spawn(chromeBin, [
-    '--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-    `--remote-debugging-port=${cPort}`, '--window-size=1280,800', 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const userDataDir = createChromeProfile('pitcraft-p14-');
+  const chrome = spawn(chromeBin, headlessChromeArgs({ port: cPort, width: 1280, height: 800, userDataDir }), {
+    stdio: 'ignore',
+  });
   await waitForHttp(`http://127.0.0.1:${cPort}/json/list`, 15000);
   const targets = await (await fetch(`http://127.0.0.1:${cPort}/json/list`)).json();
   const cdp = new CDP((targets.find((t) => t.type === 'page') || targets[0]).webSocketDebuggerUrl);
@@ -261,8 +254,9 @@ async function main() {
     console.log('\n✅ PHASE 14 BLUEPRINT & STAGED CONSTRUCTION E2E PASSED (0 console/CSP errors)!');
   } finally {
     cdp.close();
-    try { chrome.kill('SIGTERM'); } catch {}
-    try { server.kill('SIGTERM'); } catch {}
+    killChild(chrome);
+    cleanupChromeProfile(userDataDir);
+    killChild(server);
   }
 }
 
