@@ -271,4 +271,9 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - **18D — Classroom Challenge Codes & Replay Ghost:** Shareable challenge codes (`seed_code + mission_id + target_score`) for classmate/lab comparisons.
 
 ## Open CEO Questions
-- *(None — V19 push approved in batch ca557eed; post-release work continues on `feat/pitcraft-next-after-1221`; Phase 12 & Phase 18B/18C/18D remain deferred/parked.)*
+- *(None — V19 push approved in batch ca557eed; `feat/pitcraft-next-after-1221` pushed for TRADMAN handoff per `docs/HANDOFF_TRADMAN.md`; Phase 12 & Phase 18B/18C/18D remain deferred/parked.)*
+
+## TRADMAN Handoff Status (2026-12-21)
+- **Done:** `main` @ `7d818b3` (CI green: Phases 1–11, 13A–13D, 14–17, 18A, V1–V19); `feat/pitcraft-next-after-1221` (V20–V34 + Phase 13E exports, all tests green).
+- **Active:** Handing off to TRADMAN (Windows) — see [`docs/HANDOFF_TRADMAN.md`](docs/HANDOFF_TRADMAN.md).
+- **Next (on TRADMAN):** Make `scripts/*.mjs` Windows-portable (`.venv/Scripts/python.exe`, `PITCRAFT_CHROME`, `os.tmpdir()`), verify headless `modeler_audit.mjs` + `pytest` on Windows, and await CEO sign-off on staging / next roadmap phase.
