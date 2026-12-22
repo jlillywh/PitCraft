@@ -112,44 +112,65 @@ def review_mine_blueprint(world) -> dict[str, Any]:
                     "fix_action": {"tool": "optimize_pit_and_cutoff", "args": {"max_depth_m": 35.0, "apply_cutoff": False}},
                 })
 
-        # ── Rule 2: TSF capacity vs 1-year tailings tonnage for slurry plants ──
+        # ── Rule 2: TSF capacity vs Year-3 cumulative tailings tonnage for slurry plants ──
         slurry_tpd = sum(
             pl.throughput_tpd for pl in layout.plants.values()
             if pl.route in ("cil", "flotation", "beneficiation")
         )
         if slurry_tpd > 0.0:
             annual_tailings_t = slurry_tpd * 365.0
+            year3_tailings_t = annual_tailings_t * 3.0
             tsf_dry_dens = float(cfg.get("tailings", {}).get("dry_density_t_m3", 1.40))
-            need_m3 = annual_tailings_t / max(0.5, tsf_dry_dens)
+            annual_need_m3 = annual_tailings_t / max(0.5, tsf_dry_dens)
+            year3_need_m3 = year3_tailings_t / max(0.5, tsf_dry_dens)
             tot_tsf_m3 = sum(
                 max(0.0, tsf.rect[2] * tsf.rect[3] * max(0.0, tsf.dam_height_m - tsf.min_freeboard_m))
                 for tsf in layout.tsfs.values()
             )
+            tot_tsf_cap_t = tot_tsf_m3 * tsf_dry_dens
             if not layout.tsfs:
                 findings.append({
                     "id": "tsf_missing",
                     "severity": "crit",
                     "rule": "tsf_sizing",
                     "title": "Slurry plant has no Tailings Storage Facility (TSF)",
-                    "fact": f"Your plant generates {slurry_tpd:,.0f} t/d of wet tailings slurry with 0 m³ of TSF storage.",
+                    "fact": (
+                        f"Your plant generates {slurry_tpd:,.0f} t/d ({year3_tailings_t/1e3:,.0f} kt over 3 years) "
+                        f"of wet tailings slurry with 0 m³ of TSF storage."
+                    ),
                     "why": "Without a lined TSF dam and slurry pipeline, wet mill tailings cannot be safely stored and the plant will halt.",
                     "fix_label": "Draft Starter TSF",
                     "fix_action": {"tool": "propose_tsf", "args": {"x": 45.0, "y": 265.0, "width": 115.0, "length": 95.0, "dam_height_m": 15.0}},
                 })
-            elif tot_tsf_m3 < need_m3 * 0.25:  # Less than 3 months (90 days) starter capacity
+            elif tot_tsf_m3 < year3_need_m3:
                 first_tid = min(layout.tsfs)
-                days_cap = (tot_tsf_m3 / max(1.0, need_m3)) * 365.0
+                days_cap = (tot_tsf_m3 / max(1.0, annual_need_m3)) * 365.0
+                horizon_lbl = f"~{days_cap / 365.0:.1f} yr" if days_cap >= 365.0 else f"~{days_cap:.0f} d"
                 findings.append({
                     "id": f"tsf_undersized_{first_tid}",
                     "severity": "warn",
                     "rule": "tsf_sizing",
-                    "title": f"TSF {first_tid} holds only ~{days_cap:.0f} days of mill tailings",
-                    "fact": f"Active TSF capacity is {tot_tsf_m3:,.0f} m³ vs {need_m3/4:,.0f} m³ needed for a 90-day starter buffer.",
-                    "why": "When tailings fill up to the 2.0 m safety freeboard, PitCraft automatically throttles and halts your mill to prevent dam overtopping!",
+                    "title": (
+                        f"TSF {first_tid} is too small for Year-3 tonnage "
+                        f"({tot_tsf_cap_t/1e3:,.0f} kt / {horizon_lbl} vs {year3_tailings_t/1e3:,.0f} kt Year-3)"
+                    ),
+                    "fact": (
+                        f"Active TSF capacity is {tot_tsf_m3:,.0f} m³ ({tot_tsf_cap_t/1e3:,.0f} kt dry tailings) "
+                        f"vs {year3_need_m3:,.0f} m³ ({year3_tailings_t/1e3:,.0f} kt) needed for 3 years at {slurry_tpd:,.0f} t/d."
+                    ),
+                    "why": (
+                        "When tailings fill up to the 2.0 m safety freeboard, PitCraft automatically throttles and halts your mill "
+                        "to prevent dam overtopping! Plan a larger TSF footprint or staged embankment raises for Year-3 tonnage."
+                    ),
                     "fix_label": f"Draft +3 m Raise on TSF {first_tid}",
                     "fix_action": {
                         "tool": "draft_blueprint_expansion",
-                        "args": {"kind": "tsf_raise", "target_id": first_tid, "raise_m": 3.0, "approve_now": True},
+                        "args": {
+                            "kind": "tsf_raise",
+                            "target_id": first_tid,
+                            "raise_m": 3.0,
+                            "approve_now": not bool(sim.blueprint.mode),
+                        },
                     },
                 })
 
@@ -222,7 +243,8 @@ def review_mine_blueprint(world) -> dict[str, Any]:
                         "tool": "draft_blueprint_expansion",
                         "args": {
                             "kind": "pit_redesign", "target_id": pid,
-                            "depth_m": pit.depth, "batter_angle_deg": 62.0, "berm_width_m": 5.0, "approve_now": True,
+                            "depth_m": pit.depth, "batter_angle_deg": 62.0, "berm_width_m": 5.0,
+                            "approve_now": not bool(sim.blueprint.mode),
                         },
                     },
                 })
