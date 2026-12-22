@@ -1819,7 +1819,10 @@ class MineSim:
         """Append a compact cashflow time-series point when time or cash moves."""
         econ = self.economics()
         t_h = round(self.env.now / 3600.0, 2)
-        min_fb = min((tsf.freeboard_m for tsf in self.mine_layout.tsfs.values()), default=None)
+        min_fb = min(
+            (tsf.freeboard_m for tid, tsf in self.mine_layout.tsfs.items() if self.blueprint.is_built(f"tsf:{tid}")),
+            default=None,
+        )
         pt = {
             "t_h": t_h,
             "cash": round(econ["cash_balance_usd"], 0),
@@ -1858,6 +1861,12 @@ class MineSim:
         dump = self.mine_layout.dumps.get(dump_id)
         if dump is None:
             raise ValueError(f"Unknown dump id {dump_id}.")
+        if not self.blueprint.is_built(f"dump:{dump_id}"):
+            st = self.blueprint.get_status(f"dump:{dump_id}")
+            raise ValueError(
+                f"Dump {dump_id} is still '{st}' in the Blueprint. Approve the blueprint and complete "
+                f"staged construction before rehabilitating."
+            )
         if dump.kind not in ("waste",):
             raise ValueError("Only Waste Dumps and PAF Dumps can be rehabilitated.")
         target_frac = max(0.05, min(1.0, float(fraction)))
@@ -1918,18 +1927,23 @@ class MineSim:
         disturbed = 0.0
         waste_dump_area = 0.0
         rehab = 0.0
-        for p in self.mine_layout.pits.values():
-            disturbed += float(p.rect[2] * p.rect[3])
-        for d in self.mine_layout.dumps.values():
+        for pid, p in self.mine_layout.pits.items():
+            if self.blueprint.is_built(f"pit:{pid}"):
+                disturbed += float(p.rect[2] * p.rect[3])
+        for did, d in self.mine_layout.dumps.items():
+            if not self.blueprint.is_built(f"dump:{did}"):
+                continue
             a = float(d.cells.size * area_cell)
             disturbed += a
             if d.kind == "waste":
                 waste_dump_area += a
             rehab += float(getattr(d, "rehab_area_m2", 0.0))
-        for pl in self.mine_layout.plants.values():
-            disturbed += float(pl.rect[2] * pl.rect[3])
-        for tsf in self.mine_layout.tsfs.values():
-            disturbed += float(tsf.rect[2] * tsf.rect[3])
+        for plid, pl in self.mine_layout.plants.items():
+            if self.blueprint.is_built(f"plant:{plid}"):
+                disturbed += float(pl.rect[2] * pl.rect[3])
+        for tid, tsf in self.mine_layout.tsfs.items():
+            if self.blueprint.is_built(f"tsf:{tid}"):
+                disturbed += float(tsf.rect[2] * tsf.rect[3])
 
         rem_pit_m3 = sum(max(0.0, p.design_volume_m3 - p.removed_bank_m3) for p in self.mine_layout.pits.values())
         ore_sp_t = sum(d.placed_tonnes for d in self.mine_layout.dumps.values() if d.kind == "ore")
@@ -2852,6 +2866,12 @@ class MineSim:
         pid = min(self.mine_layout.plants) if plant_id is None else int(plant_id)
         if pid not in self.mine_layout.plants:
             raise ValueError(f"Unknown plant id {pid}")
+        if not self.blueprint.is_built(f"plant:{pid}"):
+            st = self.blueprint.get_status(f"plant:{pid}")
+            raise ValueError(
+                f"Processing Plant {pid} is still '{st}' in the Blueprint. Approve the blueprint and "
+                f"complete staged construction before expanding mill capacity."
+            )
         delta = float(add_tpd)
         if delta <= 0 or delta > 20000:
             raise ValueError("Plant expansion must be between 1 and 20,000 t/day")
