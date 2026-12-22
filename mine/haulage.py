@@ -1937,13 +1937,21 @@ class MineSim:
         on_trucks = sum(tr.payload_t for tr in ops.get("trucks", []))
         return float(on_dozers + in_windrow + on_loader + on_trucks)
 
-    def _resolve_topsoil_route(self, pit_id: int, topsoil_id: int | None = None) -> tuple[Pit, int, Route]:
+    def _resolve_topsoil_route(
+        self, pit_id: int, topsoil_id: int | None = None, *, allow_active_flush: bool = False
+    ) -> tuple[Pit, int, Route]:
         if pit_id not in self.mine_layout.pits:
             raise ValueError(f"Unknown pit id {pit_id}")
         pit = self.mine_layout.pits[pit_id]
-        if pit.topsoil_stripped:
+        has_active_flush = bool(
+            allow_active_flush
+            and self.topsoil_ops
+            and self.topsoil_ops.get("pit_id") == pit_id
+            and self.topsoil_ops.get("active")
+        )
+        if pit.topsoil_stripped and not has_active_flush:
             raise ValueError(f"Topsoil has already been stripped from pit {pit_id}")
-        if pit.removed_bank_m3 > EPS or pit.blasted_bank_m3 > EPS:
+        if (pit.removed_bank_m3 > EPS or pit.blasted_bank_m3 > EPS) and not has_active_flush:
             raise ValueError(
                 f"Cannot strip topsoil from pit {pit_id} after rock blasting or excavation has begun"
             )
@@ -1988,12 +1996,15 @@ class MineSim:
 
     def strip_topsoil(self, pit_id: int, topsoil_id: int | None = None) -> dict:
         """Strip organic topsoil from pit_id immediately and place it on a road-connected Topsoil Stockpile."""
-        pit, chosen_id, chosen_route = self._resolve_topsoil_route(pit_id, topsoil_id)
-        bank_m3 = pit.strip_topsoil(self.topsoil_depth_m)
+        pit, chosen_id, chosen_route = self._resolve_topsoil_route(
+            pit_id, topsoil_id, allow_active_flush=True
+        )
+        bank_m3 = 0.0 if pit.topsoil_stripped else pit.strip_topsoil(self.topsoil_depth_m)
         tonnes = bank_m3 * self.topsoil_density
         loose_m3 = bank_m3 * self.topsoil_swell
         pile = self.mine_layout.dumps[chosen_id]
-        pile.place(loose_m3, tonnes=tonnes)
+        if bank_m3 > EPS:
+            pile.place(loose_m3, tonnes=tonnes)
         # Flush any in-transit topsoil (dozers + windrow + loader + trucks) if progressive stripping was active
         if self.topsoil_ops and self.topsoil_ops.get("pit_id") == pit_id:
             ops = self.topsoil_ops
@@ -2448,8 +2459,10 @@ class MineSim:
         d = self.default_drill_depth_m if depth_m is None else float(depth_m)
         if d <= 0.0 or d > self.max_drill_depth_m + EPS:
             raise ValueError(f"Drill depth must be between 0 and {self.max_drill_depth_m:g} m")
-        intervals = self.block_model.sample_drillhole(x, y, d, interval_m=self.drill_interval_m)
         collar_z = self.terrain.height_at(float(x), float(y))
+        intervals = self.block_model.sample_drillhole(
+            x, y, d, interval_m=self.drill_interval_m, collar_z=collar_z
+        )
         dh = self.mine_layout.add_drillhole(
             x, y, collar_z, d, intervals,
             primary_element=self.block_model.primary_element,

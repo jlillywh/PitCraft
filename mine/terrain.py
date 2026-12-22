@@ -981,15 +981,19 @@ class Pit:
         n = min(rem, max(1, int(round(float(bank_m3) / cell_vol))))
         flat = self.terrain.flat
         slice_cells = self.topsoil_order[self.topsoil_ptr : self.topsoil_ptr + n]
+        stripped_now = 0
         for idx in slice_cells:
             i_idx = int(idx)
-            self.terrain.set_flat(i_idx, float(flat[i_idx]) - h)
+            if i_idx not in self.topsoil_cell_done:
+                self.terrain.set_flat(i_idx, float(flat[i_idx]) - h)
+                self.topsoil_cell_done.add(i_idx)
+                stripped_now += 1
         self.topsoil_ptr += n
-        got_m3 = float(n * cell_vol)
+        got_m3 = float(stripped_now * cell_vol)
         self.topsoil_stripped_m3 += got_m3
         front_idx = int(self.topsoil_order[min(self.topsoil_ptr, int(self.topsoil_order.size) - 1)])
         front_xy = self.terrain.cell_center(front_idx)
-        if self.topsoil_ptr >= int(self.topsoil_order.size):
+        if self.topsoil_ptr >= int(self.topsoil_order.size) or len(self.topsoil_cell_done) >= int(self.cells.size):
             self.topsoil_stripped = True
             self.topsoil_in_progress = False
         return got_m3, front_xy

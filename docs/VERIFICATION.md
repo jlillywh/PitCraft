@@ -35,6 +35,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V27** | MineLayout Connectivity/Telemetry, Config Deep-Merge & SimTracer Integrity: throttled conveyor telemetry fix, recursive immutable `merged()`, sorted `to_dict`, `pitcraft.toml`↔`ASSUMPTIONS.md` parity & `SimTracer` round-trip | `tests/verify/test_v27_layout_config_trace_robustness.py` | ✅ PASS (4/4) |
 | **V28** | Blueprint `dt`-Invariance, Stage 5 Expansion CAPEX Honesty, Save Security & World Guards: leftover-time `step(dt_s)` carryover, progressive Stage 5 CAPEX burn, PAF `dump_extension` 2× CAPEX double-count fix, save sanitization & World tick/click guards | `tests/verify/test_v28_construction_save_world_robustness.py` | ✅ PASS (4/4) |
 | **V29** | Complete Engineering Lab Bundle ZIP & Export Link Integrity: deterministic `/api/export/bundle.zip` byte-identical to all 4 standalone exports + 100% HTTP 200 verification of all `/api/export/*` UI links | `tests/verify/test_v29_export_bundle_and_hygiene.py` | ✅ PASS (2/2) |
+| **V30** | DEM Drillhole & 3D IDW Elevation Alignment, Progressive Topsoil Stripping & Blasting Lifecycle: `collar_z` drillhole fix (no mid-air assays), 3D IDW `z_mid` elevation alignment & DEM infill convergence, zero double-strip topsoil sync & active-windrow flush, free-dig OB + ANFO/CO₂e closure | `tests/verify/test_v30_dem_subsurface_topsoil_blast_robustness.py` | ✅ PASS (4/4) |
 
 ---
 
@@ -420,3 +421,20 @@ Every mine-building stage is verified against strict conservation invariants, in
 |---|---|---|---|---|
 | `GET /api/export/bundle.zip` deterministic ZIP & byte-for-byte parity | `copper_flotation` (18 h) vs. all 4 standalone endpoints | HTTP 200 `application/zip`, identical repeated ZIP bytes, all 4 files (`report.md`, `water.csv`, `economics.csv`, `timeseries.csv`) byte-identical | Exact match | ✅ PASS |
 | All `/api/export/*` links in rendered `/` HTML resolve HTTP 200 | Full `File` menu + Water Diagram links (`5` endpoints) | Every link returns HTTP 200 & non-empty body | `5/5` HTTP 200 | ✅ PASS |
+
+---
+
+## Stage V30 — DEM Drillhole & 3D IDW Elevation Alignment, Topsoil Stripping & Blasting Lifecycle (`tests/verify/test_v30_dem_subsurface_topsoil_blast_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Valley & ridge DEM drillhole assay elevation alignment | `sample` Valley DEM (`89.5–129.8 m`, `bm.ground_elevation_m = 129.78 m`) | Every interval `z_mid == collar_z - d_mid < collar_z`, exact `grade_at`, `domain_at`, `is_paf_at` match | Exact match across valley, ridge & ore zones | `< 0.02 m` / `< 0.002 g/t` | ✅ PASS |
+| 3D IDW elevation alignment & DEM infill convergence (`4 → 9 → 25` holes) | `sample` Valley DEM mineralized ROI | Strict `RMSE(25) < RMSE(9) < RMSE(4)`; valley block 7.5 m below collar supported & `< 0.35 g/t` err | Strict convergence & accurate valley block | `< 0.35 g/t` | ✅ PASS |
+| Mixed `strip_topsoil_step` + `lane_band` + `strip_topsoil` & live crew windrow flush | Unit pit + full `AU-EASY-101` mine | Zero double-stripping (`v1+v2+v3 == area*h`), `0.000 t` progressive & post-flush mass/volume error | Exact closure | `< 0.01 t` / `< 1e-3 m³` | ✅ PASS |
+| Free-dig OB (0 ANFO) + `blast_strip` (`PF=0.22`) + `blast_pit` (`PF=0.38`) reconciliation | `AU-EASY-101` Bench 1 → Bench 2 | `0 kg` ANFO & `$0` on OB; exact `explosives_kg`, `blasting_cost_usd`, Scope 1 ANFO CO₂e delta & pit bank volume | Exact match | `< 0.015 t CO₂e` / `< $0.05` | ✅ PASS |
+
+- **Real geology, subsurface, and topsoil bugs caught & fixed during V30 (`mine/geology.py`, `mine/subsurface.py`, `mine/terrain.py`, `mine/haulage.py`):**
+  1. `mine/geology.py:BlockModel.sample_drillhole()` & `mine/haulage.py:drill_hole()`: Previously hardcoded `z_mid = self.ground_elevation_m - d_mid` with no `collar_z` argument. On sloped/valley DEMs (`sample_valley.asc`, `ground_elevation_m = 129.78 m`), valley drillholes (`collar_z = 110.4 m`) sampled **19.4 m up in mid-air above the valley floor** (reporting `0.968 g/t` instead of `4.213 g/t` at `[0–5 m]`)! Added `collar_z` support and passed `self.terrain.height_at(x, y)` from `MineSim.drill_hole()`.
+  2. `mine/subsurface.py:interpolate_drillholes_idw()`: Previously mapped drill samples using collar-relative depth `0.5*(from_m + to_m)` instead of elevation-relative `ground_elevation_m - iv["z_mid"]`, floating valley drill assays 15–35 m above terrain in 3D IDW. Fixed to use `z_mid` (bit-for-bit identical on flat ground; exact 3D elevation alignment on DEMs).
+  3. `mine/terrain.py:Pit.strip_topsoil_step()`: Previously failed to record stripped cells in `self.topsoil_cell_done`, allowing double-stripping if mixed with `strip_topsoil_lane_band()` or `strip_topsoil()`. Fixed to check and update `topsoil_cell_done`.
+  4. `mine/haulage.py:_resolve_topsoil_route()` & `strip_topsoil()`: Previously raised `ValueError("Topsoil has already been stripped")` if `strip_topsoil()` was called to flush an active progressive windrow/truck haul after dozers finished clearing the pit cells. Allowed `allow_active_flush=True` so `strip_topsoil()` cleanly flushes remaining windrow/truck mass to the Topsoil Pile with `0.0 t` loss (`50/50` V30 + V12 + V15 + geology + subsurface + terrain + owner checks + `6/6` `modeler_audit.mjs` green).
