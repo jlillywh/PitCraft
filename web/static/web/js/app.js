@@ -3133,6 +3133,10 @@ function updateBlueprintVisuals(bp) {
       if (btnExit) btnExit.hidden = !modeOn;
     }
   }
+  const schedPanel = $('bp-schedule-panel');
+  if (schedPanel && !schedPanel.hidden) {
+    renderBlueprintSchedule(bp);
+  }
 
   // Build 3D/2D architectural overlays (grid, dashed cyan planned footprints, amber building scaffolding, early works)
   const key = JSON.stringify({
@@ -5082,9 +5086,39 @@ function renderInspectorActions(hit, pinned) {
     return;
   }
   const key = `${hit.type}:${hit.id}`;
-  if (key === lastInspActionKey && box.contains(document.activeElement)) return;
-  if (key === lastInspActionKey && !box.hidden) return;
-  lastInspActionKey = key;
+  const unapprovedBpTask = (S.lastBlueprint?.tasks || []).find(
+    (t) => t.facility_ref === key && !t.approved && t.status === 'planned'
+  );
+  const effectiveKey = unapprovedBpTask ? `${key}:planned:${unapprovedBpTask.id}` : key;
+  if (effectiveKey === lastInspActionKey && box.contains(document.activeElement)) return;
+  if (effectiveKey === lastInspActionKey && !box.hidden) return;
+  lastInspActionKey = effectiveKey;
+
+  if (unapprovedBpTask) {
+    box.replaceChildren();
+    const title = document.createElement('div');
+    title.className = 'insp-edit-title';
+    title.textContent = 'Planned in 2D Blueprint (Unapproved)';
+    const info = document.createElement('div');
+    info.className = 'insp-delta-preview';
+    const hrs = (Number(unapprovedBpTask.duration_s || 0) / 3600).toFixed(0);
+    info.textContent = `${unapprovedBpTask.stage_name || `Stage ${unapprovedBpTask.stage}`} · ${hrs} h (${unapprovedBpTask.equipment_label || 'Civil Crew'}) · Est. CAPEX $${fmt(unapprovedBpTask.capex_usd || 0)} — $0 spent until approved.`;
+    const rmBtn = document.createElement('button');
+    rmBtn.id = 'btn-insp-remove-bp';
+    rmBtn.type = 'button';
+    rmBtn.className = 'insp-edit-btn';
+    rmBtn.textContent = 'Remove from Blueprint';
+    rmBtn.addEventListener('click', async () => {
+      rmBtn.disabled = true;
+      await callTool('remove_blueprint_task', { facility_ref: key });
+      S.pinnedHit = null;
+      lastInspActionKey = '';
+      if ($('inspector')) $('inspector').hidden = true;
+    });
+    box.append(title, info, rmBtn);
+    box.hidden = false;
+    return;
+  }
 
   const it = hit.item;
   if (hit.type === 'pit') {
@@ -6757,6 +6791,90 @@ $('btn-bp-approve')?.addEventListener('click', async () => {
 $('btn-bp-undo')?.addEventListener('click', async () => {
   await callTool('remove_blueprint_task', {});
 });
+function renderBlueprintSchedule(bp) {
+  const listEl = $('bp-sched-list');
+  const sumEl = $('bp-sched-summary');
+  const badgeEl = $('bp-sched-badge');
+  if (!listEl) return;
+  const tasks = Array.isArray(bp?.tasks) ? bp.tasks : [];
+  if (badgeEl) badgeEl.textContent = `${Number(bp?.built_tasks || 0)}/${tasks.length} built`;
+  if (sumEl) {
+    sumEl.textContent = tasks.length
+      ? `Est. Total CAPEX $${fmt(bp?.total_capex_usd || 0)} · Spent $${fmt(bp?.spent_capex_usd || 0)} · ${Number(bp?.remaining_hours || 0).toFixed(1)} h remaining (${Number(bp?.unapproved_tasks || 0)} awaiting approval)`
+      : 'No tasks staged yet. Use Draw tools in 2D Blueprint Mode to plan facilities at $0 upfront CAPEX.';
+  }
+  listEl.replaceChildren();
+  if (!tasks.length) return;
+  const byStage = new Map();
+  for (const t of tasks) {
+    const st = Number(t.stage || 1);
+    if (!byStage.has(st)) byStage.set(st, { name: String(t.stage_name || `Stage ${st}`), items: [] });
+    byStage.get(st).items.push(t);
+  }
+  for (const [, grp] of [...byStage.entries()].sort((a, b) => a[0] - b[0])) {
+    const hdr = document.createElement('div');
+    hdr.className = 'bp-stage-hdr';
+    hdr.textContent = grp.name;
+    listEl.appendChild(hdr);
+    for (const t of grp.items) {
+      const row = document.createElement('div');
+      row.className = `bp-task-row ${t.status || 'planned'}`;
+      const top = document.createElement('div');
+      top.className = 'bp-task-top';
+      const lbl = document.createElement('span');
+      lbl.className = 'bp-task-label';
+      lbl.textContent = String(t.label || t.kind || 'Task');
+      const right = document.createElement('span');
+      right.style.display = 'flex';
+      right.style.alignItems = 'center';
+      right.style.gap = '6px';
+      const stBadge = document.createElement('span');
+      stBadge.className = `wb-badge ${t.status === 'built' ? 'ok' : ''}`;
+      const pct = Math.round(Number(t.progress || 0) * 100);
+      stBadge.textContent = t.status === 'built'
+        ? 'BUILT'
+        : (t.status === 'building' ? `BUILDING ${pct}%` : (t.approved ? 'QUEUED' : 'PLANNED'));
+      right.appendChild(stBadge);
+      if (!t.approved && t.status === 'planned') {
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'bp-task-rm';
+        rm.dataset.removeTaskId = String(t.id);
+        rm.title = `Remove ${t.label} from Blueprint`;
+        rm.textContent = '×';
+        rm.addEventListener('click', async () => {
+          rm.disabled = true;
+          await callTool('remove_blueprint_task', { task_id: t.id });
+        });
+        right.appendChild(rm);
+      }
+      top.append(lbl, right);
+      const meta = document.createElement('div');
+      meta.className = 'bp-task-meta';
+      const crew = document.createElement('span');
+      crew.textContent = `${t.equipment_label || 'Civil Crew'} · ${(Number(t.duration_s || 0) / 3600).toFixed(0)} h`;
+      const cost = document.createElement('span');
+      cost.textContent = `$${fmt(t.capex_usd || 0)}`;
+      meta.append(crew, cost);
+      const bar = document.createElement('div');
+      bar.className = 'bp-task-bar';
+      const fill = document.createElement('div');
+      fill.style.width = `${pct}%`;
+      bar.appendChild(fill);
+      row.append(top, meta, bar);
+      listEl.appendChild(row);
+    }
+  }
+}
+$('btn-bp-schedule')?.addEventListener('click', () => {
+  const p = $('bp-schedule-panel');
+  if (!p) return;
+  p.hidden = !p.hidden;
+  if (!p.hidden) renderBlueprintSchedule(S.lastBlueprint);
+});
+$('btn-bp-sched-close')?.addEventListener('click', () => {
+  if ($('bp-schedule-panel')) $('bp-schedule-panel').hidden = true;
+});
 $('btn-bp-exit')?.addEventListener('click', async () => {
   await callTool('set_blueprint_mode', { enabled: false });
 });
@@ -6837,7 +6955,8 @@ function updateNewsTicker(news) {
     el.classList.add('breaking');
     el.textContent = `BREAKING: ${pending.ticker_label} — Decide!`;
     const otherModalOpen = ($('campaign-panel') && !$('campaign-panel').hidden)
-      || ($('mentor-panel') && !$('mentor-panel').hidden);
+      || ($('mentor-panel') && !$('mentor-panel').hidden)
+      || ($('bp-schedule-panel') && !$('bp-schedule-panel').hidden);
     if (_lastShownEventId !== pending.id && !otherModalOpen) {
       _lastShownEventId = pending.id;
       openNewsEventModal(pending);
@@ -7614,6 +7733,7 @@ window.addEventListener('keydown', (ev) => {
     const modalCloses = [
       ['event-modal', 'btn-event-close'],
       ['mentor-panel', 'btn-mentor-close'],
+      ['bp-schedule-panel', 'btn-bp-sched-close'],
       ['campaign-panel', 'btn-campaign-close'],
       ['save-modal', 'btn-save-close'],
       ['water-diagram-panel', 'btn-wb-close'],

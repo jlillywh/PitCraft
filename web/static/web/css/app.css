@@ -1028,6 +1028,62 @@ body.hide-dh-labels .label-ore { display: none !important; }
   .mentor-card { background: rgba(248, 250, 252, 0.96); }
 }
 
+/* Stage V39: Blueprint & Staged Construction Schedule Drawer */
+.bp-schedule-panel {
+  position: fixed;
+  top: calc(var(--top-offset) + 74px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(600px, calc(100vw - var(--left-offset) - var(--right-offset) - 20px));
+  max-height: calc(100vh - var(--top-offset) - 320px);
+  overflow-y: auto;
+  padding: 10px 12px;
+  z-index: 35;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+}
+.bp-sched-list { display: flex; flex-direction: column; gap: 8px; }
+.bp-stage-hdr {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: #7dd3fc;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 2px;
+  margin-top: 2px;
+}
+.bp-task-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.52);
+  font-size: 11.5px;
+}
+.bp-task-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bp-task-label { font-weight: 600; color: var(--text); }
+.bp-task-meta { font-size: 10.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.bp-task-bar { height: 5px; border-radius: 3px; background: rgba(148, 163, 184, 0.2); overflow: hidden; }
+.bp-task-bar > div { height: 100%; background: #38bdf8; transition: width 0.2s ease; }
+.bp-task-row.building .bp-task-bar > div { background: #f59e0b; }
+.bp-task-row.built .bp-task-bar > div { background: #10b981; }
+.bp-task-rm {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.bp-task-rm:hover { background: rgba(239, 68, 68, 0.32); }
+@media (prefers-color-scheme: light) {
+  .bp-stage-hdr { color: #0369a1; }
+  .bp-task-row { background: rgba(248, 250, 252, 0.96); }
+  .bp-task-rm { color: #b91c1c; background: rgba(239, 68, 68, 0.08); }
+}
+
 /* Phase 18A: Living Mine News Ticker & Student Decision Modal */
 .news-ticker {
   margin-left: auto;

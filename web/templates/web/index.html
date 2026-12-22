@@ -197,11 +197,23 @@
     <span id="bp-stage-badge" class="bp-badge">2D BLUEPRINT</span>
     <span id="bp-summary-text" class="bp-text">Click Draw tools to lay out planned footprints (zero upfront CAPEX).</span>
     <div id="bp-prog-wrap" class="bp-prog-wrap" hidden><div id="bp-prog-fill"></div></div>
+    <button id="btn-bp-schedule" type="button" class="bp-exit-btn" title="View full Stage 1-5 Blueprint and Construction Schedule">Schedule</button>
     <button id="btn-bp-mentor" type="button" class="bp-exit-btn" title="Run the Friendly AI Blueprint Mentor engineering checks">Mentor Review</button>
     <button id="btn-bp-undo" type="button" class="bp-exit-btn" title="Undo the last unapproved planned Blueprint item or expansion draft" hidden>Undo Plan</button>
     <button id="btn-bp-approve" type="button" class="bp-approve-btn" hidden>Approve &amp; Build</button>
     <button id="btn-bp-exit" type="button" class="bp-exit-btn" hidden>Exit 2D</button>
   </aside>
+
+  <section id="bp-schedule-panel" class="panel bp-schedule-panel" hidden aria-label="Blueprint and Construction Schedule">
+    <div class="panel-head">
+      <h2>Blueprint &amp; Construction Schedule <span id="bp-sched-badge" class="wb-badge">0/0 built</span></h2>
+      <div class="head-btns">
+        <button id="btn-bp-sched-close" type="button" aria-label="Close Blueprint Schedule" title="Close Blueprint Schedule">×</button>
+      </div>
+    </div>
+    <div id="bp-sched-summary" class="mentor-summary">Stage facilities in 2D Blueprint Mode to plan construction stages and CAPEX.</div>
+    <div id="bp-sched-list" class="bp-sched-list"></div>
+  </section>
 
   <section id="mentor-panel" class="panel mentor-panel" hidden>
     <div class="panel-hdr">
@@ -494,11 +506,11 @@
         <dl>
           <dt>Investor budget</dt><dd id="s-budget">$25,000,000</dd>
           <dt>Drilling spend</dt><dd id="s-drill-cost">$0</dd>
-          <dt>CAPEX (builds)</dt><dd id="s-capex">$0</dd>
-          <dt>Project cashflow</dt><dd id="s-project-cf">$0</dd>
-          <dt>NPV (@8%) / IRR</dt><dd id="s-npv-irr">–</dd>
-          <dt>Closure bond</dt><dd id="s-closure-bond">$0</dd>
-          <dt>Rehab progress</dt><dd id="s-rehab-pct">0%</dd>
+          <dt title="Capital spent building roads, pads, plant, TSF, ponds, and fleet; $0 spent on unapproved Blueprint plans">CAPEX (builds)</dt><dd id="s-capex">$0</dd>
+          <dt title="Cumulative metal revenue minus operating, drilling, and capital costs">Project cashflow</dt><dd id="s-project-cf">$0</dd>
+          <dt title="Net Present Value discounted at 8%/yr and Internal Rate of Return — measures whether the mine beats an 8% hurdle rate">NPV (@8%) / IRR</dt><dd id="s-npv-irr">–</dd>
+          <dt title="Environmental reclamation security deposit; shrinks as you re-spread salvaged topsoil over waste dumps">Closure bond</dt><dd id="s-closure-bond">$0</dd>
+          <dt title="Share of waste dumps (and whole site) revegetated with salvaged topsoil">Rehab progress</dt><dd id="s-rehab-pct">0%</dd>
         </dl>
       </details>
       <details open class="stats-sec">
@@ -554,7 +566,7 @@
           <dt>Progress</dt><dd id="s-pit">0%</dd>
           <dt>Bench</dt><dd id="s-bench">1 / 1</dd>
           <dt>Overall slope</dt><dd id="s-pit-slope">–</dd>
-          <dt>Wall stability</dt><dd id="s-pit-fos">–</dd>
+          <dt title="Slope Factor of Safety (Culmann + pore pressure): >= 1.30 safe, < 1.10 halts excavation for worker safety">Wall stability</dt><dd id="s-pit-fos">–</dd>
           <dt>Removed (bank)</dt><dd id="s-bank">0 m³</dd>
           <dt>Topsoil saved</dt><dd id="s-topsoil-t">0 t</dd>
           <dt>Free-dig OB</dt><dd id="s-freedig-m3">0 m³</dd>
@@ -562,7 +574,7 @@
           <dt>Blasted (loose)</dt><dd id="s-blasted-loose">0 m³</dd>
           <dt>Explosives</dt><dd id="s-explosives">0 kg</dd>
           <dt>Dump (loose)</dt><dd id="s-dump">0 m³</dd>
-          <dt>Mass balance error</dt><dd id="s-mb">0 t</dd>
+          <dt title="Accounting conservation check: dug - (on trucks + dumped) must stay 0.0 t">Mass balance error</dt><dd id="s-mb">0 t</dd>
         </dl>
       </details>
       <details open class="stats-sec">
@@ -571,7 +583,7 @@
           <dt>Cutoff</dt><dd id="s-cutoff">0.8 g/t</dd>
           <dt>Ore mined</dt><dd id="s-ore-dumped">0 t</dd>
           <dt>Waste mined</dt><dd id="s-waste-dumped">0 t</dd>
-          <dt>Strip ratio</dt><dd id="s-strip">–</dd>
+          <dt title="Waste tonnes moved per tonne of payable ore — lower strip ratio means lower mining cost per ounce">Strip ratio</dt><dd id="s-strip">–</dd>
           <dt>Ore grade</dt><dd id="s-ore-grade">0.00 g/t</dd>
           <dt>Contained gold</dt><dd id="s-gold-oz">0.0 oz</dd>
           <dt>Gold balance error</dt><dd id="s-gold-err">0 g</dd>

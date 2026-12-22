@@ -205,10 +205,15 @@ async function main() {
     assert(mentorTxt.includes('Year-3') || mentorTxt.includes('TSF') || mentorTxt.includes('storm'), `Expected concrete engineering findings in Mentor UI, got: ${mentorTxt.slice(0, 180)}`);
     await cdp.evalJS(`document.getElementById('btn-mentor-close')?.click()`);
 
-    // Test Undo Plan (#btn-bp-undo) on an extra temporary planned item before approving
+    // Test Blueprint Schedule Drawer (#btn-bp-schedule) + per-task remove button & Undo Plan (#btn-bp-undo)
     await stage('propose_water_pond', { x: 215, y: 40, width: 45, length: 40, kind: 'contact_pond', depth_m: 4 });
     const stWithExtra = await (await fetch(`${baseUrl}/api/state`)).json();
     assert(stWithExtra.blueprint.unapproved_tasks === 12, `Expected 12 planned tasks before undo, got ${stWithExtra.blueprint.unapproved_tasks}`);
+    await cdp.evalJS(`document.getElementById('btn-bp-schedule')?.click()`);
+    await waitFor(`!document.getElementById('bp-schedule-panel')?.hidden && document.querySelectorAll('#bp-sched-list .bp-task-row').length === 12`, 'Blueprint Schedule Drawer rendered all 12 tasks');
+    await sleep(250);
+    await shot(path.join(OUT_DIR, '01b_blueprint_schedule.png'));
+    await cdp.evalJS(`document.getElementById('btn-bp-sched-close')?.click()`);
     await waitFor(`!document.getElementById('btn-bp-undo')?.hidden`, 'Undo Plan button visible');
     await cdp.evalJS(`document.getElementById('btn-bp-undo')?.click()`);
     await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot?.() != null && document.getElementById('bp-summary-text')?.textContent?.includes('11 planned')`, 'Undo Plan removed last planned item');
