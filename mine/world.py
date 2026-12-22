@@ -12,6 +12,7 @@ import threading
 
 
 from .config import load_config, merged
+from .construction import BlueprintPlan, STAGE_EARLY_WORKS
 from .haulage import MineSim
 from .layout import MineLayout
 from .plant import ProcessingPlant
@@ -219,6 +220,31 @@ class World:
 
             # 3. Fresh MineSim at t = 0.0 s preserving settings, budget, fleet size & upgrades
             sim = MineSim.from_layout(self.cfg, terrain, layout)
+            # Preserve Blueprint plan state so unapproved planned facilities never silently become
+            # 'built' on Restart Sim, while rewinding any mid-construction ('building') tasks cleanly
+            # back to 0% (keeping approved=True so Play/Advance replays them cleanly from t = 0).
+            sim.blueprint = BlueprintPlan.from_save_dict(
+                old_sim.blueprint.to_save_dict(), cfg=self.cfg
+            )
+            for t in sim.blueprint.tasks:
+                if t.status == "building":
+                    t.status = "planned"
+                    t.elapsed_s = 0.0
+                    t.capex_spent_usd = 0.0
+                    if t.facility_ref:
+                        sim.blueprint.facility_status[t.facility_ref] = "planned"
+            if sim.blueprint.early_works is not None:
+                ew = [t for t in sim.blueprint.tasks if t.stage == STAGE_EARLY_WORKS]
+                if ew and all(t.status == "built" for t in ew):
+                    sim.blueprint.early_works["status"] = "built"
+                elif any(t.status in ("building", "built") for t in ew):
+                    sim.blueprint.early_works["status"] = "building"
+                else:
+                    sim.blueprint.early_works["status"] = "planned"
+            for plid, pl in layout.plants.items():
+                if sim.blueprint.get_status(f"plant:{plid}") != "built":
+                    pl.state = "planned"
+
             sim.cutoff_grade_gt = float(old_sim.cutoff_grade_gt)
             sim.powder_factor = float(old_sim.powder_factor)
             sim.dispatch_mode = str(old_sim.dispatch_mode)
@@ -265,6 +291,8 @@ class World:
                 sim.ensure_plant_process()
             if layout.tsfs or layout.pits or layout.water_ponds or layout.dumps:
                 sim.ensure_water_process()
+            if sim.blueprint.has_pending_approved():
+                sim.ensure_construction_process()
 
             sim.cashflow_history = []
             sim.record_cashflow_point(force=True)

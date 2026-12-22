@@ -8,6 +8,7 @@ or civil/mining engineering review.
 from __future__ import annotations
 
 from .mentor import review_mine_blueprint
+from .missions import MISSIONS_BY_ID, evaluate_mission
 
 
 def build_engineering_report_md(world) -> str:
@@ -20,6 +21,8 @@ def build_engineering_report_md(world) -> str:
         mb = sim.mass_balance()
         wb = sim.water_balance()
         ec = sim.economics()
+        bp = sim.blueprint.snapshot()
+        active_mission_id = sim.active_mission_id
 
     mentor = review_mine_blueprint(world)
     sim_days = float(st.get("sim_time_s", 0.0)) / 86400.0
@@ -88,6 +91,48 @@ def build_engineering_report_md(world) -> str:
             lines.append(f"  - **[{f['severity'].upper()}] {f['title']}:** {f['fact']}")
     else:
         lines.append("  - All deterministic engineering checks passed.")
+
+    sec_num = 6
+    if bp["total_tasks"] > 0 or bp["mode"]:
+        mode_lbl = "2D Blueprint Planning" if bp["mode"] else "Live 3D Operations"
+        lines.extend([
+            "",
+            f"## {sec_num}. Blueprint & Staged Construction Schedule",
+            f"- **Mode:** `{mode_lbl}` (Core Ready: `{bool(bp['core_ready'])}`)",
+            f"- **Progress:** {bp['built_tasks']}/{bp['total_tasks']} tasks built ({float(bp['overall_progress']) * 100.0:.1f}%), {bp['unapproved_tasks']} unapproved, {float(bp['remaining_hours']):.1f} h remaining",
+            f"- **Blueprint CAPEX:** ${float(bp['spent_capex_usd']):,.2f} spent / ${float(bp['total_capex_usd']):,.2f} budgeted",
+        ])
+        if bp["tasks"]:
+            lines.extend([
+                "",
+                "| Stage | Task | Status | Approved | Progress | CAPEX |",
+                "|---|---|---|---|---|---|",
+            ])
+            for t in bp["tasks"]:
+                lines.append(
+                    f"| {t['stage_name']} | {t['label']} | `{t['status']}` | "
+                    f"{'Yes' if t['approved'] else 'No'} | {float(t['progress']) * 100.0:.0f}% | "
+                    f"${float(t['capex_usd']):,.0f} |"
+                )
+        sec_num += 1
+
+    if active_mission_id and active_mission_id in MISSIONS_BY_ID:
+        ev = evaluate_mission(active_mission_id, st, persist=False)
+        status_lbl = "PASSED" if ev["completed"] else "IN PROGRESS"
+        lines.extend([
+            "",
+            f"## {sec_num}. Campaign Mission Scorecard",
+            f"- **Mission {ev['number']} — {ev['title']}:** `{status_lbl}` ({ev['stars']}/3 stars)",
+            "",
+            "| Star | Criterion | Status | Actual | Target |",
+            "|---|---|---|---|---|",
+        ])
+        for c in ev["criteria"]:
+            lines.append(
+                f"| ★{int(c['star'])} | {c['label']} | `{'PASS' if c['passed'] else 'OPEN'}` | "
+                f"{c['actual']} | {c['target']} |"
+            )
+
     lines.append("")
     return "\n".join(lines)
 
