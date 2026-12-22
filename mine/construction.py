@@ -214,6 +214,52 @@ class BlueprintPlan:
     def has_unapproved_planned(self) -> bool:
         return any(not t.approved and t.status == "planned" for t in self.tasks)
 
+    def has_unapproved_ref(self, ref: str) -> bool:
+        return any(
+            t.facility_ref == ref and not t.approved and t.status == "planned"
+            for t in self.tasks
+        )
+
+    def remove_unapproved_task(
+        self,
+        *,
+        task_id: int | None = None,
+        facility_ref: str | None = None,
+    ) -> ConstructionTask | None:
+        """Remove an unapproved 'planned' task (by id, facility_ref, or last added).
+
+        Never removes already-approved, building, or built tasks.
+        """
+        idx: int | None = None
+        if task_id is not None:
+            tid = int(task_id)
+            for i, t in enumerate(self.tasks):
+                if t.id == tid:
+                    if t.approved or t.status != "planned":
+                        return None
+                    idx = i
+                    break
+        elif facility_ref:
+            ref = str(facility_ref).strip().lower()
+            for i in range(len(self.tasks) - 1, -1, -1):
+                t = self.tasks[i]
+                if t.facility_ref == ref and not t.approved and t.status == "planned":
+                    idx = i
+                    break
+        else:
+            for i in range(len(self.tasks) - 1, -1, -1):
+                t = self.tasks[i]
+                if not t.approved and t.status == "planned":
+                    idx = i
+                    break
+        if idx is None:
+            return None
+        removed = self.tasks.pop(idx)
+        if removed.facility_ref and not any(t.facility_ref == removed.facility_ref for t in self.tasks):
+            self.facility_status.pop(removed.facility_ref, None)
+        self._rebuild_dependencies()
+        return removed
+
     def building_and_early_works_capex_spent_usd(self) -> float:
         """Progressive CAPEX spent on Stage 1 Early Works and in-progress Stage 2-5 builds.
 

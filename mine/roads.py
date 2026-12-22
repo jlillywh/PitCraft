@@ -160,6 +160,27 @@ class RoadNetwork:
         self.roads[road_id] = road_nodes
         return road_id
 
+    def remove_road(self, road_id: int) -> bool:
+        """Remove a road by id and rebuild the remaining graph cleanly."""
+        rid = int(road_id)
+        if rid not in self.roads:
+            return False
+        kept = [
+            (k, [self.nodes[nid] for nid in rnodes])
+            for k, rnodes in sorted(self.roads.items())
+            if k != rid
+        ]
+        saved_next_id = self._next_road_id
+        self.nodes.clear()
+        self.adj.clear()
+        self.roads.clear()
+        self._next_node_id = 0
+        for k, pts in kept:
+            self._next_road_id = k
+            self.add_road(pts)
+        self._next_road_id = saved_next_id
+        return True
+
     def _resolve_node(self, target: int | Sequence[float], max_dist: float | None) -> int | None:
         if isinstance(target, Integral) and not isinstance(target, bool):
             nid = int(target)

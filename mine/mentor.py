@@ -98,6 +98,13 @@ def review_mine_blueprint(world) -> dict[str, Any]:
             sterilized_t = _rect_ore_tonnes(bm, density, cutoff, d.rect, terrain=sim.terrain)
             if sterilized_t >= 20_000.0:
                 kind_lbl = "Topsoil Pile" if d.kind == "topsoil" else ("PAF Dump" if d.waste_class == "paf" else "Waste Dump")
+                ref = f"dump:{did}"
+                if sim.blueprint.has_unapproved_ref(ref):
+                    fix_label = f"Remove Planned {kind_lbl} {did} from Blueprint"
+                    fix_action = {"tool": "remove_blueprint_task", "args": {"facility_ref": ref}}
+                else:
+                    fix_label = "Show Optimal Pit Shell"
+                    fix_action = {"tool": "optimize_pit_and_cutoff", "args": {"max_depth_m": 35.0, "apply_cutoff": False}}
                 findings.append({
                     "id": f"dump_on_ore_{did}",
                     "severity": "warn",
@@ -108,8 +115,8 @@ def review_mine_blueprint(world) -> dict[str, Any]:
                         f"Dumping waste or topsoil on top of mineralized ground buries your future ore! "
                         f"In real mines, you would have to re-handle all that waste twice to mine underneath it."
                     ),
-                    "fix_label": "Show Optimal Pit Shell",
-                    "fix_action": {"tool": "optimize_pit_and_cutoff", "args": {"max_depth_m": 35.0, "apply_cutoff": False}},
+                    "fix_label": fix_label,
+                    "fix_action": fix_action,
                 })
 
         # ── Rule 2: TSF capacity vs Year-3 cumulative tailings tonnage for slurry plants ──

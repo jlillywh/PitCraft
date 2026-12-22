@@ -13,6 +13,7 @@ from typing import Callable, Sequence
 
 from . import commands, inbox
 from .autoroute import plan_auto_haul_roads
+from .construction import STAGE_EXPANSION
 from .geotech import evaluate_pit_stability
 from .plant import (
     PROCESSING_ROUTES,
@@ -3703,6 +3704,95 @@ def approve_blueprint(world: World, start_sim: bool = True) -> dict:
     }
 
 
+def remove_blueprint_task(
+    world: World,
+    task_id: int | None = None,
+    facility_ref: str | None = None,
+) -> dict:
+    """Undo/remove an unapproved 'planned' Blueprint item or expansion draft (never deletes built works)."""
+    with world.lock:
+        bp = world.sim.blueprint
+        removed = bp.remove_unapproved_task(task_id=task_id, facility_ref=facility_ref)
+        if removed is None:
+            return {
+                "ok": False,
+                "message": "No matching unapproved planned Blueprint task to remove (built or approved works cannot be undone).",
+            }
+
+        layout = world.layout
+        sim = world.sim
+        tid = removed.target_id
+        if removed.stage != STAGE_EXPANSION and tid is not None:
+            k = str(removed.kind).lower()
+            if k == "pit":
+                layout.pits.pop(tid, None)
+                layout.loading_points.pop(tid, None)
+                if sim.active_pit_id == tid:
+                    sim.active_pit_id = None
+                    sim.pit = None
+                    sim.route = None
+                    sim.route_ore = None
+                    sim.route_paf = None
+            elif k in ("dump", "stockpile", "paf_dump", "topsoil", "waste", "ore"):
+                layout.dumps.pop(tid, None)
+                layout.tip_points.pop(tid, None)
+                if sim.active_dump_id == tid:
+                    sim.active_dump_id = None
+                    sim.dump = None
+                    sim.route = None
+                if sim.active_stockpile_id == tid:
+                    sim.active_stockpile_id = None
+                    sim.stockpile = None
+                    sim.route_ore = None
+                if sim.active_paf_dump_id == tid:
+                    sim.active_paf_dump_id = None
+                    sim.paf_dump = None
+                    sim.route_paf = None
+            elif k == "plant":
+                layout.plants.pop(tid, None)
+            elif k == "tsf":
+                layout.tsfs.pop(tid, None)
+            elif k == "road":
+                layout.roads.remove_road(tid)
+                bounds = _map_bounds(world)
+                max_dist = _access_m(world)
+                offset = _loading_offset_m(world)
+                for pid, pit in layout.pits.items():
+                    lp = _access_point_for_rect(layout.roads, pit.rect, max_dist, offset, bounds)
+                    if lp is None:
+                        layout.loading_points.pop(pid, None)
+                    else:
+                        layout.loading_points[pid] = lp
+                for did, dmp in layout.dumps.items():
+                    tp = _access_point_for_rect(layout.roads, dmp.rect, max_dist, offset, bounds)
+                    if tp is None:
+                        layout.tip_points.pop(did, None)
+                    else:
+                        layout.tip_points[did] = tp
+            elif k == "conveyor":
+                layout.conveyors.pop(tid, None)
+            elif k == "pipeline":
+                layout.pipelines.pop(tid, None)
+            elif k in ("water_pond", "contact_pond", "sediment_pond", "evap_pond"):
+                layout.water_ponds.pop(tid, None)
+            elif k == "channel":
+                layout.channels.pop(tid, None)
+            elif k == "water_pipe":
+                layout.water_pipes.pop(tid, None)
+            elif k == "pump":
+                layout.pumps.pop(tid, None)
+
+        sim.record_cashflow_point(force=True)
+        snap = bp.snapshot()
+
+    return {
+        "ok": True,
+        "removed_task": removed.to_dict(),
+        "blueprint": snap,
+        "message": f"Removed planned Blueprint item: {removed.label}. {snap['unapproved_tasks']} planned item(s) remaining.",
+    }
+
+
 def draft_blueprint_expansion(
     world: World,
     kind: str,
@@ -4422,6 +4512,7 @@ TOOLS: dict[str, Callable] = {
     "set_blueprint_mode": set_blueprint_mode,
     "blueprint_summary": blueprint_summary,
     "approve_blueprint": approve_blueprint,
+    "remove_blueprint_task": remove_blueprint_task,
     "draft_blueprint_expansion": draft_blueprint_expansion,
     "reroute_haul_road": reroute_haul_road,
     "reroute_water_pipe": reroute_water_pipe,
@@ -5411,6 +5502,18 @@ TOOL_SPECS: list[dict] = [
         "input_schema": {
             "type": "object",
             "properties": {"start_sim": {"type": "boolean"}},
+            "required": [],
+        },
+    },
+    {
+        "name": "remove_blueprint_task",
+        "description": "Undo or remove an unapproved planned Blueprint item or expansion draft before approval (by task_id, facility_ref like 'dump:1', or omitting both to undo the last planned item).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "integer"},
+                "facility_ref": {"type": "string"},
+            },
             "required": [],
         },
     },

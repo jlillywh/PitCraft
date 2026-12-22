@@ -3095,6 +3095,7 @@ function updateBlueprintVisuals(bp) {
   const progWrap = $('bp-prog-wrap');
   const progFill = $('bp-prog-fill');
   const btnApp = $('btn-bp-approve');
+  const btnUndo = $('btn-bp-undo');
   const btnExit = $('btn-bp-exit');
   const tasks = Array.isArray(bp?.tasks) ? bp.tasks : [];
   const unapproved = Number(bp?.unapproved_tasks || 0);
@@ -3128,6 +3129,7 @@ function updateBlueprintVisuals(bp) {
         if (progWrap) progWrap.hidden = true;
       }
       if (btnApp) btnApp.hidden = !(unapproved > 0);
+      if (btnUndo) btnUndo.hidden = !(unapproved > 0);
       if (btnExit) btnExit.hidden = !modeOn;
     }
   }
@@ -6751,6 +6753,9 @@ $('btn-blueprint-mode')?.addEventListener('click', async () => {
 });
 $('btn-bp-approve')?.addEventListener('click', async () => {
   await callTool('approve_blueprint', { start_sim: true });
+});
+$('btn-bp-undo')?.addEventListener('click', async () => {
+  await callTool('remove_blueprint_task', {});
 });
 $('btn-bp-exit')?.addEventListener('click', async () => {
   await callTool('set_blueprint_mode', { enabled: false });
