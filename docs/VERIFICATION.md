@@ -37,6 +37,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V29** | Complete Engineering Lab Bundle ZIP & Export Link Integrity: deterministic `/api/export/bundle.zip` byte-identical to all 4 standalone exports + 100% HTTP 200 verification of all `/api/export/*` UI links | `tests/verify/test_v29_export_bundle_and_hygiene.py` | ✅ PASS (2/2) |
 | **V30** | DEM Drillhole & 3D IDW Elevation Alignment, Progressive Topsoil Stripping & Blasting Lifecycle: `collar_z` drillhole fix (no mid-air assays), 3D IDW `z_mid` elevation alignment & DEM infill convergence, zero double-strip topsoil sync & active-windrow flush, free-dig OB + ANFO/CO₂e closure | `tests/verify/test_v30_dem_subsurface_topsoil_blast_robustness.py` | ✅ PASS (4/4) |
 | **V31** | Full Post-Release Regression Gate (`feat/pitcraft-next-after-1221` after V25–V30): complete `422`-test `pytest -q` suite across Phases 1–18 & V1–V30 + Pillar-4 6-viewport/theme & 3-commodity GUI audit | `pytest -q` + `pillar4_gui_audit.mjs` | ✅ PASS (0 failures) |
+| **V32** | DEM-Aware Pit Shell Optimizer, Lane Cutoff & Blueprint Mentor In-Place Rock Integrity: `surface_k_grid` equivalence to `in_place_block_mask`, 0% air-block mining (down from 49.8% sky), precomputed RF revenue & natural-base `ore_sterilization` fix | `tests/verify/test_v32_dem_optimizer_mentor_in_place_robustness.py` | ✅ PASS (4/4) |
 
 ---
 
@@ -446,3 +447,18 @@ Every mine-building stage is verified against strict conservation invariants, in
 
 - **Complete pytest suite (`pytest -q`):** `100%` pass (`0` failures across all `422` tests spanning Phases 1–18, Stages V1–V30, and `tests/test_my_checks.py`).
 - **Pillar-4 Cross-Viewport & Commodity GUI Audit (`scripts/pillar4_gui_audit.mjs`):** `6/6` Desktop/Tablet/Phone × Dark/Light layouts (`0` overlaps, `0` horizontal overflow) and `3/3` commodity journeys (`gold_heap_leach`, `copper_flotation`, `iron_beneficiation`, HUD=API exact, `0` errors) passed.
+
+---
+
+## Stage V32 — DEM-Aware Pit Shell Optimizer, Lane Cutoff & Blueprint Mentor In-Place Rock Integrity (`tests/verify/test_v32_dem_optimizer_mentor_in_place_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| `surface_k_grid(bm, terrain)` equivalence to `in_place_block_mask` | Flat ground, `sample` Valley DEM (`89.5–129.8 m`), excavated `-15 m` pit | `kz >= k_surf` element-for-element identical to `in_place_block_mask` | Exact boolean array equality across all 3 cases | `0` | ✅ PASS |
+| Valley DEM pit shell optimizer in-place hand calc & sky invariance | `sample` Valley DEM (`max_depth_m = 40 m`) + `99 g/t` fake sky anomaly | `0` air blocks (down from `49.8%` empty sky); exact `< $1` hand calc; `$0` delta on sky corruption; flat-ground bit-for-bit parity | Exact match | `< $1.00` / `< 1.0 t` | ✅ PASS |
+| Valley DEM Lane NPV cutoff curve monotonicity & sky invariance | 8 cutoff multipliers (`0.4×–2.2×`) + `80 g/t` sky corruption | Monotonic non-increasing ore, non-decreasing grade, `optimal_npv == max`, bit-for-bit sky invariance | Exact match | `0` | ✅ PASS |
+| Mentor Rule 1 (`ore_sterilization`) on Valley DEM + stacked waste lift | Valley dump (`k_surf >= 6`) with `15,000 m³` waste lift, sky-only vs subsurface ore | `0.0 t` & no alert on `10 g/t` sky; exact subsurface tonnes & alert on real `0–30 m` rock below pad base | Exact match | `< 1.0 t` | ✅ PASS |
+
+- **Real DEM topography & in-place rock bugs caught & fixed during V32 (`mine/optimize.py`, `mine/tools.py`, `mine/mentor.py`):**
+  1. `mine/optimize.py:optimize_pit_shell()` / `_evaluate_pit_shell()` & `mine/tools.py:optimize_pit_and_cutoff()`: Previously evaluated `kz = 0..nz_d` from `ground_elevation_m` without terrain awareness — on `sample_valley.asc` (`mean = 109.9 m` vs `ground_elevation_m = 129.8 m`), **49.8% of the returned ultimate pit shell was empty sky above the valley floor**! Added `surface_k_grid(bm, terrain)` (mathematically equivalent to `in_place_block_mask`), anchored local benches `k_local` at `k_surf + k_local` (with precomputed RF revenue arrays), and passed `terrain=world.sim.terrain` from `tools.optimize_pit_and_cutoff()`.
+  2. `mine/mentor.py:_rect_ore_tonnes()`: Previously checked `grades_gt[:nz_30]` from `ground_elevation_m` regardless of DEM topography, causing Rule 1 (`ore_sterilization`) to inspect empty air above valley dumps and miss real `0–30 m` ore beneath them. Updated to use `surface_k_grid(bm, terrain, use_original=True)` so sterilization always checks the natural `0–30 m` bedrock horizon beneath the dump base (invariant to stacked waste lifts; `30/30` V32 + V14 + V15 + V30 + Phase 16a + Phase 17 + owner checks green).

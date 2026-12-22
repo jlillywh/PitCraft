@@ -72,6 +72,41 @@ def _block_revenue_per_t(block_model: BlockModel, p: dict[str, float], rf: float
     return np.where(fe >= 45.0, (fe / 62.0) * rec * p["fe_price_t"] * rf, 0.0)
 
 
+def surface_k_grid(block_model: BlockModel, terrain=None, *, use_original: bool = False) -> np.ndarray | None:
+    """Return ``(ny, nx)`` first in-place ``kz`` block index beneath ``terrain`` (or ``None`` if flat/omitted).
+
+    Matches ``subsurface.in_place_block_mask`` exactly when ``use_original=False``: block ``(kz, jy, ix)``
+    has center elevation ``ground_elevation_m - (kz + 0.5) * block_z <= surf_z[jy, ix]`` iff
+    ``kz >= k_surf[jy, ix]``. Pass ``use_original=True`` to query natural pre-earthworks ground
+    (e.g. beneath a graded pad or stacked waste dump).
+    """
+    if terrain is None:
+        return None
+    nx, ny, nz = block_model.nx, block_model.ny, block_model.nz
+    bxy = float(block_model.block_xy)
+    bz = float(block_model.block_z)
+    cell = float(terrain.cell)
+    h_grid = terrain.original if use_original else terrain.heights
+    h_ny, h_nx = h_grid.shape
+    ratio = bxy / cell
+    if abs(ratio - round(ratio)) < 1e-6 and int(round(ratio)) >= 1:
+        step = int(round(ratio))
+        if h_ny == ny * step and h_nx == nx * step:
+            surf_z = h_grid.reshape(ny, step, nx, step).mean(axis=(1, 3))
+        else:
+            cx_i = np.clip(((np.arange(nx, dtype=np.float64) + 0.5) * ratio).astype(np.int64), 0, h_nx - 1)
+            cy_j = np.clip(((np.arange(ny, dtype=np.float64) + 0.5) * ratio).astype(np.int64), 0, h_ny - 1)
+            surf_z = h_grid[np.ix_(cy_j, cx_i)]
+    else:
+        cx_i = np.clip(((np.arange(nx, dtype=np.float64) + 0.5) * bxy / cell).astype(np.int64), 0, h_nx - 1)
+        cy_j = np.clip(((np.arange(ny, dtype=np.float64) + 0.5) * bxy / cell).astype(np.int64), 0, h_ny - 1)
+        surf_z = h_grid[np.ix_(cy_j, cx_i)]
+
+    k_first = np.ceil((float(block_model.ground_elevation_m) - surf_z) / bz - 0.5 - 1e-6).astype(np.int64)
+    k_first = np.clip(k_first, 0, nz)
+    return k_first if int(k_first.max()) > 0 else None
+
+
 def _evaluate_pit_shell(
     block_model: BlockModel,
     p: dict[str, float],
@@ -83,15 +118,18 @@ def _evaluate_pit_shell(
     nz_d: int,
     cutoff: float,
     rf: float = 1.0,
+    k_surf: np.ndarray | None = None,
+    rev_per_t: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    """Evaluate a sloped-wall pit shell over block indices [0..nz_d, iy0..iy0+ny_l, ix0..ix0+nx_w]."""
+    """Evaluate a sloped-wall pit shell over local benches [0..nz_d) beneath ground surface."""
     bxy = block_model.block_xy
     bz = block_model.block_z
     block_t = bxy * bxy * bz * p["density"]
     setback_m = p["bench_h"] / math.tan(math.radians(max(45.0, min(88.0, p["batter_deg"])))) + p["berm_m"]
     setback_cells = setback_m / bxy
 
-    rev_per_t = _block_revenue_per_t(block_model, p, rf=rf)
+    if rev_per_t is None:
+        rev_per_t = _block_revenue_per_t(block_model, p, rf=rf)
     primary = block_model.grades_gt
 
     ore_t = 0.0
@@ -100,19 +138,35 @@ def _evaluate_pit_shell(
     rev_usd = 0.0
     cost_usd = 0.0
 
-    for kz in range(min(nz_d, block_model.nz)):
-        inset = int(round(kz * setback_cells))
+    use_dem = k_surf is not None
+    n_loop = nz_d if use_dem else min(nz_d, block_model.nz)
+
+    for k_local in range(n_loop):
+        inset = int(round(k_local * setback_cells))
         x_a = ix0 + inset
         x_b = ix0 + nx_w - inset
         y_a = iy0 + inset
         y_b = iy0 + ny_l - inset
         if x_b <= x_a or y_b <= y_a:
             break
-        g_slice = primary[kz, y_a:y_b, x_a:x_b]
-        r_slice = rev_per_t[kz, y_a:y_b, x_a:x_b]
-        is_ore = (g_slice >= cutoff) & (r_slice > p["proc_cost_t"])
+        if use_dem:
+            kz_grid = k_surf[y_a:y_b, x_a:x_b] + k_local
+            valid = kz_grid < block_model.nz
+            if not np.any(valid):
+                continue
+            kz_safe = np.minimum(kz_grid, block_model.nz - 1)
+            yy_idx = np.arange(y_a, y_b)[:, None]
+            xx_idx = np.arange(x_a, x_b)[None, :]
+            g_slice = primary[kz_safe, yy_idx, xx_idx]
+            r_slice = rev_per_t[kz_safe, yy_idx, xx_idx]
+            is_ore = valid & (g_slice >= cutoff) & (r_slice > p["proc_cost_t"])
+            n_tot = int(np.sum(valid))
+        else:
+            g_slice = primary[k_local, y_a:y_b, x_a:x_b]
+            r_slice = rev_per_t[k_local, y_a:y_b, x_a:x_b]
+            is_ore = (g_slice >= cutoff) & (r_slice > p["proc_cost_t"])
+            n_tot = int(g_slice.size)
         n_ore = int(np.sum(is_ore))
-        n_tot = int(g_slice.size)
         n_waste = n_tot - n_ore
 
         ore_t += n_ore * block_t
@@ -144,17 +198,25 @@ def optimize_pit_shell(
     *,
     cutoff_gt: float | None = None,
     max_depth_m: float = 40.0,
+    terrain=None,
 ) -> dict[str, Any]:
-    """Find optimal ultimate pit shell + nested starter shells (RF 0.6, 0.8, 1.0) on the 3D BlockModel."""
+    """Find optimal ultimate pit shell + nested starter shells (RF 0.65, 1.0) on the 3D BlockModel."""
     p = _economic_params(cfg, block_model)
     cutoff = float(block_model.preset["default_cutoff"] if cutoff_gt is None else cutoff_gt)
     bxy = block_model.block_xy
     bz = block_model.block_z
     max_nz = max(2, min(block_model.nz, int(round(float(max_depth_m) / bz))))
+    k_surf = surface_k_grid(block_model, terrain)
 
-    # Locate the peak mineralized core in XY to center the fast nested floating-cone search
-    rev_grid = _block_revenue_per_t(block_model, p, rf=1.0)[:max_nz]
-    col_val = np.sum(np.maximum(0.0, rev_grid - p["proc_cost_t"] - p["mine_cost_t"]), axis=0)
+    # Locate the peak in-place mineralized core in XY to center the fast nested floating-cone search
+    rev_full = _block_revenue_per_t(block_model, p, rf=1.0)
+    net_pos = np.maximum(0.0, rev_full - p["proc_cost_t"] - p["mine_cost_t"])
+    if k_surf is None:
+        col_val = np.sum(net_pos[:max_nz], axis=0)
+    else:
+        kz_axis = np.arange(block_model.nz, dtype=np.int64)[:, None, None]
+        in_window = (kz_axis >= k_surf[None, :, :]) & (kz_axis < (k_surf[None, :, :] + max_nz))
+        col_val = np.sum(np.where(in_window, net_pos, 0.0), axis=0)
     if float(col_val.max()) <= 0.0:
         cx_i, cy_i = block_model.nx // 2, block_model.ny // 2
     else:
@@ -163,6 +225,7 @@ def optimize_pit_shell(
 
     def _best_for_rf(rf: float) -> dict[str, Any]:
         best: dict[str, Any] | None = None
+        rev_rf = rev_full if abs(rf - 1.0) < 1e-9 else _block_revenue_per_t(block_model, p, rf=rf)
         # Search candidate footprint widths, lengths, depths & small center offsets around the ore core
         for w_m in (70.0, 90.0, 110.0, 130.0):
             for l_m in (60.0, 80.0, 100.0, 120.0):
@@ -175,7 +238,7 @@ def optimize_pit_shell(
                         for nz_d in range(3, max_nz + 1, 1):
                             ev = _evaluate_pit_shell(
                                 block_model, p, ix0=ix0, iy0=iy0, nx_w=nx_w, ny_l=ny_l, nz_d=nz_d,
-                                cutoff=cutoff, rf=rf,
+                                cutoff=cutoff, rf=rf, k_surf=k_surf, rev_per_t=rev_rf,
                             )
                             if best is None or ev["net_value_usd"] > best["net_value_usd"]:
                                 best = ev
@@ -209,15 +272,19 @@ def optimize_cutoff_grade(
     *,
     pit_rect: tuple[float, float, float, float] | None = None,
     depth_m: float = 25.0,
+    terrain=None,
 ) -> dict[str, Any]:
     """Lane-style cut-off grade optimisation sweeping candidate cutoffs to maximize discounted NPV (@8%)."""
     p = _economic_params(cfg, block_model)
     base_c = float(block_model.preset["default_cutoff"])
     bxy = block_model.block_xy
     bz = block_model.block_z
+    k_surf = surface_k_grid(block_model, terrain)
 
     if pit_rect is None:
-        sh = optimize_pit_shell(block_model, cfg, cutoff_gt=base_c, max_depth_m=max(25.0, depth_m))["ultimate_shell"]
+        sh = optimize_pit_shell(
+            block_model, cfg, cutoff_gt=base_c, max_depth_m=max(25.0, depth_m), terrain=terrain
+        )["ultimate_shell"]
         pit_rect = tuple(sh["rect"])
         depth_m = float(sh["depth_m"])
 
@@ -226,6 +293,7 @@ def optimize_cutoff_grade(
     nx_w = max(4, min(block_model.nx - ix0, int(round(pit_rect[2] / bxy))))
     ny_l = max(4, min(block_model.ny - iy0, int(round(pit_rect[3] / bxy))))
     nz_d = max(2, min(block_model.nz, int(round(depth_m / bz))))
+    rev_1 = _block_revenue_per_t(block_model, p, rf=1.0)
 
     multipliers = (0.4, 0.6, 0.8, 1.0, 1.25, 1.5, 1.8, 2.2)
     curve: list[dict[str, Any]] = []
@@ -235,7 +303,8 @@ def optimize_cutoff_grade(
     for mult in multipliers:
         c_val = round(base_c * mult, 3)
         ev = _evaluate_pit_shell(
-            block_model, p, ix0=ix0, iy0=iy0, nx_w=nx_w, ny_l=ny_l, nz_d=nz_d, cutoff=c_val, rf=1.0,
+            block_model, p, ix0=ix0, iy0=iy0, nx_w=nx_w, ny_l=ny_l, nz_d=nz_d,
+            cutoff=c_val, rf=1.0, k_surf=k_surf, rev_per_t=rev_1,
         )
         ore_t = ev["ore_tonnes"]
         life_days = max(1.0, ore_t / p["tpd"]) if ore_t > 0 else 0.0

@@ -4149,9 +4149,14 @@ def optimize_pit_and_cutoff(
 
     with world.lock:
         bm = world.sim.block_model
-        pit_res = optimize_pit_shell(world.sim.block_model, world.cfg, cutoff_gt=world.sim.cutoff_grade_gt, max_depth_m=float(max_depth_m))
+        terr = world.sim.terrain
+        pit_res = optimize_pit_shell(
+            bm, world.cfg, cutoff_gt=world.sim.cutoff_grade_gt, max_depth_m=float(max_depth_m), terrain=terr
+        )
         ult = pit_res["ultimate_shell"]
-        co_res = optimize_cutoff_grade(bm, world.cfg, pit_rect=tuple(ult["rect"]), depth_m=float(ult["depth_m"]))
+        co_res = optimize_cutoff_grade(
+            bm, world.cfg, pit_rect=tuple(ult["rect"]), depth_m=float(ult["depth_m"]), terrain=terr
+        )
         world.sim.optimal_pit_shell = {
             "starter": pit_res["starter_shell"],
             "ultimate": ult,

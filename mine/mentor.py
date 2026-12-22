@@ -12,10 +12,17 @@ from typing import Any
 import numpy as np
 
 from .geotech import evaluate_pit_stability
+from .optimize import surface_k_grid
 
 
-def _rect_ore_tonnes(block_model, density: float, cutoff: float, rect: tuple[float, float, float, float]) -> float:
-    """Compute payable ore tonnes in the shallow 0-30 m horizon directly beneath ``rect``."""
+def _rect_ore_tonnes(
+    block_model,
+    density: float,
+    cutoff: float,
+    rect: tuple[float, float, float, float],
+    terrain=None,
+) -> float:
+    """Compute in-place payable ore tonnes in the shallow 0-30 m horizon directly beneath ``rect``."""
     x0, y0, w, l = rect
     bxy = block_model.block_xy
     bz = block_model.block_z
@@ -23,11 +30,19 @@ def _rect_ore_tonnes(block_model, density: float, cutoff: float, rect: tuple[flo
     iy0 = max(0, int(math.floor(y0 / bxy)))
     ix1 = min(block_model.nx, int(math.ceil((x0 + w) / bxy)))
     iy1 = min(block_model.ny, int(math.ceil((y0 + l) / bxy)))
-    nz = min(block_model.nz, max(1, int(round(30.0 / bz))))
+    nz_win = min(block_model.nz, max(1, int(round(30.0 / bz))))
     if ix1 <= ix0 or iy1 <= iy0:
         return 0.0
-    sub = block_model.grades_gt[:nz, iy0:iy1, ix0:ix1]
-    n_ore = int(np.sum(sub >= cutoff))
+    k_surf = surface_k_grid(block_model, terrain, use_original=True)
+    if k_surf is None:
+        sub = block_model.grades_gt[:nz_win, iy0:iy1, ix0:ix1]
+        n_ore = int(np.sum(sub >= cutoff))
+    else:
+        ks_sub = k_surf[iy0:iy1, ix0:ix1]
+        kz_axis = np.arange(block_model.nz, dtype=np.int64)[:, None, None]
+        in_win = (kz_axis >= ks_sub[None, :, :]) & (kz_axis < (ks_sub[None, :, :] + nz_win))
+        sub = block_model.grades_gt[:, iy0:iy1, ix0:ix1]
+        n_ore = int(np.sum(in_win & (sub >= cutoff)))
     return float(n_ore) * (bxy * bxy * bz * density)
 
 
@@ -80,7 +95,7 @@ def review_mine_blueprint(world) -> dict[str, Any]:
         for did, d in sorted(layout.dumps.items()):
             if d.kind == "ore":
                 continue
-            sterilized_t = _rect_ore_tonnes(bm, density, cutoff, d.rect)
+            sterilized_t = _rect_ore_tonnes(bm, density, cutoff, d.rect, terrain=sim.terrain)
             if sterilized_t >= 20_000.0:
                 kind_lbl = "Topsoil Pile" if d.kind == "topsoil" else ("PAF Dump" if d.waste_class == "paf" else "Waste Dump")
                 findings.append({
