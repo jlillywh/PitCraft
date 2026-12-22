@@ -876,8 +876,12 @@ class MineSim:
         if kind == "pit":
             return max(0.0, self.water.pit_water_m3)
         if kind == "pond" and nid in self.mine_layout.water_ponds:
+            if not self.blueprint.is_built(f"pond:{nid}"):
+                return 0.0
             return max(0.0, self.mine_layout.water_ponds[nid].volume_m3)
         if kind == "tsf" and nid in self.mine_layout.tsfs:
+            if not self.blueprint.is_built(f"tsf:{nid}"):
+                return 0.0
             return max(0.0, self.mine_layout.tsfs[nid].pond_volume_m3)
         return 0.0
 
@@ -889,9 +893,13 @@ class MineSim:
         if kind == "pit":
             return 1e12
         if kind == "pond" and nid in self.mine_layout.water_ponds:
+            if not self.blueprint.is_built(f"pond:{nid}"):
+                return 0.0
             wp = self.mine_layout.water_ponds[nid]
             return max(0.0, wp.usable_capacity_m3 - wp.volume_m3)
         if kind == "tsf" and nid in self.mine_layout.tsfs:
+            if not self.blueprint.is_built(f"tsf:{nid}"):
+                return 0.0
             tsf = self.mine_layout.tsfs[nid]
             return max(0.0, tsf.max_pond_volume_m3 - tsf.pond_volume_m3)
         return 0.0
@@ -943,7 +951,7 @@ class MineSim:
             return 0.0
         for kind in preferred_kinds:
             for pid, wp in sorted(self.mine_layout.water_ponds.items()):
-                if pid == exclude_pond_id or wp.kind != kind:
+                if pid == exclude_pond_id or wp.kind != kind or not self.blueprint.is_built(f"pond:{pid}"):
                     continue
                 spare = max(0.0, wp.usable_capacity_m3 - wp.volume_m3)
                 take = min(rem, spare)
@@ -953,7 +961,9 @@ class MineSim:
                 if rem <= EPS:
                     return 0.0
         if allow_tsf:
-            for _, tsf in sorted(self.mine_layout.tsfs.items()):
+            for tid, tsf in sorted(self.mine_layout.tsfs.items()):
+                if not self.blueprint.is_built(f"tsf:{tid}"):
+                    continue
                 spare = max(0.0, tsf.max_pond_volume_m3 - tsf.pond_volume_m3)
                 take = min(rem, spare)
                 if take > EPS:
@@ -963,11 +973,11 @@ class MineSim:
                 if rem <= EPS:
                     return 0.0
         if rem > EPS:
-            # Attribute excess incoming runoff to the full receiving pond(s) for cause-and-effect telemetry
+            # Attribute excess incoming runoff to the full receiving built pond(s) for cause-and-effect telemetry
             if exclude_pond_id is None:
                 cands = [
                     wp for pid, wp in sorted(self.mine_layout.water_ponds.items())
-                    if wp.kind in preferred_kinds
+                    if wp.kind in preferred_kinds and self.blueprint.is_built(f"pond:{pid}")
                 ]
                 if cands:
                     share = rem / len(cands)
@@ -985,14 +995,45 @@ class MineSim:
     def _advance_water(self, dt: float) -> None:
         if dt <= EPS:
             return
-        has_tsf = bool(self.mine_layout.tsfs)
-        has_ponds = bool(self.mine_layout.water_ponds)
-        has_dumps = bool(self.mine_layout.dumps)
-        has_plants = bool(self.mine_layout.plants)
-        all_pits = list(self.mine_layout.pits.values())
+        built_tsfs = [
+            (tid, tsf) for tid, tsf in sorted(self.mine_layout.tsfs.items())
+            if self.blueprint.is_built(f"tsf:{tid}")
+        ]
+        built_ponds = [
+            (wpid, wp) for wpid, wp in sorted(self.mine_layout.water_ponds.items())
+            if self.blueprint.is_built(f"pond:{wpid}")
+        ]
+        built_dumps = [
+            (did, d) for did, d in sorted(self.mine_layout.dumps.items())
+            if self.blueprint.is_built(f"dump:{did}")
+        ]
+        built_plants = [
+            (pid_pl, pl) for pid_pl, pl in sorted(self.mine_layout.plants.items())
+            if self.blueprint.is_built(f"plant:{pid_pl}")
+        ]
+        built_channels = [
+            (cid, ch) for cid, ch in sorted(self.mine_layout.channels.items())
+            if self.blueprint.is_built(f"channel:{cid}")
+        ]
+        built_pipes = [
+            (pipe_id, wp) for pipe_id, wp in sorted(self.mine_layout.water_pipes.items())
+            if self.blueprint.is_built(f"water_pipe:{pipe_id}")
+        ]
+        built_pumps = [
+            pm for pmid, pm in sorted(self.mine_layout.pumps.items())
+            if self.blueprint.is_built(f"pump:{pmid}")
+        ]
+        has_tsf = bool(built_tsfs)
+        has_ponds = bool(built_ponds)
+        has_dumps = bool(built_dumps)
+        has_plants = bool(built_plants)
+        all_pits = [
+            p for pid, p in sorted(self.mine_layout.pits.items())
+            if self.blueprint.is_built(f"pit:{pid}")
+        ]
         excavated_pits = [p for p in all_pits if p.removed_bank_m3 > EPS]
         has_paf = (self.water.paf_waste_unsegregated_t + self.water.paf_waste_segregated_t) > EPS
-        if not (has_tsf or has_ponds or has_dumps or has_plants or all_pits or has_paf):
+        if not (has_tsf or has_ponds or has_dumps or has_plants or excavated_pits or has_paf):
             return
 
         dt_days = dt / 86400.0
@@ -1021,7 +1062,7 @@ class MineSim:
             pm["last_flow_m3_day"] = 0.0
 
         # 1. Direct rainfall, evaporation & seepage on TSFs
-        for _, tsf in sorted(self.mine_layout.tsfs.items()):
+        for _, tsf in built_tsfs:
             rain = rain_m * tsf.area_m2
             tsf.pond_volume_m3 += rain
             tsf.flux["rain_in_m3"] += rain
@@ -1042,7 +1083,7 @@ class MineSim:
             self.water.seepage_m3 += seep
 
         # 2. Direct rainfall, evaporation & seepage on Water Management Ponds
-        for _, wp in sorted(self.mine_layout.water_ponds.items()):
+        for _, wp in built_ponds:
             wp.last_overflow_m3_day = 0.0
             rain = rain_m * wp.area_m2
             wp.volume_m3 += rain
@@ -1075,20 +1116,20 @@ class MineSim:
             self.water.evaporation_m3 += evap_p
 
         # 4. Zero-discharge surface runoff from dumps, stockpiles, topsoil piles & plant pads
-        has_diversion = any(ch.get("kind") == "diversion" for ch in self.mine_layout.channels.values())
+        has_diversion = any(ch.get("kind") == "diversion" for _, ch in built_channels)
         div_frac = self.diversion_reduction if has_diversion else 0.0
         if rain_m > EPS and (has_dumps or has_plants):
             pad_sources: list[tuple[str, float, float]] = []
-            for did, d in sorted(self.mine_layout.dumps.items()):
+            for did, d in built_dumps:
                 area = float(d.rect[2] * d.rect[3])
                 c_r = self.runoff_coeff_topsoil if d.kind == "topsoil" else self.runoff_coeff_pad
                 pad_sources.append((f"dump:{did}", area, c_r))
-            for pid_pl, pl in sorted(self.mine_layout.plants.items()):
+            for pid_pl, pl in built_plants:
                 area = float(pl.rect[2] * pl.rect[3])
                 pad_sources.append((f"plant:{pid_pl}", area, self.runoff_coeff_pad))
 
             drainage_chans = [
-                ch for _, ch in sorted(self.mine_layout.channels.items())
+                ch for _, ch in built_channels
                 if ch.get("kind") == "drainage"
             ]
             for src_key, area, c_r in pad_sources:
@@ -1129,7 +1170,7 @@ class MineSim:
                     )
 
         # 5. Active gravity Drainage Channels between storage nodes (pond/tsf -> pond/tsf)
-        for _, ch in sorted(self.mine_layout.channels.items()):
+        for _, ch in built_channels:
             if ch.get("kind") != "drainage":
                 continue
             src, dst = ch.get("source"), ch.get("dest")
@@ -1146,12 +1187,12 @@ class MineSim:
 
         # 6. Pressurized Water Pipes & Pump Stations (respects Phase 11.1 operator water-level setpoints!)
         pumped_from_node: dict[str, float] = {}
-        for pipe_id, wp in sorted(self.mine_layout.water_pipes.items()):
+        for pipe_id, wp in built_pipes:
             src, dst = wp.get("source"), wp.get("dest")
             if not src or not dst:
                 continue
             attached_pumps = [
-                pm for pm in self.mine_layout.pumps.values()
+                pm for pm in built_pumps
                 if pm.get("active", True) and (pm.get("pipe_id") == pipe_id or (src and pm.get("node") == src))
             ]
             if attached_pumps:
@@ -1190,7 +1231,7 @@ class MineSim:
                         pm["last_flow_m3_day"] = round(float(pm["last_flow_m3_day"]) + per_p, 1)
 
         # 6b. Phase 11.1 Active Water-Level Setpoint Status & Permitted Discharge Drawdown
-        for pid_wp, wp_pond in sorted(self.mine_layout.water_ponds.items()):
+        for pid_wp, wp_pond in built_ponds:
             if wp_pond.target_depth_m is None:
                 wp_pond.setpoint_status = "none"
                 continue
@@ -1198,7 +1239,7 @@ class MineSim:
             excess = max(0.0, (wp_pond.water_depth_m - wp_pond.target_depth_m) * wp_pond.area_m2)
             moved_out = pumped_from_node.get(key, 0.0)
             if excess > EPS and not self.zero_discharge:
-                p_pumps = [pm for pm in self.mine_layout.pumps.values() if pm.get("active", True) and pm.get("node") == key]
+                p_pumps = [pm for pm in built_pumps if pm.get("active", True) and pm.get("node") == key]
                 if p_pumps:
                     cap_m3 = sum(float(pm.get("capacity_m3_day", self.default_pump_m3_day)) for pm in p_pumps) * dt_days
                     dis = min(excess, cap_m3)
@@ -1217,7 +1258,7 @@ class MineSim:
             else:
                 wp_pond.setpoint_status = "blocked"
 
-        for tid, tsf in sorted(self.mine_layout.tsfs.items()):
+        for tid, tsf in built_tsfs:
             if tsf.target_freeboard_m is None:
                 tsf.setpoint_status = "none"
                 continue
@@ -1225,7 +1266,7 @@ class MineSim:
             excess = max(0.0, min(tsf.pond_volume_m3, (tsf.target_freeboard_m - tsf.freeboard_m) * tsf.area_m2))
             moved_out = pumped_from_node.get(key, 0.0)
             if excess > EPS and not self.zero_discharge:
-                t_pumps = [pm for pm in self.mine_layout.pumps.values() if pm.get("active", True) and pm.get("node") == key]
+                t_pumps = [pm for pm in built_pumps if pm.get("active", True) and pm.get("node") == key]
                 if t_pumps:
                     cap_m3 = sum(float(pm.get("capacity_m3_day", self.default_pump_m3_day)) for pm in t_pumps) * dt_days
                     dis = min(excess, cap_m3)
@@ -1246,23 +1287,23 @@ class MineSim:
                 tsf.setpoint_status = "blocked"
 
         # 6c. Phase 11.3 Staged TSF Embankment Raise Construction (progressive earthworks over simulated time)
-        for tsf in self.mine_layout.tsfs.values():
+        for _, tsf in built_tsfs:
             tsf.advance_embankment_raise(dt)
 
         # 7. Automatic pit sump dewatering (when dewatering is ON)
         if self.dewatering_on and self.water.pit_water_m3 > EPS:
             pit_pumps = [
-                pm for pm in self.mine_layout.pumps.values()
+                pm for pm in built_pumps
                 if pm.get("active", True) and str(pm.get("node") or "").startswith("pit:")
             ]
             extra_cap = sum(float(pm.get("capacity_m3_day", 0.0)) for pm in pit_pumps)
             pump_cap = (self.dewatering_capacity_m3_day + extra_cap) * dt_days
             want = min(self.water.pit_water_m3, pump_cap)
             if want > EPS:
-                # Prefer Evaporation / Contact Ponds with spare capacity, then primary TSF
+                # Prefer Evaporation / Contact Ponds with spare capacity, then primary built TSF
                 rem = want
                 for kind in ("evap_pond", "contact_pond", "sediment_pond"):
-                    for _, wp_pond in sorted(self.mine_layout.water_ponds.items()):
+                    for _, wp_pond in built_ponds:
                         if wp_pond.kind != kind:
                             continue
                         spare = max(0.0, wp_pond.usable_capacity_m3 - wp_pond.volume_m3)
@@ -1277,7 +1318,7 @@ class MineSim:
                     if rem <= EPS:
                         break
                 if rem > EPS:
-                    tsf = self._primary_tsf()
+                    tsf = built_tsfs[0][1] if built_tsfs else None
                     if tsf is not None:
                         spare_tsf = max(0.0, tsf.max_pond_volume_m3 - tsf.pond_volume_m3)
                         take = min(rem, spare_tsf) if self.zero_discharge else rem
@@ -1294,7 +1335,7 @@ class MineSim:
                 # Under zero_discharge with no spare pond or TSF space, remaining water stays in pit!
 
         # 8. Freeboard enforcement on Water Ponds and TSFs (zero-discharge overflows to Evap Pond -> Mine Pit)
-        for pid_wp, wp_pond in sorted(self.mine_layout.water_ponds.items()):
+        for pid_wp, wp_pond in built_ponds:
             excess = wp_pond.volume_m3 - wp_pond.usable_capacity_m3
             if excess > EPS:
                 wp_pond.volume_m3 -= excess
@@ -1311,7 +1352,7 @@ class MineSim:
                 else:
                     self.water.river_discharge_m3 += excess
 
-        for _, tsf in sorted(self.mine_layout.tsfs.items()):
+        for _, tsf in built_tsfs:
             excess = tsf.pond_volume_m3 - tsf.max_pond_volume_m3
             if excess > EPS:
                 tsf.pond_volume_m3 -= excess
@@ -1978,6 +2019,12 @@ class MineSim:
         """Blast the next in-situ volume in dig order in pit_id; return (bank_m3, explosives_kg)."""
         if pit_id not in self.mine_layout.pits:
             raise ValueError(f"Unknown pit id {pit_id}")
+        if not self.blueprint.is_built(f"pit:{pit_id}"):
+            st = self.blueprint.get_status(f"pit:{pit_id}")
+            raise ValueError(
+                f"Pit {pit_id} is still '{st}' in the Blueprint. Approve the blueprint and complete "
+                f"staged construction before blasting."
+            )
         pit = self.mine_layout.pits[pit_id]
         target = self.default_blast_bank_m3 if volume_m3 is None else float(volume_m3)
         vol = pit.blast(target)
@@ -1999,6 +2046,12 @@ class MineSim:
         """Blast current-bench cells inside (x, y, width, length) in pit_id."""
         if pit_id not in self.mine_layout.pits:
             raise ValueError(f"Unknown pit id {pit_id}")
+        if not self.blueprint.is_built(f"pit:{pit_id}"):
+            st = self.blueprint.get_status(f"pit:{pit_id}")
+            raise ValueError(
+                f"Pit {pit_id} is still '{st}' in the Blueprint. Approve the blueprint and complete "
+                f"staged construction before blasting."
+            )
         pit = self.mine_layout.pits[pit_id]
         vol = pit.blast_rect(x, y, width, length)
         if vol <= 0.0:
@@ -2032,6 +2085,12 @@ class MineSim:
     ) -> tuple[Pit, int, Route]:
         if pit_id not in self.mine_layout.pits:
             raise ValueError(f"Unknown pit id {pit_id}")
+        if not self.blueprint.is_built(f"pit:{pit_id}"):
+            st = self.blueprint.get_status(f"pit:{pit_id}")
+            raise ValueError(
+                f"Pit {pit_id} is still '{st}' in the Blueprint. Approve the blueprint and complete "
+                f"staged construction before stripping topsoil."
+            )
         pit = self.mine_layout.pits[pit_id]
         has_active_flush = bool(
             allow_active_flush
@@ -2082,6 +2141,12 @@ class MineSim:
                     f"No Haul Road connects pit {pit_id} to any Topsoil Stockpile. "
                     f"Draw a haul road from pit {pit_id} to your Topsoil Pile first."
                 )
+        if chosen_id is not None and not self.blueprint.is_built(f"dump:{chosen_id}"):
+            st = self.blueprint.get_status(f"dump:{chosen_id}")
+            raise ValueError(
+                f"Topsoil Stockpile {chosen_id} is still '{st}' in the Blueprint. "
+                f"Complete staged construction before stripping topsoil."
+            )
         return pit, chosen_id, chosen_route
 
     def strip_topsoil(self, pit_id: int, topsoil_id: int | None = None) -> dict:
@@ -2553,6 +2618,12 @@ class MineSim:
         """
         if pit_id not in self.mine_layout.pits:
             raise ValueError(f"Unknown pit id {pit_id}")
+        if not self.blueprint.is_built(f"pit:{pit_id}"):
+            st = self.blueprint.get_status(f"pit:{pit_id}")
+            raise ValueError(
+                f"Pit {pit_id} is still '{st}' in the Blueprint. Approve the blueprint and complete "
+                f"staged construction before releasing overburden."
+            )
         pit = self.mine_layout.pits[pit_id]
         if not pit.topsoil_stripped:
             raise ValueError(

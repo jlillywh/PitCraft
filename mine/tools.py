@@ -2329,7 +2329,10 @@ def blast(
                     f"(then Free-Dig Overburden before blasting bedrock)."
                 ),
             }
-        blasted_m3, explosives_kg = world.sim.blast_pit(pid, vol)
+        try:
+            blasted_m3, explosives_kg = world.sim.blast_pit(pid, vol)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
         blasted_t = blasted_m3 * world.sim.density
         blasted_in_place = pit.blasted_in_place_m3
         in_situ = pit.in_situ_m3
@@ -2395,7 +2398,10 @@ def blast_strip(
                     f"(then Free-Dig OB before blasting bedrock)."
                 ),
             }
-        blasted_m3, explosives_kg = world.sim.blast_strip(pid, x0, y0, w, l)
+        try:
+            blasted_m3, explosives_kg = world.sim.blast_strip(pid, x0, y0, w, l)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
         blasted_t = blasted_m3 * world.sim.density
         blasted_in_place = pit.blasted_in_place_m3
         in_situ = pit.in_situ_m3
