@@ -86,3 +86,42 @@ def build_engineering_report_md(world) -> str:
         lines.append("  - All deterministic engineering checks passed.")
     lines.append("")
     return "\n".join(lines)
+
+
+def export_timeseries_csv(sim) -> str:
+    """Export chronological mine-life cashflow, production & TSF freeboard history as CSV."""
+    import csv
+    import io
+
+    if not sim.cashflow_history:
+        sim.record_cashflow_point(force=True)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([
+        "t_h",
+        "day",
+        "cash_usd",
+        "revenue_usd",
+        "opex_usd",
+        "capex_usd",
+        "project_cashflow_usd",
+        "tonnes_dug",
+        "ore_processed_t",
+        "min_tsf_freeboard_m",
+    ])
+    for pt in sim.cashflow_history:
+        t_h = float(pt.get("t_h", 0.0))
+        fb = pt.get("tsf_fb_m")
+        w.writerow([
+            f"{t_h:.2f}",
+            f"{t_h / 24.0:.4f}",
+            f"{float(pt.get('cash', 0.0)):.2f}",
+            f"{float(pt.get('rev', 0.0)):.2f}",
+            f"{float(pt.get('opex', 0.0)):.2f}",
+            f"{float(pt.get('capex', 0.0)):.2f}",
+            f"{float(pt.get('cf', 0.0)):.2f}",
+            f"{float(pt.get('dug_t', 0.0)):.1f}",
+            f"{float(pt.get('ore_proc_t', 0.0)):.1f}",
+            "" if fb is None else f"{float(fb):.3f}",
+        ])
+    return buf.getvalue()

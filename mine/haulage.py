@@ -1687,6 +1687,7 @@ class MineSim:
         """Append a compact cashflow time-series point when time or cash moves."""
         econ = self.economics()
         t_h = round(self.env.now / 3600.0, 2)
+        min_fb = min((tsf.freeboard_m for tsf in self.mine_layout.tsfs.values()), default=None)
         pt = {
             "t_h": t_h,
             "cash": round(econ["cash_balance_usd"], 0),
@@ -1694,6 +1695,9 @@ class MineSim:
             "opex": round(econ["total_cost_usd"], 0),
             "capex": round(econ["capex_usd"], 0),
             "cf": round(econ["project_cashflow_usd"], 0),
+            "dug_t": round(self.dug_t, 1),
+            "ore_proc_t": round(self.ore_processed_t, 1),
+            "tsf_fb_m": round(min_fb, 3) if min_fb is not None else None,
         }
         if not self.cashflow_history:
             self.cashflow_history.append(pt)

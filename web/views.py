@@ -383,3 +383,16 @@ def api_export_report_md(request):
     resp = HttpResponse(md_text, content_type="text/markdown; charset=utf-8")
     resp["Content-Disposition"] = 'attachment; filename="pitcraft_engineering_report.md"'
     return resp
+
+
+@require_GET
+def api_export_timeseries_csv(request):
+    """Download chronological mine-life cashflow, production & TSF freeboard time-series CSV."""
+    from mine.report import export_timeseries_csv
+
+    world = get_world()
+    with world.lock:
+        csv_text = export_timeseries_csv(world.sim)
+    resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_timeseries.csv"'
+    return resp

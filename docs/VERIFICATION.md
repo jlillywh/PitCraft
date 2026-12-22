@@ -31,6 +31,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V23** | Road/Pipe Rerouting CAPEX & Active-Route Sync, Route Profile & Dev Inbox Robustness: fixed stale `sim.route` on reroute, eliminated 2× reroute CAPEX double-counting & hardened waypoint bounds/NaN checks | `tests/verify/test_v23_reroute_capex_and_inbox_robustness.py` | ✅ PASS (4/4) |
 | **V24** | Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`): all 403 pytest tests across Phases 1–18 & V1–V22 + Pillar-4 6-viewport/theme + 6-stage `modeler_audit.mjs` | `pytest --durations=10` + `pillar4_gui_audit.mjs` + `modeler_audit.mjs` | ✅ PASS (0 failures) |
 | **V25** | Multi-Pit, Multi-Plant & Multi-TSF Concurrent Operations Robustness: governing minimum `wall_fos` across all pits, route-weighted multi-plant Scope 2 kWh/t & independent 2-TSF freeboard interlock isolation | `tests/verify/test_v25_multi_facility_operations_robustness.py` | ✅ PASS (3/3) |
+| **V26** | Mine-Life Time-Series CSV Export & Per-Row Cashflow Closure: `/api/export/timeseries.csv` monotonicity, `project_cashflow == rev - opex - capex`, TSF freeboard & legacy save compatibility | `tests/verify/test_v26_timeseries_export.py` | ✅ PASS (2/2) |
 
 ---
 
@@ -366,3 +367,12 @@ Every mine-building stage is verified against strict conservation invariants, in
   1. `mine/haulage.py:stats()`: Previously evaluated `wall_fos` only on `self.pit` (Pit 1), hiding an unsafe second pit (`FoS < 1.30`) behind a safe first pit. Now evaluates all pits and reports the governing site-wide minimum `wall_fos`.
   2. `mine/energy_blast.py` & `mine/haulage.py:energy_and_blast_metrics()`: Previously multiplied total site `ore_processed_t` by Plant 1's route intensity (`6 kWh/t` heap leach) even when a 2nd CIL/Flotation plant (`26 kWh/t`) ran alongside it (underestimating Scope 2 electricity up to 3×). Added `plant_ore_by_route` weighting across all active plants.
   3. `mine/haulage.py:_advance_plant()`: Aligned fallback `copper_price_usd_t` (`9120.0 → 9000.0`) with `mine/plant.py` and `pitcraft.toml` (`19/19` V25 + V22 + V11 + owner checks green).
+
+---
+
+## Stage V26 — Mine-Life Time-Series CSV Export (`tests/verify/test_v26_timeseries_export.py`)
+
+| Check | Scope | Expected | Observed | Result |
+|---|---|---|---|---|
+| `GET /api/export/timeseries.csv` monotonicity & per-row cashflow closure | `copper_flotation` (48 h, 8+ points) | HTTP 200 `text/csv`, monotonic `t_h`/`tonnes_dug`, `day == t_h/24`, `cf == rev - opex - capex`, positive `min_tsf_freeboard_m` for `t_h > 0` | Exact match across all rows (`<= $5` rounding) | ✅ PASS |
+| Bare-ground Day-1 & legacy `cashflow_history` backward compatibility | Fresh `World` + legacy 6-key dict | Clean 1-row CSV, `0.0` dug, blank TSF freeboard | Exact match | ✅ PASS |
