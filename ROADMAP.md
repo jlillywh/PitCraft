@@ -294,3 +294,8 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - **Done:** `main` @ `7d818b3` (CI green: Phases 1–11, 13A–13D, 14–17, 18A, V1–V19); `feat/pitcraft-next-after-1221` (V20–V51 + Phase 13E exports + TRADMAN Windows portability + full Blueprint/Mentor/Geology/Campaign night-shift verification + 3D perf optimization + Blueprint Undo/Schedule/Connectivity/Route-Match/Stage5-PlantExp/Water&Prestrip&Closure-Gate/DEM-grading/Restart, Pond-Overflow Cause-and-Effect, Multi-Facility Inspector, Seasonal Water CSV, Live Mission Star HUD, Zero-Overlap Modal, Cross-Stack Contract Gate & AI Co-Pilot Context Parity; **465 passed, 10 skipped, 0 failed** + all 6 headless browser E2E suites green on Windows).
 - **Active:** Serving locally on TRADMAN `:8001` (`feat/pitcraft-next-after-1221`, local commits only — no pushes to `main`, no Heroku deploy).
 - **Next:** Await CEO review of morning report, `demo.webm` preview, and sign-off on next roadmap priority or staging release.
+
+## TRADMAN Working Rule — CPU Priority (GoldSim First, CEO 2026-12-22)
+- Before starting any CPU-heavy job (full `pytest`, headless browser suites, video renders), check for `C:\Users\jason\GoldSimWork\GOLDSIM_HEAVY_RUN` or any running GoldSim DP client (`DPClient` / GoldSim distributed-processing client).
+- If either is present: do **NOT** start heavy jobs — perform light work only (reading, planning, docs, small edits, single tests) or wait and re-check every 10 minutes. Never kill another agent's process; if a heavy job is already running when GoldSim starts, let it finish and do not start the next one.
+- Outside GoldSim heavy runs: cap `ffmpeg` at `-threads 2` and run long CPU jobs at below-normal priority.
