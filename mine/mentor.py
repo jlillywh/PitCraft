@@ -69,11 +69,20 @@ def _edge_link_points(
     return [_edge_pt(ax, ay, aw, al, dx, dy), _edge_pt(bx, by, bw, bl, -dx, -dy)]
 
 
-def _find_free_pond_rect(world, width: float = 55.0, length: float = 48.0) -> tuple[float, float]:
-    """Find a clean non-overlapping coordinate for a suggested storm/evaporation pond."""
-    t = world.sim.terrain
+def _find_free_rect(
+    world,
+    width: float,
+    length: float,
+    *,
+    preferred_xy: tuple[float, float] | None = None,
+    avoid_ore: bool = False,
+    extra_occupied: list[tuple[float, float, float, float]] | None = None,
+) -> tuple[float, float]:
+    """Find a clean non-overlapping coordinate for a suggested facility (optionally avoiding ore)."""
+    sim = world.sim
+    t = sim.terrain
     layout = world.layout
-    occupied: list[tuple[float, float, float, float]] = []
+    occupied: list[tuple[float, float, float, float]] = list(extra_occupied or [])
     for p in layout.pits.values():
         occupied.append(p.rect)
     for d in layout.dumps.values():
@@ -96,11 +105,38 @@ def _find_free_pond_rect(world, width: float = 55.0, length: float = 48.0) -> tu
                 return False
         return True
 
-    for cy in (30.0, 95.0, 290.0, 320.0):
-        for cx in (35.0, 110.0, 215.0, 310.0, 405.0):
-            if _free(cx, cy):
-                return cx, cy
-    return 35.0, 35.0
+    candidates: list[tuple[float, float]] = []
+    if preferred_xy is not None:
+        candidates.append((float(preferred_xy[0]), float(preferred_xy[1])))
+    for cy in (30.0, 95.0, 165.0, 240.0, 290.0, 320.0):
+        for cx in (35.0, 110.0, 215.0, 310.0, 385.0):
+            candidates.append((cx, cy))
+    # Fine fallback scan if coarse grid is busy
+    for cy in range(20, max(21, int(map_h - length - 15)), 25):
+        for cx in range(20, max(21, int(map_w - width - 15)), 25):
+            candidates.append((float(cx), float(cy)))
+
+    first_free: tuple[float, float] | None = None
+    bm = sim.block_model
+    cutoff = float(sim.cutoff_grade_gt)
+    density = float(sim.density)
+    for cx, cy in candidates:
+        if not _free(cx, cy):
+            continue
+        if first_free is None:
+            first_free = (cx, cy)
+        if not avoid_ore:
+            return cx, cy
+        if _rect_ore_tonnes(bm, density, cutoff, (cx, cy, width, length), terrain=t) < 20_000.0:
+            return cx, cy
+    if first_free is not None:
+        return first_free
+    return preferred_xy if preferred_xy is not None else (35.0, 35.0)
+
+
+def _find_free_pond_rect(world, width: float = 55.0, length: float = 48.0) -> tuple[float, float]:
+    """Find a clean non-overlapping coordinate for a suggested storm/evaporation pond."""
+    return _find_free_rect(world, width, length)
 
 
 def review_mine_blueprint(world) -> dict[str, Any]:
@@ -113,6 +149,7 @@ def review_mine_blueprint(world) -> dict[str, Any]:
         cutoff = float(sim.cutoff_grade_gt)
         density = float(sim.density)
         findings: list[dict[str, Any]] = []
+        reserved_rects: list[tuple[float, float, float, float]] = []
 
         # ── Rule 1: Non-pit facility sitting on top of economic orebody ──
         for did, d in sorted(layout.dumps.items()):
@@ -159,6 +196,10 @@ def review_mine_blueprint(world) -> dict[str, Any]:
             )
             tot_tsf_cap_t = tot_tsf_m3 * tsf_dry_dens
             if not layout.tsfs:
+                tx, ty = _find_free_rect(
+                    world, 115.0, 95.0, preferred_xy=(45.0, 265.0), avoid_ore=True, extra_occupied=reserved_rects,
+                )
+                reserved_rects.append((tx, ty, 115.0, 95.0))
                 findings.append({
                     "id": "tsf_missing",
                     "severity": "crit",
@@ -170,7 +211,7 @@ def review_mine_blueprint(world) -> dict[str, Any]:
                     ),
                     "why": "Without a lined TSF dam and slurry pipeline, wet mill tailings cannot be safely stored and the plant will halt.",
                     "fix_label": "Draft Starter TSF",
-                    "fix_action": {"tool": "propose_tsf", "args": {"x": 45.0, "y": 265.0, "width": 115.0, "length": 95.0, "dam_height_m": 15.0}},
+                    "fix_action": {"tool": "propose_tsf", "args": {"x": tx, "y": ty, "width": 115.0, "length": 95.0, "dam_height_m": 15.0}},
                 })
             elif tot_tsf_m3 < year3_need_m3:
                 first_tid = min(layout.tsfs)
@@ -226,10 +267,11 @@ def review_mine_blueprint(world) -> dict[str, Any]:
         if disturbed_m2 > 0.0:
             storm_runoff_m3 = disturbed_m2 * 0.120 * 0.45  # 120 mm storm * 0.45 runoff coeff
             pond_cap_m3 = sum(
-                max(0.0, wp.capacity_m3 - wp.volume_m3) for wp in layout.water_ponds.values()
+                max(0.0, wp.usable_capacity_m3 - wp.volume_m3) for wp in layout.water_ponds.values()
             )
             if pond_cap_m3 < storm_runoff_m3 * 0.80:
-                px, py = _find_free_pond_rect(world, 55.0, 48.0)
+                px, py = _find_free_rect(world, 55.0, 48.0, extra_occupied=reserved_rects)
+                reserved_rects.append((px, py, 55.0, 48.0))
                 findings.append({
                     "id": "storm_pond_undersized",
                     "severity": "warn",
@@ -280,6 +322,10 @@ def review_mine_blueprint(world) -> dict[str, Any]:
                 })
 
         if layout.pits and not any(d.kind == "topsoil" for d in layout.dumps.values()):
+            tsx, tsy = _find_free_rect(
+                world, 65.0, 55.0, preferred_xy=(50.0, 155.0), avoid_ore=True, extra_occupied=reserved_rects,
+            )
+            reserved_rects.append((tsx, tsy, 65.0, 55.0))
             findings.append({
                 "id": "missing_topsoil_pile",
                 "severity": "info",
@@ -288,7 +334,7 @@ def review_mine_blueprint(world) -> dict[str, Any]:
                 "fact": "You have a pit footprint without a dedicated Topsoil Pile.",
                 "why": "Saving organic topsoil before digging lets you revegetate waste dumps later and slash your environmental closure bond!",
                 "fix_label": "Propose Topsoil Stockpile",
-                "fix_action": {"tool": "propose_topsoil_stockpile", "args": {"x": 50.0, "y": 155.0, "width": 65.0, "length": 55.0, "lift_height": 5.0}},
+                "fix_action": {"tool": "propose_topsoil_stockpile", "args": {"x": tsx, "y": tsy, "width": 65.0, "length": 55.0, "lift_height": 5.0}},
             })
 
         # ── Rule 7: Material-Flow Connectivity (Haul Roads, Ore Conveyors, Slurry Pipelines) ──
@@ -370,6 +416,46 @@ def review_mine_blueprint(world) -> dict[str, Any]:
                             "args": {"plant_id": pl_id, "tsf_id": best_tid, "points": pts},
                         },
                     })
+
+        # ── Rule 8: Processing Plant Route vs Deposit Commodity Compatibility ──
+        compatible_routes = {
+            "gold": ({"cil", "heap_leach"}, "cil"),
+            "gold_copper": ({"flotation", "cil", "heap_leach"}, "flotation"),
+            "copper": ({"flotation", "heap_leach"}, "flotation"),
+            "iron": ({"beneficiation"}, "beneficiation"),
+        }
+        dep = str(bm.deposit or "gold").lower()
+        ok_routes, rec_route = compatible_routes.get(dep, ({"cil", "heap_leach"}, "cil"))
+        dep_lbl = str(bm.preset.get("label", dep.title()))
+        for pl_id, pl in sorted(layout.plants.items()):
+            if pl.route not in ok_routes:
+                ref = f"plant:{pl_id}"
+                if sim.blueprint.has_unapproved_ref(ref):
+                    fix_lbl = f"Remove Mismatched Plant {pl_id} from Blueprint"
+                    fix_act = {"tool": "remove_blueprint_task", "args": {"facility_ref": ref}}
+                else:
+                    px, py = _find_free_rect(
+                        world, 65.0, 45.0, preferred_xy=(210.0, 290.0), avoid_ore=True, extra_occupied=reserved_rects,
+                    )
+                    reserved_rects.append((px, py, 65.0, 45.0))
+                    fix_lbl = f"Draft Compatible {rec_route.upper()} Plant"
+                    fix_act = {
+                        "tool": "propose_plant",
+                        "args": {"x": px, "y": py, "width": 65.0, "length": 45.0, "route": rec_route, "throughput_tpd": pl.throughput_tpd},
+                    }
+                findings.append({
+                    "id": f"plant_route_mismatch_{pl_id}",
+                    "severity": "crit",
+                    "rule": "plant_route_match",
+                    "title": f"Plant {pl_id} ({pl.route_spec['label']}) is incompatible with {dep_lbl}",
+                    "fact": f"Plant {pl_id} uses route '{pl.route}', whereas {dep_lbl} requires {', '.join(sorted(ok_routes))}.",
+                    "why": (
+                        f"Each ore deposit needs the right metallurgical flowsheet — running {dep_lbl} through "
+                        f"{pl.route_spec['label']} wastes plant CAPEX and fails to recover payable metal!"
+                    ),
+                    "fix_label": fix_lbl,
+                    "fix_action": fix_act,
+                })
 
         # Score & friendly mentor summary
         deductions = sum(25 if f["severity"] == "crit" else (12 if f["severity"] == "warn" else 5) for f in findings)
