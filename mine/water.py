@@ -566,10 +566,32 @@ def export_water_balance_csv(sim) -> str:
         w.writerow(["tsf", f"tsf_{tid}_eff_evap_area_m2", f"{tsf.effective_evap_area_m2():.2f}", "m2", f"basin={tsf.area_m2:.1f}m2"])
 
     for wpid, wp in sorted(sim.mine_layout.water_ponds.items()):
-        w.writerow(["pond", f"pond_{wpid}_volume_m3", f"{wp.volume_m3:.3f}", "m3", f"kind={wp.kind},cap={wp.capacity_m3:.1f}m3"])
+        w.writerow([
+            "pond",
+            f"pond_{wpid}_volume_m3",
+            f"{wp.volume_m3:.3f}",
+            "m3",
+            f"kind={wp.kind},usable_cap={wp.usable_capacity_m3:.1f}m3,gross_cap={wp.capacity_m3:.1f}m3",
+        ])
+        w.writerow([
+            "pond",
+            f"pond_{wpid}_overflow_m3",
+            f"{wp.overflow_m3:.3f}",
+            "m3",
+            f"last_rate={wp.last_overflow_m3_day:.1f}m3/day",
+        ])
 
-    r_arr = list(getattr(sim, "monthly_rainfall_mm_day", [sim.rainfall_mm_day] * 12))
-    e_arr = list(getattr(sim, "monthly_evaporation_mm_day", [sim.evaporation_mm_day] * 12))
+    prof = str(getattr(sim, "climate_profile", "steady") or "steady")
+    if prof == "steady":
+        r_arr = [float(sim.rainfall_mm_day)] * 12
+        e_arr = [float(sim.evaporation_mm_day)] * 12
+    elif prof == "custom" and getattr(sim, "custom_monthly_rain", None) and getattr(sim, "custom_monthly_evap", None):
+        r_arr = [float(v) for v in sim.custom_monthly_rain]
+        e_arr = [float(v) for v in sim.custom_monthly_evap]
+    else:
+        spec = CLIMATE_PROFILES.get(prof, CLIMATE_PROFILES["steady"])
+        r_arr = [float(v) for v in (spec.get("monthly_rain_mm_day") or [sim.rainfall_mm_day] * 12)]
+        e_arr = [float(v) for v in (spec.get("monthly_evap_mm_day") or [sim.evaporation_mm_day] * 12)]
     for m_idx in range(12):
         r_v = float(r_arr[m_idx]) if m_idx < len(r_arr) else float(sim.rainfall_mm_day)
         e_v = float(e_arr[m_idx]) if m_idx < len(e_arr) else float(sim.evaporation_mm_day)

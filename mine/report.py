@@ -23,6 +23,7 @@ def build_engineering_report_md(world) -> str:
         ec = sim.economics()
         bp = sim.blueprint.snapshot()
         active_mission_id = sim.active_mission_id
+        pond_overflow_m3 = sum(float(wp.overflow_m3) for wp in layout.water_ponds.values())
 
     mentor = review_mine_blueprint(world)
     sim_days = float(st.get("sim_time_s", 0.0)) / 86400.0
@@ -62,6 +63,10 @@ def build_engineering_report_md(world) -> str:
         f"| Total Site Storage (TSF + Ponds + Pit Sump) | {float(wb.get('storage_m3', 0.0)):,.2f} m³ |",
         f"| TSF Reclaim Recycled to Plant | {float(wb.get('reclaim_m3', 0.0)):,.2f} m³ |",
         f"| Off-Site River Discharge | {float(wb.get('river_discharge_m3', 0.0)):,.2f} m³ |",
+        *(
+            [f"| Pond Overflow (Cumulative) | {pond_overflow_m3:,.2f} m³ |"]
+            if pond_overflow_m3 > 0.1 else []
+        ),
         f"| Tailings Solids Stored | {float(wb.get('tsf_solids_t', 0.0)):,.1f} t (err {float(wb.get('solids_balance_error_t', 0.0)):.6f} t) |",
         f"| ARD Hydrated Lime Dosed | {float(wb.get('lime_consumed_kg', 0.0)):,.1f} kg Ca(OH)₂ |",
         f"| Water Balance Residual | {float(wb.get('water_balance_error_m3', 0.0)):.6f} m³ |",
