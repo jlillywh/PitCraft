@@ -48,6 +48,7 @@ DEFAULT_DURATIONS_H: dict[str, float] = {
     "dump_extension": 10.0,
     "dump_lift": 8.0,
     "tsf_raise": 18.0,
+    "plant_expansion": 20.0,
     "road_reroute": 6.0,
     "pipe_reroute": 5.0,
 }
@@ -75,6 +76,7 @@ EQUIPMENT_LABELS: dict[str, str] = {
     "dump_extension": "Clearing Dozer + Grader",
     "dump_lift": "Dozer + Compactor",
     "tsf_raise": "Rockfill Haul + Compactor",
+    "plant_expansion": "Heavy Crane + Millwright Crew",
     "road_reroute": "Motor Grader + Civil Crew",
     "pipe_reroute": "Trencher + Pipe Crew",
 }
@@ -407,8 +409,23 @@ class BlueprintPlan:
                 prev = by_stage[STAGE_PAD_PREP] or by_stage[STAGE_ROADS_PIPES] or by_stage[STAGE_EARLY_WORKS]
                 t.depends_on = list(prev)
             elif t.stage == STAGE_EXPANSION:
-                # Stage 5 expansions only wait on early works (if any) so they run concurrently with operations
-                t.depends_on = [x.id for x in self.tasks if x.stage == STAGE_EARLY_WORKS and x.status != "built"]
+                # Stage 5 expansions wait on unbuilt Early Works AND any unbuilt Stage 1-4 task
+                # for their own target facility (while running concurrently with built operations).
+                deps = [x.id for x in self.tasks if x.stage == STAGE_EARLY_WORKS and x.status != "built"]
+                tgt_prefix = {
+                    "pit_pushback": "pit",
+                    "pit_redesign": "pit",
+                    "dump_extension": "dump",
+                    "dump_lift": "dump",
+                    "tsf_raise": "tsf",
+                    "plant_expansion": "plant",
+                }.get(str(t.kind).lower())
+                if tgt_prefix and t.target_id is not None:
+                    tgt_ref = f"{tgt_prefix}:{t.target_id}"
+                    for x in self.tasks:
+                        if x.stage < STAGE_EXPANSION and x.status != "built" and x.facility_ref == tgt_ref and x.id not in deps:
+                            deps.append(x.id)
+                t.depends_on = deps
 
     def approve_all(self, terrain_nx: int, terrain_ny: int, cell: float, pit_rect: tuple[float, float, float, float] | None = None) -> int:
         """Approve all planned blueprint tasks and auto-insert Early Works for greenfield builds."""

@@ -5340,20 +5340,27 @@ function renderInspectorActions(hit, pinned) {
   } else if (hit.type === 'plant') {
     const tpd = Math.round(Number(it.throughput_tpd ?? 4000));
     box.innerHTML = `
-      <div class="insp-edit-title">Plant Throughput &amp; Expansion</div>
+      <div class="insp-edit-title">Plant Throughput &amp; Blueprint Mill Expansion</div>
+      <div id="ed-pl-preview" class="insp-delta-preview">Computing mill expansion delta…</div>
       <div class="insp-edit-row">
         <label>Rate (t/day)<input id="ed-pl-tpd" type="number" min="200" max="50000" step="500" value="${tpd}"></label>
         <button id="btn-ed-pl-rate" type="button" class="insp-edit-btn">Set</button>
-        <button id="btn-ed-pl-exp" type="button" class="insp-edit-btn">+2k t/d</button>
+        <button id="btn-ed-pl-exp" type="button" class="insp-edit-btn">Stage +2k t/d</button>
       </div>
     `;
     box.hidden = false;
+    fetchDeltaPreview('ed-pl-preview', { kind: 'plant_expansion', target_id: hit.id, add_tpd: 2000 });
     $('btn-ed-pl-rate')?.addEventListener('click', async () => {
       await callTool('set_plant_rate', { plant_id: hit.id, throughput_tpd: Number($('ed-pl-tpd').value) });
       lastInspActionKey = '';
     });
     $('btn-ed-pl-exp')?.addEventListener('click', async () => {
-      await callTool('buy_upgrade', { kind: 'plant_expand' });
+      await callTool('draft_blueprint_expansion', {
+        kind: 'plant_expansion',
+        target_id: hit.id,
+        add_tpd: 2000,
+        approve_now: false,
+      });
       lastInspActionKey = '';
     });
   } else if (hit.type === 'pump') {

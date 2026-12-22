@@ -1947,10 +1947,11 @@ def set_cutoff(world: World, grade_gt: float) -> dict:
     }
 
 
-def set_plant_rate(world: World, throughput_tpd: float) -> dict:
-    """Set the milling throughput (tonnes/day) on built processing plants."""
+def set_plant_rate(world: World, throughput_tpd: float, plant_id: int | None = None) -> dict:
+    """Set the milling throughput (tonnes/day) on a specific or all built processing plants."""
     try:
         tpd = _to_float(throughput_tpd, "throughput_tpd")
+        pid = None if plant_id is None else _to_int(plant_id, "plant_id")
     except ValueError as e:
         return {"ok": False, "message": str(e)}
     if tpd <= 0.0:
@@ -1958,6 +1959,16 @@ def set_plant_rate(world: World, throughput_tpd: float) -> dict:
     with world.lock:
         if not world.layout.plants:
             return {"ok": False, "message": "No processing plant built yet."}
+        if pid is not None:
+            if pid not in world.layout.plants:
+                return {"ok": False, "message": f"Unknown plant id {pid}."}
+            world.layout.plants[pid].throughput_tpd = tpd
+            return {
+                "ok": True,
+                "message": f"Processing plant {pid} rate set to {tpd:,.0f} t/day.",
+                "plant_id": pid,
+                "throughput_tpd": tpd,
+            }
         for plant in world.layout.plants.values():
             plant.throughput_tpd = tpd
     return {
@@ -3185,6 +3196,7 @@ def preview_modification(
     expand_m: float = 20.0,
     extra_lifts: int = 1,
     raise_m: float = 3.0,
+    add_tpd: float = 2000.0,
 ) -> dict:
     """Phase 11b Read-only pre-confirm engineering delta preview (CAPEX, FoS, ore/volume, new fill %)."""
     k = str(kind or "").strip().lower()
@@ -3360,6 +3372,27 @@ def preview_modification(
                 "kind": k,
                 "new_freeboard_m": round(new_fb, 2),
                 "days": round(days, 1),
+                "capex_usd": capex,
+                "summary": summary,
+                "message": summary,
+            }
+
+        if k in ("plant_expansion", "plant_expand"):
+            plant = world.layout.plants.get(int(target_id))
+            if plant is None:
+                return {"ok": False, "message": f"Unknown plant {target_id}."}
+            delta = float(add_tpd)
+            if not math.isfinite(delta) or delta <= 0.0 or delta > 20000.0:
+                return {"ok": False, "message": "Plant expansion must be between 1 and 20,000 t/day."}
+            from .plant import estimate_plant_capex_usd
+            capex = round(estimate_plant_capex_usd(world.cfg, plant.route, delta), 0)
+            new_tpd = plant.throughput_tpd + delta
+            summary = f"+{delta:,.0f} t/d ({plant.throughput_tpd:,.0f} → {new_tpd:,.0f} t/d) · CAPEX ${capex:,.0f}"
+            return {
+                "ok": True,
+                "kind": "plant_expansion",
+                "add_tpd": round(delta, 1),
+                "new_throughput_tpd": round(new_tpd, 1),
                 "capex_usd": capex,
                 "summary": summary,
                 "message": summary,
@@ -3817,13 +3850,14 @@ def draft_blueprint_expansion(
     expand_m: float = 20.0,
     extra_lifts: int = 1,
     raise_m: float = 3.0,
+    add_tpd: float = 2000.0,
     approve_now: bool = False,
 ) -> dict:
     """Phase 14: Draft a mid-run mine expansion into the Blueprint queue (with cost/schedule preview)."""
     k_in = str(kind or "").strip().lower()
     prev_kind = (
         "dump_footprint" if k_in == "dump_extension"
-        else ("dump_capacity" if k_in == "dump_lift" else k_in)
+        else ("dump_capacity" if k_in == "dump_lift" else ("plant_expansion" if k_in == "plant_expand" else k_in))
     )
     prev = preview_modification(
         world,
@@ -3836,6 +3870,7 @@ def draft_blueprint_expansion(
         expand_m=expand_m,
         extra_lifts=extra_lifts,
         raise_m=raise_m,
+        add_tpd=add_tpd,
     )
     if not prev.get("ok"):
         return prev
@@ -3888,6 +3923,13 @@ def draft_blueprint_expansion(
             if tsf is not None:
                 geom["rect"] = list(tsf.rect)
             label = f"TSF {target_id} +{float(raise_m):g} m Embankment Raise"
+        elif task_kind == "plant_expansion":
+            delta = float(add_tpd)
+            payload = {"add_tpd": delta, "repriced_in_layout": True}
+            pl_obj = world.layout.plants.get(int(target_id))
+            if pl_obj is not None:
+                geom["rect"] = list(pl_obj.rect)
+            label = f"Plant {target_id} Mill Expansion (+{delta:,.0f} t/d)"
         else:
             return {"ok": False, "message": f"Unsupported blueprint expansion kind: {kind!r}."}
 
@@ -5602,11 +5644,11 @@ TOOL_SPECS: list[dict] = [
     },
     {
         "name": "draft_blueprint_expansion",
-        "description": "Draft a mid-run mine expansion (pit pushback, pit redesign, dump extension, dump lift, or TSF raise) into the Blueprint queue with cost/schedule preview.",
+        "description": "Draft a mid-run mine expansion (pit pushback, pit redesign, dump extension, dump lift, TSF raise, or plant mill expansion) into the Blueprint queue with cost/schedule preview.",
         "input_schema": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["pit_pushback", "pit_redesign", "dump_footprint", "dump_extension", "dump_lift", "tsf_raise"]},
+                "kind": {"type": "string", "enum": ["pit_pushback", "pit_redesign", "dump_footprint", "dump_extension", "dump_lift", "tsf_raise", "plant_expansion"]},
                 "target_id": {"type": "integer"},
                 "depth_m": {"type": "number"},
                 "batter_angle_deg": {"type": "number"},
@@ -5615,6 +5657,7 @@ TOOL_SPECS: list[dict] = [
                 "expand_m": {"type": "number"},
                 "extra_lifts": {"type": "integer"},
                 "raise_m": {"type": "number"},
+                "add_tpd": {"type": "number"},
                 "approve_now": {"type": "boolean"},
             },
             "required": ["kind"],

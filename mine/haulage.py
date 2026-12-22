@@ -552,6 +552,13 @@ class MineSim:
             if tsf is not None:
                 tsf.raise_embankment(float(pl.get("raise_m", 3.0)), staged=False)
                 self.expansion_actions_count += 1
+        elif k == "plant_expansion":
+            plant = self.mine_layout.plants.get(tid)
+            if plant is not None:
+                delta = float(pl.get("add_tpd", 2000.0))
+                if delta > 0.0:
+                    plant.throughput_tpd += delta
+                    self.expansion_actions_count += 1
         elif k == "road_reroute":
             pts = [(float(p[0]), float(p[1])) for p in (pl.get("points") or [])]
             if len(pts) >= 2 and tid in self.mine_layout.roads.roads:
@@ -1973,14 +1980,10 @@ class MineSim:
             else None
         )
         capex = compute_layout_capex(self.cfg, self.mine_layout, blueprint=self.blueprint)
-        # Also include progressive spend on in-progress Stage 5 blueprint expansions
-        exp_wip = sum(
-            t.capex_spent_usd
-            for t in self.blueprint.tasks
-            if t.stage == STAGE_EXPANSION and t.status == "building"
-        )
-        capex["earthworks_capex_usd"] = round(self.earthworks_capex_usd + exp_wip, 0)
-        capex["capex_usd"] = round(capex["capex_usd"] + self.earthworks_capex_usd + exp_wip, 0)
+        # Note: compute_layout_capex() already includes progressive WIP spend on building Stage 2-5
+        # blueprint tasks via blueprint.building_and_early_works_capex_spent_usd(); never add twice!
+        capex["earthworks_capex_usd"] = round(self.earthworks_capex_usd, 0)
+        capex["capex_usd"] = round(capex["capex_usd"] + self.earthworks_capex_usd, 0)
         return compute_economics(
             self.cfg,
             sim_time_s=self.env.now,
