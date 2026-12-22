@@ -431,6 +431,14 @@ class MineLayout:
                     "setback_m": round(float(pit.setback), 2),
                     "n_benches": int(pit.n_benches),
                     "current_bench": int(min(pit.bench + 1, pit.n_benches)),
+                    "removed_bank_m3": round(float(pit.removed_bank_m3), 1),
+                    "design_bank_m3": round(float(pit.design_volume_m3), 1),
+                    "blasted_in_place_m3": round(float(pit.blasted_in_place_m3), 1),
+                    "progress": round(
+                        float(pit.removed_bank_m3 / pit.design_volume_m3)
+                        if pit.design_volume_m3 > 1e-9 else 0.0,
+                        4,
+                    ),
                     "ramp": pit.ramp,
                     "topsoil_stripped": bool(pit.topsoil_stripped),
                     "topsoil_stripped_m3": round(float(pit.topsoil_stripped_m3), 1),

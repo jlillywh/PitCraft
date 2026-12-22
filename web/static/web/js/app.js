@@ -4739,15 +4739,20 @@ function describeComponent(hit) {
   if (hit.type === 'pit') {
     title = `Pit ${it.id}`;
     const [x, y, w, l] = it.rect;
+    const curBench = it.current_bench ?? s.pit_bench ?? 0;
+    const nBenches = it.n_benches ?? s.pit_benches ?? 0;
+    const remM3 = it.removed_bank_m3 ?? s.pit_removed_bank_m3 ?? 0;
+    const prog = it.progress ?? s.pit_progress ?? 0;
+    const blastM3 = it.blasted_in_place_m3 ?? s.blasted_in_place_m3 ?? 0;
     rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m (${fmt(w * l)} m²)`]);
-    rows.push(['Bench / Depth', `Bench ${s.pit_bench ?? it.current_bench ?? 0}/${s.pit_benches ?? it.benches ?? 0} · ${Number(it.depth ?? 0).toFixed(0)} m`]);
-    rows.push(['Excavation', `${fmt((s.pit_progress ?? 0) * 100, 1)}% (${fmt(s.pit_removed_bank_m3 ?? 0)} bank m³)`]);
+    rows.push(['Bench / Depth', `Bench ${curBench}/${nBenches} · ${Number(it.depth ?? 0).toFixed(0)} m`]);
+    rows.push(['Excavation', `${fmt(prog * 100, 1)}% (${fmt(remM3)} bank m³)`]);
     rows.push(['Slope / FoS', `${Number(it.overall_slope_deg ?? s.overall_slope_deg ?? 0).toFixed(1)}° · FoS ${Number(s.wall_fos ?? 2).toFixed(2)} (${String(s.stability_status ?? 'safe').toUpperCase()})`]);
     const pw = Number(s.pit_water_m3 ?? 0);
     const pwd = Number(s.pit_water_depth_m ?? 0);
     rows.push(['Pit Water', pw > 0.5 ? `${fmt(pw)} m³ (depth ${pwd.toFixed(1)} m)` : 'Dry (0 m³)']);
     rows.push(['Pre-strip', `Topsoil ${it.topsoil_stripped ? 'stripped' : 'pending'} · Free-dig ${fmt(s.free_dig_bank_m3 ?? 0)} m³`]);
-    rows.push(['Blasted Rock', `${fmt(s.blasted_in_place_m3 ?? 0)} bank m³`]);
+    rows.push(['Blasted Rock', `${fmt(blastM3)} bank m³`]);
   } else if (hit.type === 'dump') {
     const labelMap = {
       topsoil: 'Topsoil Stockpile',
@@ -4756,21 +4761,32 @@ function describeComponent(hit) {
     };
     title = `${labelMap[it.kind] || 'Dump'} ${it.id}`;
     const [x, y, w, l] = it.rect;
-    rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m (lift ${Number(it.lift_height ?? 10).toFixed(0)} m)`]);
+    const dumpT = Number(it.tonnes ?? 0);
+    const fillPct = Number(it.fill_pct ?? 0);
+    rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m (lift ${Number(it.lift_height ?? 10).toFixed(0)} m · ${fmt(fillPct, 1)}% full)`]);
     if (it.kind === 'ore') {
-      rows.push(['Stockpiled Ore', `${fmt(s.ore_stockpile_t ?? s.ore_dumped_t ?? 0)} t`]);
-      rows.push(['Avg Grade', S.deposit === 'copper' ? `${fmt(s.ore_cu_pct ?? 0, 2)}% Cu` : (S.deposit === 'iron' ? `${fmt(s.ore_fe_pct ?? 0, 1)}% Fe` : `${fmt(s.ore_grade_gt ?? 0, 2)} g/t Au`)]);
+      rows.push(['Stockpiled Ore', `${fmt(it.tonnes ?? s.ore_stockpile_t ?? 0)} t`]);
+      const gAu = dumpT > 0.1 && it.grade_gt != null ? it.grade_gt : (s.ore_grade_gt ?? 0);
+      const gCu = dumpT > 0.1 && it.cu_pct != null ? it.cu_pct : (s.ore_cu_pct ?? 0);
+      const gFe = dumpT > 0.1 && it.fe_pct != null ? it.fe_pct : (s.ore_fe_pct ?? 0);
+      rows.push(['Avg Grade', S.deposit === 'copper' ? `${fmt(gCu, 2)}% Cu` : (S.deposit === 'iron' ? `${fmt(gFe, 1)}% Fe` : `${fmt(gAu, 2)} g/t Au`)]);
       rows.push(['Milled to Date', `${fmt(s.ore_processed_t ?? 0)} t`]);
     } else if (it.kind === 'topsoil') {
-      rows.push(['Topsoil Stored', `${fmt(s.topsoil_stripped_t ?? 0)} t`]);
+      rows.push(['Topsoil Stored', `${fmt(it.tonnes ?? s.topsoil_stripped_t ?? 0)} t`]);
     } else if (it.waste_class === 'paf') {
-      rows.push(['PAF Segregated', `${fmt(s.paf_waste_segregated_t ?? 0)} t`]);
+      rows.push(['PAF Segregated', `${fmt(it.tonnes ?? s.paf_waste_segregated_t ?? 0)} t`]);
       rows.push(['ARD Protection', 'Engineered lined pad (90% lower ARD)']);
     } else {
-      rows.push(['NAF Waste Dumped', `${fmt(s.naf_waste_t ?? s.waste_dumped_t ?? 0)} t`]);
-      if ((s.paf_waste_unsegregated_t ?? 0) > 1) {
+      rows.push(['NAF Waste Dumped', `${fmt(it.tonnes ?? s.naf_waste_t ?? s.waste_dumped_t ?? 0)} t`]);
+      const pafHere = Number(it.paf_t ?? 0);
+      if (pafHere > 1) {
+        rows.push(['Co-disposed PAF', `${fmt(pafHere)} t (ARD risk)`]);
+      } else if ((s.paf_waste_unsegregated_t ?? 0) > 1 && it.tonnes == null) {
         rows.push(['Co-disposed PAF', `${fmt(s.paf_waste_unsegregated_t)} t (ARD risk)`]);
       }
+    }
+    if (Number(it.rehab_frac ?? 0) > 0.005) {
+      rows.push(['Rehabilitated', `${fmt(Number(it.rehab_frac) * 100, 1)}% (${fmt(it.rehab_area_m2 ?? 0)} m²)`]);
     }
     const rainMm = Number(s.rainfall_mm_day ?? 0);
     const runoffM3d = (w * l) * (rainMm / 1000) * (it.kind === 'topsoil' ? 0.30 : 0.45);
@@ -4783,22 +4799,25 @@ function describeComponent(hit) {
     if (it.rom_buffer_hours != null) {
       rows.push(['ROM Buffer', `${Number(it.rom_buffer_hours).toFixed(1)} h`]);
     }
-    rows.push(['Ore Processed', `${fmt(s.ore_processed_t ?? 0)} t`]);
-    const metalStr = Number(s.fe_recovered_t ?? 0) > 0
-      ? `${fmt(s.fe_recovered_t, 1)} t Fe`
-      : (Number(s.cu_recovered_t ?? 0) > 0 && Number(s.gold_recovered_oz ?? 0) > 0
-        ? `${fmt(s.gold_recovered_oz, 1)} oz Au · ${fmt(s.cu_recovered_t, 1)} t Cu`
-        : (Number(s.cu_recovered_t ?? 0) > 0
-          ? `${fmt(s.cu_recovered_t, 2)} t Cu`
-          : `${fmt(s.gold_recovered_oz ?? 0, 1)} oz Au`));
+    rows.push(['Ore Processed', `${fmt(it.ore_processed_t ?? s.ore_processed_t ?? 0)} t`]);
+    const plFe = Number(it.fe_recovered_t ?? s.fe_recovered_t ?? 0);
+    const plCu = Number(it.cu_recovered_t ?? s.cu_recovered_t ?? 0);
+    const plAu = Number(it.gold_recovered_oz ?? s.gold_recovered_oz ?? 0);
+    const metalStr = plFe > 0
+      ? `${fmt(plFe, 1)} t Fe`
+      : (plCu > 0 && plAu > 0
+        ? `${fmt(plAu, 1)} oz Au · ${fmt(plCu, 1)} t Cu`
+        : (plCu > 0
+          ? `${fmt(plCu, 2)} t Cu`
+          : `${fmt(plAu, 1)} oz Au`));
     rows.push(['Metal Poured', metalStr]);
-    rows.push(['Revenue', `$${fmt(s.revenue_usd ?? 0)}`]);
+    rows.push(['Site Revenue', `$${fmt(s.revenue_usd ?? 0)}`]);
   } else if (hit.type === 'tsf') {
     title = `TSF ${it.id}`;
     const [x, y, w, l] = it.rect;
     rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m · Dam ${Number(it.dam_height_m ?? 15).toFixed(0)} m`]);
     rows.push(['Tailings Solids', `${fmt(it.solids_t ?? s.tsf_solids_t ?? 0)} t`]);
-    rows.push(['Supernatant Pond', `${fmt(it.pond_m3 ?? s.tsf_pond_m3 ?? 0)} m³`]);
+    rows.push(['Supernatant Pond', `${fmt(it.pond_volume_m3 ?? it.pond_m3 ?? s.tsf_pond_m3 ?? 0)} m³`]);
     rows.push(['Freeboard', `${fmt(it.freeboard_m ?? s.tsf_freeboard_m ?? 0, 2)} m`]);
     if (it.raise_target_height_m != null && Number(it.raise_target_height_m) > Number(it.dam_height_m ?? 15) + 0.05) {
       rows.push(['Dam Raise', `Constructing ${Number(it.dam_height_m).toFixed(1)} → ${Number(it.raise_target_height_m).toFixed(1)} m`]);
@@ -4834,12 +4853,19 @@ function describeComponent(hit) {
     title = `Water Pipe ${it.id}`;
     rows.push(['Length', `${fmt(it.length_m ?? 0)} m · Ø${it.diameter_mm ?? 300} mm HDPE`]);
     rows.push(['Capacity', `${fmt(it.capacity_m3_day ?? 3000)} m³/day`]);
-    rows.push(['Route', `${it.from_node || 'source'} → ${it.to_node || 'destination'}`]);
-    rows.push(['Total Pumped', `${fmt(s.pump_transfer_m3 ?? 0)} m³`]);
+    rows.push(['Route', `${it.source || it.from_node || 'source'} → ${it.dest || it.to_node || 'destination'}`]);
+    if (Number(it.last_flow_m3_day ?? 0) > 0.1) {
+      rows.push(['Live Flow', `${fmt(it.last_flow_m3_day, 1)} m³/day`]);
+    }
+    rows.push(['Site Pumped', `${fmt(s.pump_transfer_m3 ?? 0)} m³`]);
   } else if (hit.type === 'pump') {
     title = `Pump Station ${it.id}`;
     rows.push(['Location', `x ${Number(it.x).toFixed(0)} m, y ${Number(it.y).toFixed(0)} m`]);
+    if (it.node) rows.push(['Attached Node', String(it.node)]);
     rows.push(['Capacity', `${fmt(it.capacity_m3_day ?? 3000)} m³/day`]);
+    if (Number(it.last_flow_m3_day ?? 0) > 0.1) {
+      rows.push(['Live Flow', `${fmt(it.last_flow_m3_day, 1)} m³/day`]);
+    }
     rows.push(['Role', 'Boosts pit dewatering & water pipe transfers']);
   } else if (hit.type === 'drillhole') {
     title = `Drillhole DH${it.id}`;
@@ -6630,9 +6656,18 @@ function renderWaterBalanceDiagram(wn) {
 
   const pondStorage = pondNodes.reduce((a, n) => a + Number(n.storage_m3 || 0), 0);
   const pondCap = pondNodes.reduce((a, n) => a + Number(n.capacity_m3 || 0), 0);
+  const pondOverflow = pondNodes.reduce((a, n) => a + Number(n.overflow_m3 || 0), 0);
+  const pondOvRate = pondNodes.reduce((a, n) => a + Number(n.last_overflow_m3_day || 0), 0);
   const pondPct = pondCap > 0 ? Math.min(100, (pondStorage / pondCap) * 100) : 0;
   const pondStatus = pondNodes.some((n) => n.status === 'crit') ? 'crit' : (pondNodes.some((n) => n.status === 'warn') ? 'warn' : 'ok');
   const firstPond = pondNodes[0];
+  const pondSubTxt = !pondNodes.length
+    ? 'No ponds built'
+    : (pondOvRate > 0.5
+      ? `OVERFLOW +${fmt(pondOvRate, 0)} m³/d`
+      : (pondOverflow > 1
+        ? `Cap ${fmt(pondCap)} · Ov ${fmt(pondOverflow, 0)} m³`
+        : `Cap ${fmt(pondCap)} m³ (${pondPct.toFixed(0)}%)`));
 
   const rateLbl = (id) => {
     const l = linkById[id];
@@ -6706,7 +6741,7 @@ function renderWaterBalanceDiagram(wn) {
 
       <!-- Core Storage & Process Nodes (click any node to inspect in 3D!) -->
       ${drawStorageBox(14, 100, 146, 82, pitNode ? pitNode.label : 'Pit Sump', pitNode ? `${fmt(pitNode.storage_m3)} m³` : 'No pit', pitNode ? `Depth ${pitNode.depth_m.toFixed(2)} m · Dewat ${pitNode.setpoint_status.toUpperCase()}` : 'Build pit', pitNode ? pitNode.fill_pct : 0, pitNode ? pitNode.status : 'ok', pitNode ? pitNode.id : '')}
-      ${drawStorageBox(212, 100, 146, 82, `Water Ponds (${pondNodes.length})`, `${fmt(pondStorage)} m³`, pondNodes.length ? `Cap ${fmt(pondCap)} m³ (${pondPct.toFixed(0)}%)` : 'No ponds built', pondPct, pondStatus, firstPond ? firstPond.id : '')}
+      ${drawStorageBox(212, 100, 146, 82, `Water Ponds (${pondNodes.length})`, `${fmt(pondStorage)} m³`, pondSubTxt, pondPct, pondStatus, firstPond ? firstPond.id : '')}
       ${drawStorageBox(410, 100, 146, 82, tsfNode ? tsfNode.label : 'TSF Pond', tsfNode ? `${fmt(tsfNode.storage_m3)} m³` : 'No TSF', tsfNode ? `Freeboard ${tsfNode.freeboard_m.toFixed(2)} m` : 'Build TSF', tsfNode ? tsfNode.fill_pct : 0, tsfNode ? tsfNode.status : 'ok', tsfNode ? tsfNode.id : '')}
       ${drawStorageBox(608, 100, 138, 82, plantNode ? `Plant ${plantNode.target_id}` : 'Processing Plant', plantNode ? plantNode.setpoint_status.replace(/_/g, ' ') : 'none', `Slurry ${rateLbl('slurry')}`, plantNode && plantNode.status === 'ok' ? 100 : 35, plantNode ? plantNode.status : 'ok', plantNode ? plantNode.id : '')}
 
