@@ -1420,7 +1420,8 @@ class MineSim:
         pit_id = self.active_pit_id or (min(self.mine_layout.pits) if self.mine_layout.pits else None)
         if pit_for_geo is not None:
             p_area = max(100.0, float(pit_for_geo.rect[2] * pit_for_geo.rect[3]))
-            p_depth = wb["pit_water_m3"] / p_area
+            p_water = self._pit_water_share_m3(pit_for_geo)
+            p_depth = p_water / p_area
             flood_lim = self._feedback_cfg("pit_flood_depth_m", 1.0)
             p_cap = flood_lim * p_area
             p_status = "crit" if p_depth >= flood_lim else ("warn" if p_depth >= flood_lim * 0.5 else "ok")
@@ -1429,7 +1430,7 @@ class MineSim:
                 "kind": "pit",
                 "target_id": pit_id,
                 "label": f"Pit {pit_id} Sump",
-                "storage_m3": round(wb["pit_water_m3"], 1),
+                "storage_m3": round(p_water, 1),
                 "capacity_m3": round(p_cap, 1),
                 "fill_pct": round(min(100.0, (p_depth / max(flood_lim, EPS)) * 100.0), 1),
                 "depth_m": round(p_depth, 2),
@@ -2047,14 +2048,18 @@ class MineSim:
             "explosives_kg": 0.0,
         }
 
-    def start_topsoil_stripping(self, pit_id: int, topsoil_id: int | None = None) -> dict:
-        """Start progressive 3-stage SimPy topsoil stripping:
-        Bulldozers (systematic line-by-line lanes) -> Windrow Pile -> Wheel Loader V-cycle ->
-        Haul Trucks -> Strategic row layering inside Topsoil Pile."""
-        if self.topsoil_ops and self.topsoil_ops.get("active"):
-            raise ValueError("Topsoil stripping is already running — watch the dozers, loader, and trucks work or use Speed/Skip.")
-        pit, chosen_id, chosen_route = self._resolve_topsoil_route(pit_id, topsoil_id)
-        lane_info = pit.init_topsoil_lanes(chosen_route.start, self.topsoil_depth_m, lane_width_m=6.0)
+    def _build_topsoil_ops(
+        self,
+        pit_id: int,
+        chosen_id: int,
+        chosen_route: Route,
+        lane_info: dict,
+        *,
+        windrow_m3: float = 0.0,
+        windrow_t: float = 0.0,
+        dozers_done: bool = False,
+        started_t: float | None = None,
+    ) -> dict:
         target_m3 = float(lane_info["target_m3"])
         target_t = target_m3 * self.topsoil_density
         windrow_xy = lane_info["windrow_xy"]
@@ -2085,6 +2090,7 @@ class MineSim:
         dozers = [
             TopsoilDozer(
                 id=i + 1,
+                state="done" if dozers_done else "idle",
                 p0=windrow_xy,
                 p1=windrow_xy,
                 t0=float(self.env.now),
@@ -2107,11 +2113,11 @@ class MineSim:
             "loader_home": loader_home,
             "loader_scoop_xy": loader_scoop_xy,
             "loader_dump_xy": loader_dump_xy,
-            "windrow_m3": 0.0,
-            "windrow_t": 0.0,
+            "windrow_m3": float(windrow_m3),
+            "windrow_t": float(windrow_t),
             "windrow_event": self.env.event(),
             "dozers": dozers,
-            "dozers_done": False,
+            "dozers_done": bool(dozers_done),
             "loader_res": simpy.Resource(self.env, capacity=1),
             "loader_state": "idle",  # idle | approach_pile | scoop | carry_to_truck | dump_truck | return_pile | done
             "loader_p0": loader_home,
@@ -2125,25 +2131,91 @@ class MineSim:
             "trucks": trucks,
             "target_m3": target_m3,
             "target_t": target_t,
-            "started_t": float(self.env.now),
+            "started_t": float(self.env.now if started_t is None else started_t),
         }
         self.topsoil_ops = ops
-        for dz in dozers:
-            self.env.process(self._topsoil_dozer_cycle(dz, ops))
+        if not dozers_done:
+            for dz in dozers:
+                self.env.process(self._topsoil_dozer_cycle(dz, ops))
         for tr in trucks:
             self.env.process(self._topsoil_truck_cycle(tr, ops))
+        return ops
+
+    def start_topsoil_stripping(self, pit_id: int, topsoil_id: int | None = None) -> dict:
+        """Start progressive 3-stage SimPy topsoil stripping:
+        Bulldozers (systematic line-by-line lanes) -> Windrow Pile -> Wheel Loader V-cycle ->
+        Haul Trucks -> Strategic row layering inside Topsoil Pile."""
+        if self.topsoil_ops and self.topsoil_ops.get("active"):
+            raise ValueError("Topsoil stripping is already running — watch the dozers, loader, and trucks work or use Speed/Skip.")
+        pit, chosen_id, chosen_route = self._resolve_topsoil_route(pit_id, topsoil_id)
+        lane_info = pit.init_topsoil_lanes(chosen_route.start, self.topsoil_depth_m, lane_width_m=6.0)
+        ops = self._build_topsoil_ops(pit_id, chosen_id, chosen_route, lane_info)
         return {
             "pit_id": pit_id,
             "topsoil_id": chosen_id,
-            "target_bank_m3": round(target_m3, 1),
-            "target_tonnes": round(target_t, 1),
+            "target_bank_m3": round(float(ops["target_m3"]), 1),
+            "target_tonnes": round(float(ops["target_t"]), 1),
             "road_m": round(chosen_route.length, 1),
-            "dozers": n_dozers,
-            "trucks": n_trucks,
-            "lanes": len(lane_info["lanes"]),
+            "dozers": len(ops["dozers"]),
+            "trucks": len(ops["trucks"]),
+            "lanes": len(ops["lanes"]),
             "explosives_kg": 0.0,
             "simulated": True,
         }
+
+    def resume_topsoil_stripping(
+        self,
+        pit_id: int,
+        topsoil_id: int,
+        *,
+        windrow_m3: float = 0.0,
+        windrow_t: float = 0.0,
+        lanes_cleared_to: list[float] | None = None,
+        lanes_done: list[bool] | None = None,
+        started_t: float | None = None,
+    ) -> dict | None:
+        """Restore an active progressive topsoil stripping operation losslessly after save/load."""
+        if pit_id not in self.mine_layout.pits or topsoil_id not in self.mine_layout.dumps:
+            return None
+        pit = self.mine_layout.pits[pit_id]
+        chosen_route = self.mine_layout.route_between(pit_id, topsoil_id)
+        if chosen_route is None:
+            # Fallback: deposit any in-transit topsoil directly so zero mass is ever lost
+            if windrow_t > EPS:
+                self.mine_layout.dumps[topsoil_id].place(
+                    float(windrow_m3) * self.topsoil_swell, tonnes=float(windrow_t)
+                )
+            return None
+        lane_info = pit.init_topsoil_lanes(
+            chosen_route.start,
+            self.topsoil_depth_m,
+            lane_width_m=6.0,
+            preserve_done=True,
+            allow_completed=True,
+        )
+        lanes = lane_info["lanes"]
+        for idx_l, ln in enumerate(lanes):
+            if lanes_cleared_to is not None and idx_l < len(lanes_cleared_to):
+                ln["cleared_to"] = float(lanes_cleared_to[idx_l])
+            if pit.topsoil_stripped:
+                ln["done"] = True
+            elif lanes_done is not None and idx_l < len(lanes_done):
+                ln["done"] = bool(lanes_done[idx_l])
+            elif all(int(c) in pit.topsoil_cell_done for c in ln["cells"]):
+                ln["done"] = True
+        dozers_done = bool(pit.topsoil_stripped or all(ln["done"] for ln in lanes))
+        if dozers_done and float(windrow_t) <= EPS:
+            return None
+        return self._build_topsoil_ops(
+            pit_id,
+            topsoil_id,
+            chosen_route,
+            lane_info,
+            windrow_m3=float(windrow_m3),
+            windrow_t=float(windrow_t),
+            dozers_done=dozers_done,
+            started_t=started_t,
+        )
 
     def _wake_topsoil_loader(self, ops: dict) -> None:
         ev = ops.get("windrow_event")
@@ -3145,11 +3217,25 @@ class MineSim:
                 return "waiting_dump_full"
         return None
 
+    def _pit_water_share_m3(self, pit: Pit | None) -> float:
+        """Apportion site pit sump storage across all open pits by footprint area (exact identity on 1-pit mines)."""
+        if pit is None:
+            return 0.0
+        total_w = float(getattr(self.water, "pit_water_m3", 0.0))
+        if total_w <= EPS:
+            return 0.0
+        all_pits = list(self.mine_layout.pits.values())
+        if len(all_pits) <= 1:
+            return total_w
+        p_area = max(1.0, float(pit.rect[2] * pit.rect[3]))
+        tot_area = sum(max(1.0, float(p.rect[2] * p.rect[3])) for p in all_pits)
+        return total_w * (p_area / max(tot_area, 1.0))
+
     def _pit_water_depth_m(self, pit: Pit | None) -> float:
         if pit is None:
             return 0.0
         area = max(100.0, float(pit.rect[2] * pit.rect[3]))
-        return float(getattr(self.water, "pit_water_m3", 0.0)) / area
+        return self._pit_water_share_m3(pit) / area
 
     def _update_pit_flood_state(self, pit: Pit | None) -> bool:
         if pit is None:
@@ -3178,7 +3264,7 @@ class MineSim:
             oxide_depth_m=self.block_model.oxide_depth_m,
             transition_depth_m=self.block_model.transition_depth_m,
             dewatering_on=self.dewatering_on,
-            pit_water_m3=getattr(self.water, "pit_water_m3", 0.0),
+            pit_water_m3=self._pit_water_share_m3(pit),
             pit_area_m2=float(pit.rect[2] * pit.rect[3]),
             min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
             critical_fos=float(pd.get("critical_fos", 1.10)),
@@ -3190,22 +3276,8 @@ class MineSim:
             return None
         pd = self.cfg.get("pit_design", {})
         crit = float(pd.get("critical_fos", 1.10))
-        gt = evaluate_pit_stability(
-            depth_m=pit.depth,
-            bench_height_m=pit.bench_height,
-            batter_angle_deg=pit.batter_angle_deg,
-            berm_width_m=pit.berm_width_m,
-            density_t_m3=self.density,
-            overburden_depth_m=self.block_model.overburden_depth_m,
-            oxide_depth_m=self.block_model.oxide_depth_m,
-            transition_depth_m=self.block_model.transition_depth_m,
-            dewatering_on=self.dewatering_on,
-            pit_water_m3=getattr(self.water, "pit_water_m3", 0.0),
-            pit_area_m2=float(pit.rect[2] * pit.rect[3]),
-            min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
-            critical_fos=crit,
-        )
-        if gt["wall_fos"] < crit - EPS:
+        gt = self.pit_geotech(pit)
+        if gt is not None and gt["wall_fos"] < crit - EPS:
             return gt
         return None
 
@@ -4219,11 +4291,11 @@ class MineSim:
             "overflow_to_pit_m3": round(wb["overflow_to_pit_m3"], 1),
             "pit_water_m3": round(wb["pit_water_m3"], 1),
             "pit_water_depth_m": round(
-                wb["pit_water_m3"] / max(100.0, float(pit_for_geo.rect[2] * pit_for_geo.rect[3])), 2
+                self._pit_water_depth_m(pit_for_geo), 2
             ) if pit_for_geo is not None else 0.0,
             "pit_water_elevation_m": round(
                 pit_for_geo.floor_elevation()
-                + wb["pit_water_m3"] / max(100.0, float(pit_for_geo.rect[2] * pit_for_geo.rect[3])),
+                + self._pit_water_depth_m(pit_for_geo),
                 2,
             ) if pit_for_geo is not None else None,
             "river_discharge_m3": round(wb["river_discharge_m3"], 1),

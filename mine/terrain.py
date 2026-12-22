@@ -675,6 +675,10 @@ class Pit:
         pushback cells are appended to every bench top-down as unblasted in-situ rock so
         excavators progressively strip and mine the pushback with exact 0.0 m3 volume closure.
         """
+        if self.topsoil_in_progress:
+            raise ValueError(
+                "Wait for active topsoil stripping to finish (or complete it) before staging a lateral pushback."
+            )
         new_rect, strip_rect = self.compute_lateral_rect(self.rect, direction, expand_m)
         nx0, ny0, nw, nl = new_rect
         new_all = self.terrain.cells_in_rect(nx0, ny0, nw, nl)
@@ -798,14 +802,21 @@ class Pit:
         start_xy: tuple[float, float],
         thickness_m: float = 0.5,
         lane_width_m: float = 6.0,
+        *,
+        preserve_done: bool = False,
+        allow_completed: bool = False,
     ) -> dict:
         """Divide the pit into systematic parallel bulldozer push lanes running across the full pit
         from the far end toward the topsoil collection edge nearest start_xy."""
-        if self.topsoil_stripped:
+        if self.topsoil_stripped and not allow_completed:
             raise ValueError("Topsoil has already been stripped from this pit")
-        if self.removed_bank_m3 > EPS or self.blasted_bank_m3 > EPS:
+        if (self.removed_bank_m3 > EPS or self.blasted_bank_m3 > EPS) and not allow_completed:
             raise ValueError("Cannot strip topsoil after rock blasting or excavation has begun")
-        h = min(float(thickness_m), self.bench_thickness(0) * 0.5)
+        h = (
+            self.topsoil_thickness_m
+            if (preserve_done and self.topsoil_thickness_m > EPS)
+            else min(float(thickness_m), self.bench_thickness(0) * 0.5)
+        )
         if h <= EPS:
             return {"target_m3": 0.0, "lanes": [], "windrow_xy": start_xy, "push_dir": (-1.0, 0.0), "side": "west"}
 
@@ -907,9 +918,10 @@ class Pit:
         self.topsoil_lanes = lanes
         self.topsoil_order = np.concatenate([ln["cells"] for ln in lanes]) if lanes else self.cells.copy()
         self.topsoil_ptr = 0
-        self.topsoil_cell_done = set()
+        if not preserve_done:
+            self.topsoil_cell_done = set()
         self.topsoil_thickness_m = h
-        self.topsoil_in_progress = True
+        self.topsoil_in_progress = not self.topsoil_stripped
         target_m3 = float(self.cells.size * self.terrain.cell_area * h)
         return {
             "target_m3": target_m3,

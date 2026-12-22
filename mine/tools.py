@@ -3192,7 +3192,7 @@ def preview_modification(
                 oxide_depth_m=world.sim.block_model.oxide_depth_m,
                 transition_depth_m=world.sim.block_model.transition_depth_m,
                 dewatering_on=world.sim.dewatering_on,
-                pit_water_m3=getattr(world.sim.water, "pit_water_m3", 0.0),
+                pit_water_m3=world.sim._pit_water_share_m3(pit),
                 pit_area_m2=float(pit.rect[2] * pit.rect[3]),
                 min_safe_fos=float(pd_cfg.get("min_safe_fos", 1.30)),
                 critical_fos=float(pd_cfg.get("critical_fos", 1.10)),

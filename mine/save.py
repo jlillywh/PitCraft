@@ -54,6 +54,16 @@ def _unpack_bool(b64: str, length: int) -> np.ndarray:
     return bits.astype(bool)
 
 
+def _pack_i32(arr: np.ndarray) -> str:
+    raw = np.ascontiguousarray(arr, dtype="<i4").tobytes()
+    return base64.b64encode(zlib.compress(raw, level=6)).decode("ascii")
+
+
+def _unpack_i32(b64: str) -> np.ndarray:
+    raw = zlib.decompress(base64.b64decode(b64))
+    return np.frombuffer(raw, dtype="<i4").astype(np.int64, copy=True)
+
+
 def sanitize_name(name: str) -> str:
     """Turn a user-provided project name into a safe filename stem."""
     stem = re.sub(r"[^A-Za-z0-9_-]+", "_", str(name or "").strip()).strip("_-")
@@ -76,6 +86,12 @@ def _serialize_world(world: World, name: str) -> dict:
                 nz = np.flatnonzero(arr > EPS)
                 b_blasted.append([[int(k), float(arr[k])] for k in nz])
             b_done = [_pack_bool(arr) for arr in pit.bench_dug_done]
+            ts_done_set = getattr(pit, "topsoil_cell_done", None)
+            ts_done_b64 = (
+                _pack_bool(np.isin(pit.cells, np.fromiter(ts_done_set, dtype=np.int64)))
+                if ts_done_set
+                else None
+            )
             pits_data.append(
                 {
                     "id": pid,
@@ -92,14 +108,14 @@ def _serialize_world(world: World, name: str) -> dict:
                     "blasted_bank_m3": float(pit.blasted_bank_m3),
                     "topsoil_stripped": bool(pit.topsoil_stripped),
                     "topsoil_stripped_m3": float(pit.topsoil_stripped_m3),
+                    "topsoil_in_progress": bool(getattr(pit, "topsoil_in_progress", False)),
+                    "topsoil_thickness_m": float(getattr(pit, "topsoil_thickness_m", 0.0)),
+                    "topsoil_cell_done_b64": ts_done_b64,
                     "free_dig_bank_m3": float(pit.free_dig_bank_m3),
                     "overburden_free_dig_done": bool(pit.overburden_free_dig_done),
                     "pushback_count": int(getattr(pit, "pushback_count", 0)),
                     "pushback_rects": list(getattr(pit, "pushback_rects", [])),
-                    "bench_orders": (
-                        [arr.tolist() for arr in pit.bench_orders]
-                        if getattr(pit, "pushback_count", 0) > 0 else None
-                    ),
+                    "bench_orders_b64": [_pack_i32(arr) for arr in pit.bench_orders],
                     "bench_blasted": b_blasted,
                     "bench_dug_done": b_done,
                     "bench_remaining_cells": [int(c) for c in pit.bench_remaining_cells],
@@ -107,34 +123,42 @@ def _serialize_world(world: World, name: str) -> dict:
                 }
             )
 
-        dumps_data = [
-            {
-                "id": did,
-                "kind": d.kind,
-                "waste_class": d.waste_class,
-                "rect": list(d.rect),
-                "lift_height": d.lift_height,
-                "repose_deg": float(d.repose_deg),
-                "tip_point": list(layout.tip_points[did]) if did in layout.tip_points else None,
-                "lift": d.lift,
-                "ptr": d.ptr,
-                "placed_loose_m3": float(d.placed_loose_m3),
-                "placed_tonnes": float(d.placed_tonnes),
-                "placed_gold_g": float(d.placed_gold_g),
-                "placed_cu_t": float(d.placed_cu_t),
-                "placed_fe_t": float(d.placed_fe_t),
-                "placed_paf_t": float(d.placed_paf_t),
-                "max_lifts": int(d.max_lifts),
-                "extension_count": int(getattr(d, "extension_count", 0)),
-                "extension_rects": list(getattr(d, "extension_rects", [])),
-                "rehab_frac": float(getattr(d, "rehab_frac", 0.0)),
-                "rehab_area_m2": float(getattr(d, "rehab_area_m2", 0.0)),
-                "rehab_topsoil_t": float(getattr(d, "rehab_topsoil_t", 0.0)),
-                "order": d.order.tolist() if getattr(d, "extension_count", 0) > 0 else None,
-                "placed_domains": {k: float(v) for k, v in d.placed_domains.items()},
-            }
-            for did, d in sorted(layout.dumps.items())
-        ]
+        dumps_data = []
+        for did, d in sorted(layout.dumps.items()):
+            max_h_scale = 1.0
+            if d.repose_deg < 89.5 and d._design_max_height.size > 0:
+                base_peak = float(np.max(d._design_max_height))
+                cur_peak = float(np.max(d.max_height))
+                if base_peak > EPS and cur_peak > base_peak * (1.0 + 1e-6):
+                    max_h_scale = cur_peak / base_peak
+            dumps_data.append(
+                {
+                    "id": did,
+                    "kind": d.kind,
+                    "waste_class": d.waste_class,
+                    "rect": list(d.rect),
+                    "lift_height": d.lift_height,
+                    "repose_deg": float(d.repose_deg),
+                    "tip_point": list(layout.tip_points[did]) if did in layout.tip_points else None,
+                    "lift": d.lift,
+                    "ptr": d.ptr,
+                    "placed_loose_m3": float(d.placed_loose_m3),
+                    "placed_tonnes": float(d.placed_tonnes),
+                    "placed_gold_g": float(d.placed_gold_g),
+                    "placed_cu_t": float(d.placed_cu_t),
+                    "placed_fe_t": float(d.placed_fe_t),
+                    "placed_paf_t": float(d.placed_paf_t),
+                    "max_lifts": int(d.max_lifts),
+                    "extension_count": int(getattr(d, "extension_count", 0)),
+                    "extension_rects": list(getattr(d, "extension_rects", [])),
+                    "rehab_frac": float(getattr(d, "rehab_frac", 0.0)),
+                    "rehab_area_m2": float(getattr(d, "rehab_area_m2", 0.0)),
+                    "rehab_topsoil_t": float(getattr(d, "rehab_topsoil_t", 0.0)),
+                    "order_b64": _pack_i32(d.order),
+                    "max_height_scale": float(max_h_scale),
+                    "placed_domains": {k: float(v) for k, v in d.placed_domains.items()},
+                }
+            )
 
         plants_data = [
             {
@@ -174,6 +198,7 @@ def _serialize_world(world: World, name: str) -> dict:
                 "beach_volume_m3": float(tsf.beach_volume_m3),
                 "pond_volume_m3": float(tsf.pond_volume_m3),
                 "target_freeboard_m": tsf.target_freeboard_m,
+                "setpoint_status": str(getattr(tsf, "setpoint_status", "none")),
                 "raises_count": int(tsf.raises_count),
                 "base_dam_height_m": float(tsf.base_dam_height_m),
                 "raise_target_height_m": tsf.raise_target_height_m,
@@ -214,6 +239,30 @@ def _serialize_world(world: World, name: str) -> dict:
         ]
 
         wb = sim.water
+        topsoil_ops_data = None
+        if sim.topsoil_ops and sim.topsoil_ops.get("active"):
+            ops = sim.topsoil_ops
+            in_transit_m3 = (
+                float(ops.get("windrow_m3", 0.0))
+                + float(ops.get("loader_bucket_m3", 0.0))
+                + sum(float(d.blade_m3) for d in ops.get("dozers", []))
+                + sum(float(tr.bank_m3) for tr in ops.get("trucks", []))
+            )
+            in_transit_t = (
+                float(ops.get("windrow_t", 0.0))
+                + float(ops.get("loader_bucket_t", 0.0))
+                + sum(float(d.blade_t) for d in ops.get("dozers", []))
+                + sum(float(tr.payload_t) for tr in ops.get("trucks", []))
+            )
+            topsoil_ops_data = {
+                "pit_id": int(ops["pit_id"]),
+                "topsoil_id": int(ops["topsoil_id"]),
+                "windrow_m3": float(in_transit_m3),
+                "windrow_t": float(in_transit_t),
+                "lanes_cleared_to": [float(ln["cleared_to"]) for ln in ops.get("lanes", [])],
+                "lanes_done": [bool(ln["done"]) for ln in ops.get("lanes", [])],
+                "started_t": float(ops.get("started_t", sim.env.now)),
+            }
         return {
             "version": SAVE_VERSION,
             "name": name,
@@ -255,6 +304,7 @@ def _serialize_world(world: World, name: str) -> dict:
                         "base_elevation_m": float(wp.base_elevation_m),
                         "volume_m3": float(wp.volume_m3),
                         "target_depth_m": wp.target_depth_m,
+                        "setpoint_status": str(getattr(wp, "setpoint_status", "none")),
                     }
                     for wpid, wp in sorted(layout.water_ponds.items())
                 ],
@@ -346,6 +396,9 @@ def _serialize_world(world: World, name: str) -> dict:
                 "topsoil_rehab_t": float(sim.topsoil_rehab_t),
                 "rehab_cost_usd": float(sim.rehab_cost_usd),
                 "availability_factor": float(sim.availability_factor),
+                "pit_flooded": bool(getattr(sim, "_pit_flooded", False)),
+                "pad_halted": {str(k): bool(v) for k, v in getattr(sim, "_pad_halted", {}).items()},
+                "topsoil_ops": topsoil_ops_data,
                 "blueprint": sim.blueprint.to_save_dict(),
                 "events": sim.events.to_dict(),
                 "event_revenue_delta_usd": float(sim.event_revenue_delta_usd),
@@ -441,16 +494,31 @@ def _restore_world(world: World, data: dict) -> None:
             pit.blasted_bank_m3 = float(pd["blasted_bank_m3"])
             pit.topsoil_stripped = bool(pd.get("topsoil_stripped", False))
             pit.topsoil_stripped_m3 = float(pd.get("topsoil_stripped_m3", 0.0))
+            pit.topsoil_in_progress = bool(pd.get("topsoil_in_progress", False))
+            pit.topsoil_thickness_m = float(pd.get("topsoil_thickness_m", 0.0))
+            if pd.get("topsoil_cell_done_b64"):
+                ts_mask = _unpack_bool(pd["topsoil_cell_done_b64"], pit.cells.size)
+                pit.topsoil_cell_done = {int(c) for c in pit.cells[ts_mask]}
+            elif pit.topsoil_stripped:
+                pit.topsoil_cell_done = {int(c) for c in pit.cells}
             pit.free_dig_bank_m3 = float(pd.get("free_dig_bank_m3", 0.0))
             pit.overburden_free_dig_done = bool(pd.get("overburden_free_dig_done", False))
             pit.pushback_count = int(pd.get("pushback_count", 0))
             pit.pushback_rects = [list(r) for r in pd.get("pushback_rects", [])]
-            if pd.get("bench_orders"):
-                pit.bench_orders = [np.array(arr, dtype=np.int64) for arr in pd["bench_orders"]]
+            restored_orders = None
+            if pd.get("bench_orders_b64"):
+                restored_orders = [_unpack_i32(b64) for b64 in pd["bench_orders_b64"]]
+            elif pd.get("bench_orders"):
+                restored_orders = [np.array(arr, dtype=np.int64) for arr in pd["bench_orders"]]
+            if restored_orders is not None:
+                pit.bench_orders = restored_orders
                 pit.bench_surfaces = [orig_flat[b_order].copy() for b_order in pit.bench_orders]
                 pit.bench_blasted = [np.zeros(b_order.size, dtype=np.float64) for b_order in pit.bench_orders]
                 pit.bench_dug_done = [np.zeros(b_order.size, dtype=bool) for b_order in pit.bench_orders]
                 pit.n_benches = len(pit.bench_orders)
+                if pit.bench_orders:
+                    pit.order = pit.bench_orders[0].copy()
+                    pit.surface = pit.bench_surfaces[0].copy()
             for k, sparse in enumerate(pd["bench_blasted"]):
                 pit.bench_blasted[k][:] = 0.0
                 for slot, vol in sparse:
@@ -489,11 +557,19 @@ def _restore_world(world: World, data: dict) -> None:
             dump.rehab_frac = float(dd.get("rehab_frac", 0.0))
             dump.rehab_area_m2 = float(dd.get("rehab_area_m2", 0.0))
             dump.rehab_topsoil_t = float(dd.get("rehab_topsoil_t", 0.0))
-            if dd.get("order"):
+            if dd.get("order_b64"):
+                dump.order = _unpack_i32(dd["order_b64"])
+                dump.base = orig_flat[dump.order].copy()
+                dump.max_height = dump._compute_max_heights(dump.order)
+                dump._design_max_height = dump.max_height.copy()
+            elif dd.get("order"):
                 dump.order = np.array(dd["order"], dtype=np.int64)
                 dump.base = orig_flat[dump.order].copy()
                 dump.max_height = dump._compute_max_heights(dump.order)
                 dump._design_max_height = dump.max_height.copy()
+            max_h_scale = float(dd.get("max_height_scale", 1.0))
+            if dump.repose_deg < 89.5 and max_h_scale > 1.0 + 1e-6:
+                dump.max_height = dump.max_height * max_h_scale
             if "placed_domains" in dd:
                 dump.placed_domains = {k: float(v) for k, v in dd["placed_domains"].items()}
             layout.add_dump(dump, tip_point=tp, dump_id=int(dd["id"]))
@@ -535,6 +611,7 @@ def _restore_world(world: World, data: dict) -> None:
             tsf.beach_volume_m3 = float(td_tsf["beach_volume_m3"])
             tsf.pond_volume_m3 = float(td_tsf["pond_volume_m3"])
             tsf.target_freeboard_m = td_tsf.get("target_freeboard_m")
+            tsf.setpoint_status = str(td_tsf.get("setpoint_status", "none"))
             tsf.raises_count = int(td_tsf.get("raises_count", 0))
             if "base_dam_height_m" in td_tsf:
                 tsf.base_dam_height_m = float(td_tsf["base_dam_height_m"])
@@ -556,6 +633,7 @@ def _restore_world(world: World, data: dict) -> None:
             wp.base_elevation_m = float(wpd["base_elevation_m"])
             wp.volume_m3 = float(wpd["volume_m3"])
             wp.target_depth_m = wpd.get("target_depth_m")
+            wp.setpoint_status = str(wpd.get("setpoint_status", "none"))
             layout.add_water_pond(wp, pond_id=int(wpd["id"]))
         for cvd in ld.get("conveyors", []):
             layout.add_conveyor(
@@ -698,6 +776,9 @@ def _restore_world(world: World, data: dict) -> None:
         sim.topsoil_rehab_t = float(sd.get("topsoil_rehab_t", 0.0))
         sim.rehab_cost_usd = float(sd.get("rehab_cost_usd", 0.0))
         sim.availability_factor = float(sd.get("availability_factor", 1.0))
+        sim._pit_flooded = bool(sd.get("pit_flooded", False))
+        if isinstance(sd.get("pad_halted"), dict):
+            sim._pad_halted = {int(k): bool(v) for k, v in sd["pad_halted"].items()}
         sim.blueprint = BlueprintPlan.from_save_dict(sd.get("blueprint"), cfg=world.cfg)
         sim.events = EventEngine.from_dict(
             sd.get("events"),
@@ -753,6 +834,17 @@ def _restore_world(world: World, data: dict) -> None:
             sim.ensure_plant_process()
         if layout.tsfs or layout.pits or layout.water_ponds or layout.dumps:
             sim.ensure_water_process()
+        if isinstance(sd.get("topsoil_ops"), dict):
+            topd = sd["topsoil_ops"]
+            sim.resume_topsoil_stripping(
+                int(topd["pit_id"]),
+                int(topd["topsoil_id"]),
+                windrow_m3=float(topd.get("windrow_m3", 0.0)),
+                windrow_t=float(topd.get("windrow_t", 0.0)),
+                lanes_cleared_to=topd.get("lanes_cleared_to"),
+                lanes_done=topd.get("lanes_done"),
+                started_t=topd.get("started_t"),
+            )
 
         terrain.pop_dirty()
         terrain.pop_blasted_dirty()
