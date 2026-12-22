@@ -4363,19 +4363,83 @@ def engineering_tutor(world: World, topic: str = "bottlenecks") -> dict:
                 )
             lines.append("Iterative Expansion Plan (Simulated Work — Zero Instant Teleports):")
             lines.extend(f"- {r}" for r in (recs or ["Build a Pit, Waste Dump, Ore Stockpile, Plant & TSF first, then click any built facility to modify it mid-run."]))
-        elif t in ("water", "dewatering", "balance"):
+        elif t in ("water", "dewatering", "balance", "overflow", "pond", "storm", "tsf"):
+            wb = world.sim.water_balance()
+            eff_r, eff_e, storm_r = world.sim.effective_climate_rates()
+            discharge = float(wb.get("river_discharge_m3", 0.0))
+            rain_in = float(wb.get("rainfall_m3", 0.0))
+            runoff_in = float(wb.get("runoff_in_m3", 0.0))
+            gw_in = float(wb.get("groundwater_m3", 0.0))
+            evap_out = float(wb.get("evaporation_m3", 0.0))
+            reclaim_m3 = float(wb.get("reclaim_m3", 0.0))
+            full_ponds = [
+                (wpid, wp) for wpid, wp in sorted(layout.water_ponds.items())
+                if wp.fill_pct >= 85.0
+            ]
+            has_diversion = any(str(ch.get("kind", "")) == "diversion" for ch in layout.channels.values())
+
+            if discharge > 0.1 or full_ponds:
+                if full_ponds:
+                    p_str = ", ".join(
+                        f"{wp.label} {wpid} ({wp.fill_pct:.0f}% full, {wp.volume_m3:,.0f}/{wp.usable_capacity_m3:,.0f} m³, FB {wp.freeboard_m:.2f} m)"
+                        for wpid, wp in full_ponds
+                    )
+                    lines.append(f"Pond Overflow / High-Level Diagnosis: {p_str}.")
+                else:
+                    lines.append(
+                        f"Site Overflow / Discharge Diagnosis: {discharge:,.0f} m³ exceeded site pond/TSF storage."
+                    )
+                storm_note = f" (active storm +{storm_r:.0f} mm/d)" if storm_r > 0.1 else ""
+                lines.append(
+                    f"Why it happened: Rainfall ({rain_in:,.0f} m³) + contact runoff ({runoff_in:,.0f} m³) + "
+                    f"pit groundwater ({gw_in:,.0f} m³) outpaced evaporation ({evap_out:,.0f} m³) and pond storage "
+                    f"under {world.sim.climate_profile} climate ({eff_r:.1f} mm/d rain vs {eff_e:.1f} mm/d evap{storm_note})."
+                )
+                fix_bits = [
+                    "add an Evaporation Pond (1.2x enhanced evap) connected by a Water Pipe + Pump",
+                ]
+                if not has_diversion:
+                    fix_bits.append("draw a Diversion Channel uphill of disturbed pads (cuts contact runoff by 50%)")
+                fix_bits.append("or click the pond to lower its target water-depth setpoint")
+                lines.append("Engineering Fix: " + "; ".join(fix_bits) + ".")
+            else:
+                lines.append(
+                    f"Zero-Discharge Water Balance ({'ON' if s['zero_discharge'] else 'OFF'}, {world.sim.climate_profile}): "
+                    f"Pit sump {s['pit_water_m3']:,.0f} m³ ({s['pit_water_depth_m']:.2f} m), "
+                    f"Water Ponds {s['water_ponds_m3']:,.0f} m³, TSF pond {s['tsf_pond_m3']:,.0f} m³ "
+                    f"(freeboard {s['tsf_freeboard_m'] if s['tsf_freeboard_m'] is not None else 'n/a'} m)."
+                )
+
+            if float(s.get("pit_water_depth_m", 0.0)) >= 0.5:
+                lines.append(
+                    f"Pit Sump Watch: Sump depth is {s['pit_water_depth_m']:.2f} m (excavators flood-halt at 1.00 m); "
+                    f"pit dewatering is {'ON' if s['dewatering_on'] else 'OFF — turn ON dewatering immediately'}."
+                )
+            low_tsfs = [
+                (tid, tsf) for tid, tsf in sorted(layout.tsfs.items())
+                if tsf.freeboard_m < tsf.min_freeboard_m + 1.0
+            ]
+            if low_tsfs:
+                t_str = ", ".join(
+                    f"TSF {tid} (FB {tsf.freeboard_m:.2f} m vs {tsf.min_freeboard_m:.1f} m min)"
+                    for tid, tsf in low_tsfs
+                )
+                lines.append(
+                    f"TSF Freeboard Watch: {t_str} — click TSF to draft a +3 m Dam Raise or pump excess decant water to an Evap Pond."
+                )
             lines.append(
-                f"Zero-Discharge Water Balance ({'ON' if s['zero_discharge'] else 'OFF'}): "
-                f"Pit sump {s['pit_water_m3']:,.0f} m3 ({s['pit_water_depth_m']:.2f} m), "
-                f"Water Ponds {s['water_ponds_m3']:,.0f} m3, TSF pond {s['tsf_pond_m3']:,.0f} m3 "
-                f"(freeboard {s['tsf_freeboard_m'] if s['tsf_freeboard_m'] is not None else 'n/a'} m)."
+                f"Inflows {wb.get('inflows_m3', 0.0):,.0f} m³ | Outflows {wb.get('outflows_m3', 0.0):,.0f} m³ | "
+                f"Reclaim {reclaim_m3:,.0f} m³ | Discharge {discharge:,.0f} m³ | "
+                f"Water balance error: {s['water_balance_error_m3']:.3f} m³."
             )
-            lines.append(
-                f"Reclaim to plant: {s['reclaim_water_m3']:,.0f} m3 | Make-up: {s['makeup_water_m3']:,.0f} m3 | "
-                f"Water balance error: {s['water_balance_error_m3']:.3f} m3. "
-                f"Click any Water Pond or TSF to set an active pumping drawdown setpoint!"
-            )
-            focus_target = "pond" if layout.water_ponds else ("tsf:1" if layout.tsfs else "pit:1")
+            if full_ponds:
+                focus_target = f"pond:{full_ponds[0][0]}"
+            elif float(s.get("pit_water_depth_m", 0.0)) >= 0.5 and layout.pits:
+                focus_target = "pit:1"
+            elif low_tsfs:
+                focus_target = f"tsf:{low_tsfs[0][0]}"
+            else:
+                focus_target = "pond" if layout.water_ponds else ("tsf:1" if layout.tsfs else "pit:1")
         else:  # geotech / safety
             fos = s.get("pit_wall_fos")
             slope = s.get("pit_overall_slope_deg")

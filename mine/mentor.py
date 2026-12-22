@@ -46,6 +46,29 @@ def _rect_ore_tonnes(
     return float(n_ore) * (bxy * bxy * bz * density)
 
 
+def _edge_link_points(
+    rect_a: tuple[float, float, float, float],
+    rect_b: tuple[float, float, float, float],
+) -> list[list[float]]:
+    """Return clean 2-point [start, end] coordinates linking the facing edges of two rects."""
+    ax, ay, aw, al = rect_a
+    bx, by, bw, bl = rect_b
+    acx, acy = ax + aw * 0.5, ay + al * 0.5
+    bcx, bcy = bx + bw * 0.5, by + bl * 0.5
+    dx, dy = bcx - acx, bcy - acy
+
+    def _edge_pt(x0: float, y0: float, w: float, l: float, vx: float, vy: float) -> list[float]:
+        cx, cy = x0 + w * 0.5, y0 + l * 0.5
+        if abs(vx) < 1e-6 and abs(vy) < 1e-6:
+            return [round(cx, 1), round(cy, 1)]
+        tx = (w * 0.5) / abs(vx) if abs(vx) > 1e-6 else float("inf")
+        ty = (l * 0.5) / abs(vy) if abs(vy) > 1e-6 else float("inf")
+        t = min(tx, ty)
+        return [round(cx + vx * t, 1), round(cy + vy * t, 1)]
+
+    return [_edge_pt(ax, ay, aw, al, dx, dy), _edge_pt(bx, by, bw, bl, -dx, -dy)]
+
+
 def _find_free_pond_rect(world, width: float = 55.0, length: float = 48.0) -> tuple[float, float]:
     """Find a clean non-overlapping coordinate for a suggested storm/evaporation pond."""
     t = world.sim.terrain
@@ -267,6 +290,86 @@ def review_mine_blueprint(world) -> dict[str, Any]:
                 "fix_label": "Propose Topsoil Stockpile",
                 "fix_action": {"tool": "propose_topsoil_stockpile", "args": {"x": 50.0, "y": 155.0, "width": 65.0, "length": 55.0, "lift_height": 5.0}},
             })
+
+        # ── Rule 7: Material-Flow Connectivity (Haul Roads, Ore Conveyors, Slurry Pipelines) ──
+        non_topsoil_dumps = [(did, d) for did, d in sorted(layout.dumps.items()) if d.kind != "topsoil"]
+        if layout.pits and non_topsoil_dumps:
+            missing_pairs: list[str] = []
+            for pid in sorted(layout.pits):
+                for did, d in non_topsoil_dumps:
+                    if layout.route_between(pid, did) is None:
+                        lbl = "Ore SP" if d.kind == "ore" else ("PAF Dump" if d.waste_class == "paf" else "Waste Dump")
+                        missing_pairs.append(f"Pit {pid} -> {lbl} {did}")
+            if missing_pairs:
+                preview_pairs = ", ".join(missing_pairs[:3]) + ("..." if len(missing_pairs) > 3 else "")
+                findings.append({
+                    "id": "missing_haul_roads",
+                    "severity": "warn",
+                    "rule": "flow_connectivity",
+                    "title": f"Missing Haul Road connection ({len(missing_pairs)} pair(s) unconnected)",
+                    "fact": f"No haul road connects {preview_pairs}.",
+                    "why": "Haul trucks can only transport rock along connected haul roads — without roads linking your pit to dumps and stockpiles, excavators sit idle after construction!",
+                    "fix_label": "Auto-Route Haul Roads",
+                    "fix_action": {"tool": "propose_auto_roads", "args": {}},
+                })
+
+        ore_stockpiles = [(did, d) for did, d in sorted(layout.dumps.items()) if d.kind == "ore"]
+        if layout.plants and ore_stockpiles:
+            linked_plants = {int(cv.get("plant_id", -1)) for cv in layout.conveyors.values()}
+            for pl_id, pl in sorted(layout.plants.items()):
+                if pl_id not in linked_plants:
+                    # Pick closest ore stockpile for clean one-tap conveyor proposal
+                    pl_cx, pl_cy = pl.rect[0] + pl.rect[2] * 0.5, pl.rect[1] + pl.rect[3] * 0.5
+                    best_sid, best_sp = min(
+                        ore_stockpiles,
+                        key=lambda item: math.hypot(
+                            (item[1].rect[0] + item[1].rect[2] * 0.5) - pl_cx,
+                            (item[1].rect[1] + item[1].rect[3] * 0.5) - pl_cy,
+                        ),
+                    )
+                    pts = _edge_link_points(best_sp.rect, pl.rect)
+                    findings.append({
+                        "id": f"missing_conveyor_{pl_id}",
+                        "severity": "warn",
+                        "rule": "flow_connectivity",
+                        "title": f"Plant {pl_id} has no Ore Conveyor from Ore Stockpile {best_sid}",
+                        "fact": f"Processing Plant {pl_id} ({pl.route.upper()}) has no incoming ore conveyor.",
+                        "why": "PitCraft physically gates every processing plant on an Ore Conveyor from an Ore Stockpile — without one, the plant stays halted at 0 t/d after construction!",
+                        "fix_label": f"Draft Ore Conveyor (SP {best_sid} -> Plant {pl_id})",
+                        "fix_action": {
+                            "tool": "propose_conveyor",
+                            "args": {"stockpile_id": best_sid, "plant_id": pl_id, "points": pts},
+                        },
+                    })
+
+        if layout.tsfs:
+            linked_slurry_plants = {int(pp.get("plant_id", -1)) for pp in layout.pipelines.values()}
+            for pl_id, pl in sorted(layout.plants.items()):
+                if pl.route not in ("cil", "flotation", "beneficiation"):
+                    continue
+                if pl_id not in linked_slurry_plants:
+                    pl_cx, pl_cy = pl.rect[0] + pl.rect[2] * 0.5, pl.rect[1] + pl.rect[3] * 0.5
+                    best_tid, best_tsf = min(
+                        sorted(layout.tsfs.items()),
+                        key=lambda item: math.hypot(
+                            (item[1].rect[0] + item[1].rect[2] * 0.5) - pl_cx,
+                            (item[1].rect[1] + item[1].rect[3] * 0.5) - pl_cy,
+                        ),
+                    )
+                    pts = _edge_link_points(pl.rect, best_tsf.rect)
+                    findings.append({
+                        "id": f"missing_pipeline_{pl_id}",
+                        "severity": "warn",
+                        "rule": "flow_connectivity",
+                        "title": f"Plant {pl_id} has no Slurry/Reclaim Pipeline to TSF {best_tid}",
+                        "fact": f"Wet slurry Plant {pl_id} ({pl.route.upper()}) is not connected to TSF {best_tid} by a pipeline.",
+                        "why": "Wet mill tailings must be pumped via a twin slurry/reclaim pipeline to the TSF — without it, the mill stays halted and cannot reclaim decant water!",
+                        "fix_label": f"Draft Slurry Pipeline (Plant {pl_id} -> TSF {best_tid})",
+                        "fix_action": {
+                            "tool": "propose_pipeline",
+                            "args": {"plant_id": pl_id, "tsf_id": best_tid, "points": pts},
+                        },
+                    })
 
         # Score & friendly mentor summary
         deductions = sum(25 if f["severity"] == "crit" else (12 if f["severity"] == "warn" else 5) for f in findings)
