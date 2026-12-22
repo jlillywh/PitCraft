@@ -4298,7 +4298,7 @@ class MineSim:
             else (plant_list[0].state if plant_list else "none")
         )
         plant_rate_tpd = sum(p.throughput_tpd for p in plant_list)
-        return {
+        return self._attach_mission_status({
             "sim_time_s": round(self.env.now, 1),
             "tonnes_dug": round(mb["dug_t"], 1),
             "tonnes_dumped": round(mb["dumped_t"], 1),
@@ -4423,7 +4423,6 @@ class MineSim:
             "cashflow_history": list(self.cashflow_history),
             "feedback_alerts": self.feedback_alerts(),
             "active_scenario": self.active_scenario,
-            "active_mission_id": self.active_mission_id,
             "expansion_actions_count": int(self.expansion_actions_count),
             "dump_queue_min_per_load": round((self.dump_queue_s / max(1, self.loads_dumped)) / 60.0, 2) if self.loads_dumped > 0 else 0.0,
             "iron_revenue_penalty_usd": round(sum(p.iron_revenue_penalty_usd for p in self.mine_layout.plants.values()), 2),
@@ -4475,7 +4474,27 @@ class MineSim:
             "solids_balance_error_t": wb["solids_balance_error_t"],
             "waste_split_error_t": wb["waste_split_error_t"],
             "acidity_balance_error_kg": wb["acidity_balance_error_kg"],
-        }
+        })
+
+    def _attach_mission_status(self, st_out: dict) -> dict:
+        """Attach lightweight read-only active campaign mission star progress to stats()."""
+        mid = self.active_mission_id
+        if mid:
+            from .missions import MISSIONS_BY_ID, evaluate_mission
+            if mid in MISSIONS_BY_ID:
+                ev_m = evaluate_mission(mid, st_out, persist=False)
+                st_out["mission_status"] = {
+                    "id": ev_m["id"],
+                    "number": int(ev_m["number"]),
+                    "title": str(ev_m["title"]),
+                    "completed": bool(ev_m["completed"]),
+                    "stars": int(ev_m["stars"]),
+                    "passed_count": sum(1 for c in ev_m["criteria"] if c["passed"]),
+                    "total_criteria": len(ev_m["criteria"]),
+                }
+                return st_out
+        st_out["mission_status"] = None
+        return st_out
 
     def layout(self) -> dict:
         """Built geometry (pits, dumps, roads, drillholes) for the browser."""

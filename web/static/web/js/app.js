@@ -5617,6 +5617,25 @@ function updateHud(state) {
       const extra = alerts.length > 2 ? `<div class="fb-more">+${alerts.length - 2} more active feedback loop${alerts.length - 2 > 1 ? 's' : ''}</div>` : '';
       fbStrip.innerHTML = html + extra;
     }
+    for (const pid of ['event-modal', 'mentor-panel', 'bp-schedule-panel', 'campaign-panel', 'water-panel']) {
+      positionPanelBelowFeedback($(pid));
+    }
+  }
+  const campBtn = $('btn-campaign-open');
+  if (campBtn) {
+    const ms = s.mission_status;
+    if (ms && ms.number) {
+      const st = '★'.repeat(ms.stars || 0) + '☆'.repeat(Math.max(0, 3 - (ms.stars || 0)));
+      campBtn.textContent = ms.completed ? `M${ms.number}: ${st} PASS!` : `M${ms.number}: ${st}`;
+      campBtn.classList.toggle('mission-passed', Boolean(ms.completed));
+      campBtn.title = ms.completed
+        ? `Mission ${ms.number} (${ms.title}) passed! Click to claim stars & unlock next mission.`
+        : `Mission ${ms.number} (${ms.title}): ${ms.passed_count}/${ms.total_criteria} criteria met — click to view rubric.`;
+    } else {
+      campBtn.textContent = 'Campaign';
+      campBtn.classList.remove('mission-passed');
+      campBtn.title = 'Open Campaign Missions & Geology Seed Selector';
+    }
   }
   $('s-strip').textContent = s.strip_ratio != null ? `${fmt(s.strip_ratio, 2)} : 1` : '–';
   const gradeTxt = S.deposit === 'copper'
@@ -6055,6 +6074,7 @@ async function openCampaignPanel(showResults = false) {
   const panel = $('campaign-panel');
   if (!panel) return;
   panel.hidden = false;
+  positionPanelBelowFeedback(panel);
   if ($('camp-cur-seed') && S.lastStats?.geology_seed_code) {
     $('camp-cur-seed').textContent = S.lastStats.geology_seed_code;
   }
@@ -6956,6 +6976,13 @@ $('btn-pf-set')?.addEventListener('click', async () => {
 let _lastShownEventId = null;
 let _lastNewsState = null;
 
+function positionPanelBelowFeedback(panel) {
+  if (!panel || panel.hidden) return;
+  const fb = $('feedback-strip');
+  const fbH = (fb && !fb.hidden) ? Math.min(130, Math.ceil(fb.getBoundingClientRect().height) + 10) : 0;
+  panel.style.top = fbH > 0 ? `calc(var(--top-offset) + ${fbH}px)` : '';
+}
+
 function openNewsEventModal(ev) {
   const modal = $('event-modal');
   if (!modal || !ev) return;
@@ -6979,6 +7006,7 @@ function openNewsEventModal(ev) {
     note.textContent = answered ? String(ev.resolution_note || 'Decision applied.') : '';
   }
   modal.hidden = false;
+  positionPanelBelowFeedback(modal);
 }
 
 function updateNewsTicker(news) {

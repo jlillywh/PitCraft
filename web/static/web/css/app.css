@@ -1162,6 +1162,12 @@ body.hide-dh-labels .label-ore { display: none !important; }
   border: 1px solid rgba(52, 211, 153, 0.55);
   color: #6ee7b7;
 }
+#btn-campaign-open.mission-passed {
+  background: rgba(6, 95, 70, 0.92);
+  border-color: #34d399;
+  color: #ecfdf5;
+  font-weight: 700;
+}
 @media (prefers-color-scheme: light) {
   .news-ticker { background: rgba(241, 245, 249, 0.95); color: #0f172a; border-color: #cbd5e1; }
   .news-ticker:hover { color: #0284c7; border-color: #0284c7; }
@@ -1174,6 +1180,7 @@ body.hide-dh-labels .label-ore { display: none !important; }
   .event-choice-btn strong { color: #0f172a; }
   .event-choice-hint { color: #475569; }
   .event-status-note { background: rgba(16, 185, 129, 0.14); color: #047857; }
+  #btn-campaign-open.mission-passed { background: #d1fae5; border-color: #059669; color: #065f46; }
 }
 @media (max-width: 960px) {
   .news-ticker { display: none; }
