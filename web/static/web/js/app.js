@@ -4813,8 +4813,14 @@ function describeComponent(hit) {
     title = `${it.label || 'Water Pond'} ${it.id}`;
     const [x, y, w, l] = it.rect;
     rows.push(['Footprint', `${w.toFixed(0)} × ${l.toFixed(0)} m · Depth ${Number(it.depth_m ?? 4).toFixed(1)} m`]);
-    rows.push(['Stored Volume', `${fmt(it.volume_m3 ?? 0)} / ${fmt(it.usable_capacity_m3 ?? 0)} m³ (${fmt(it.fill_pct ?? 0, 1)}%)`]);
+    const capM3 = Number(it.capacity_m3 ?? it.usable_capacity_m3 ?? 0);
+    rows.push(['Stored Volume', `${fmt(it.volume_m3 ?? 0)} / ${fmt(capM3)} m³ (${fmt(it.fill_pct ?? 0, 1)}%)`]);
     rows.push(['Water Depth / FB', `${Number(it.water_depth_m ?? 0).toFixed(2)} m · Freeboard ${Number(it.freeboard_m ?? 0).toFixed(2)} m`]);
+    const ovM3 = Number(it.overflow_m3 ?? 0);
+    const ovRate = Number(it.last_overflow_m3_day ?? 0);
+    if (ovM3 > 0.1 || ovRate > 0.1) {
+      rows.push(['Overflow', `${fmt(ovM3, 0)} m³ total${ovRate > 0.5 ? ` (+${fmt(ovRate, 0)} m³/d active)` : ''}`]);
+    }
     if (it.target_depth_m != null) {
       rows.push(['Setpoint Depth', `${Number(it.target_depth_m).toFixed(2)} m (${it.setpoint_status || 'active'})`]);
     }

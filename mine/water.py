@@ -175,6 +175,8 @@ class WaterPond:
         self.cells = cells
         self.base_elevation_m = float(terrain.flat[cells].mean())
         self.volume_m3 = 0.0
+        self.overflow_m3: float = 0.0
+        self.last_overflow_m3_day: float = 0.0
         # Phase 11.1: Active operator water-level setpoint (simulated pumping drawdown)
         self.target_depth_m: float | None = None
         self.setpoint_status: str = "none"  # "none" | "holding" | "pumping" | "blocked"
@@ -237,6 +239,8 @@ class WaterPond:
             "water_elevation_m": round(self.water_elevation_m, 2),
             "freeboard_m": round(self.freeboard_m, 2),
             "fill_pct": round(self.fill_pct, 1),
+            "overflow_m3": round(self.overflow_m3, 1),
+            "last_overflow_m3_day": round(self.last_overflow_m3_day, 1),
             "evap_factor": float(self.spec["evap_factor"]),
             "target_depth_m": None if self.target_depth_m is None else round(self.target_depth_m, 2),
             "setpoint_status": self.setpoint_status,

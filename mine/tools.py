@@ -4381,16 +4381,22 @@ def engineering_tutor(world: World, topic: str = "bottlenecks") -> dict:
             reclaim_m3 = float(wb.get("reclaim_m3", 0.0))
             full_ponds = [
                 (wpid, wp) for wpid, wp in sorted(layout.water_ponds.items())
-                if wp.fill_pct >= 85.0
+                if wp.fill_pct >= 85.0 or wp.overflow_m3 > 1.0
             ]
             has_diversion = any(str(ch.get("kind", "")) == "diversion" for ch in layout.channels.values())
 
             if discharge > 0.1 or full_ponds:
                 if full_ponds:
-                    p_str = ", ".join(
-                        f"{wp.label} {wpid} ({wp.fill_pct:.0f}% full, {wp.volume_m3:,.0f}/{wp.usable_capacity_m3:,.0f} m³, FB {wp.freeboard_m:.2f} m)"
-                        for wpid, wp in full_ponds
-                    )
+                    def _fmt_pond_diag(wpid, wp):
+                        ov = (
+                            f", overflowed {wp.overflow_m3:,.0f} m³ (+{wp.last_overflow_m3_day:,.0f} m³/d)"
+                            if wp.overflow_m3 > 1.0 else ""
+                        )
+                        return (
+                            f"{wp.label} {wpid} ({wp.fill_pct:.0f}% full, "
+                            f"{wp.volume_m3:,.0f}/{wp.usable_capacity_m3:,.0f} m³, FB {wp.freeboard_m:.2f} m{ov})"
+                        )
+                    p_str = ", ".join(_fmt_pond_diag(wpid, wp) for wpid, wp in full_ponds)
                     lines.append(f"Pond Overflow / High-Level Diagnosis: {p_str}.")
                 else:
                     lines.append(
@@ -4403,7 +4409,7 @@ def engineering_tutor(world: World, topic: str = "bottlenecks") -> dict:
                     f"under {world.sim.climate_profile} climate ({eff_r:.1f} mm/d rain vs {eff_e:.1f} mm/d evap{storm_note})."
                 )
                 fix_bits = [
-                    "add an Evaporation Pond (1.2x enhanced evap) connected by a Water Pipe + Pump",
+                    "add an Evaporation Pond (1.35x enhanced evap) connected by a Water Pipe + Pump",
                 ]
                 if not has_diversion:
                     fix_bits.append("draw a Diversion Channel uphill of disturbed pads (cuts contact runoff by 50%)")

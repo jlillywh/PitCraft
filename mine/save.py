@@ -303,6 +303,8 @@ def _serialize_world(world: World, name: str) -> dict:
                         "min_freeboard_m": float(wp.min_freeboard_m),
                         "base_elevation_m": float(wp.base_elevation_m),
                         "volume_m3": float(wp.volume_m3),
+                        "overflow_m3": float(wp.overflow_m3),
+                        "last_overflow_m3_day": float(wp.last_overflow_m3_day),
                         "target_depth_m": wp.target_depth_m,
                         "setpoint_status": str(getattr(wp, "setpoint_status", "none")),
                     }
@@ -632,6 +634,8 @@ def _restore_world(world: World, data: dict) -> None:
             )
             wp.base_elevation_m = float(wpd["base_elevation_m"])
             wp.volume_m3 = float(wpd["volume_m3"])
+            wp.overflow_m3 = float(wpd.get("overflow_m3", 0.0))
+            wp.last_overflow_m3_day = float(wpd.get("last_overflow_m3_day", 0.0))
             wp.target_depth_m = wpd.get("target_depth_m")
             wp.setpoint_status = str(wpd.get("setpoint_status", "none"))
             layout.add_water_pond(wp, pond_id=int(wpd["id"]))

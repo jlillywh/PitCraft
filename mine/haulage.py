@@ -935,6 +935,7 @@ class MineSim:
         preferred_kinds: tuple[str, ...] = ("contact_pond", "sediment_pond", "evap_pond"),
         exclude_pond_id: int | None = None,
         allow_tsf: bool = False,
+        dt_days: float = 0.0,
     ) -> float:
         """Store ``vol`` in available engineered ponds (optionally TSF), overflowing to mine pit under zero discharge."""
         rem = max(0.0, float(vol))
@@ -962,6 +963,18 @@ class MineSim:
                 if rem <= EPS:
                     return 0.0
         if rem > EPS:
+            # Attribute excess incoming runoff to the full receiving pond(s) for cause-and-effect telemetry
+            if exclude_pond_id is None:
+                cands = [
+                    wp for pid, wp in sorted(self.mine_layout.water_ponds.items())
+                    if wp.kind in preferred_kinds
+                ]
+                if cands:
+                    share = rem / len(cands)
+                    for wp in cands:
+                        wp.overflow_m3 += share
+                        if dt_days > EPS:
+                            wp.last_overflow_m3_day += share / dt_days
             if self.zero_discharge:
                 self.water.pit_water_m3 += rem
                 self.water.overflow_to_pit_m3 += rem
@@ -1030,6 +1043,7 @@ class MineSim:
 
         # 2. Direct rainfall, evaporation & seepage on Water Management Ponds
         for _, wp in sorted(self.mine_layout.water_ponds.items()):
+            wp.last_overflow_m3_day = 0.0
             rain = rain_m * wp.area_m2
             wp.volume_m3 += rain
             self.water.rainfall_m3 += rain
@@ -1110,7 +1124,9 @@ class MineSim:
                             break
                 if rem > EPS:
                     # Capture in any available Contact / Sediment Pond, else route into Mine Pit (zero discharge!)
-                    self._deposit_to_pond_or_pit(rem, preferred_kinds=("contact_pond", "sediment_pond"))
+                    self._deposit_to_pond_or_pit(
+                        rem, preferred_kinds=("contact_pond", "sediment_pond"), dt_days=dt_days,
+                    )
 
         # 5. Active gravity Drainage Channels between storage nodes (pond/tsf -> pond/tsf)
         for _, ch in sorted(self.mine_layout.channels.items()):
@@ -1282,6 +1298,9 @@ class MineSim:
             excess = wp_pond.volume_m3 - wp_pond.usable_capacity_m3
             if excess > EPS:
                 wp_pond.volume_m3 -= excess
+                wp_pond.overflow_m3 += excess
+                if dt_days > EPS:
+                    wp_pond.last_overflow_m3_day += excess / dt_days
                 if self.zero_discharge:
                     self._deposit_to_pond_or_pit(
                         excess,
@@ -1506,7 +1525,11 @@ class MineSim:
 
         for wpid, wp in sorted(self.mine_layout.water_ponds.items()):
             pct = wp.fill_pct
-            st = "crit" if wp.freeboard_m < wp.min_freeboard_m * 0.5 else ("warn" if pct >= 80.0 else "ok")
+            st = (
+                "crit"
+                if (wp.last_overflow_m3_day > 0.5 or wp.freeboard_m < wp.min_freeboard_m * 0.5)
+                else ("warn" if pct >= 80.0 else "ok")
+            )
             nodes.append({
                 "id": f"pond:{wpid}",
                 "kind": "water_pond",
@@ -1518,6 +1541,8 @@ class MineSim:
                 "fill_pct": round(pct, 1),
                 "depth_m": round(wp.water_depth_m, 2),
                 "freeboard_m": round(wp.freeboard_m, 2),
+                "overflow_m3": round(wp.overflow_m3, 1),
+                "last_overflow_m3_day": round(wp.last_overflow_m3_day, 1),
                 "target_m": None if wp.target_depth_m is None else round(wp.target_depth_m, 2),
                 "setpoint_status": wp.setpoint_status,
                 "status": st,
@@ -3473,7 +3498,69 @@ class MineSim:
                     "fix": "Build a Water Pipe + Pump Station from TSF to an Evaporation/Contact Pond, or raise TSF dam.",
                 })
 
+        eff_r_fb, eff_e_fb, storm_r_fb = self.effective_climate_rates()
+        has_diversion_fb = any(
+            str(ch.get("kind", "")) == "diversion" for ch in self.mine_layout.channels.values()
+        )
         for wpid, wp_pond in sorted(self.mine_layout.water_ponds.items()):
+            if wp_pond.last_overflow_m3_day > 0.5 or (wp_pond.overflow_m3 > 1.0 and wp_pond.fill_pct >= 99.0):
+                in_rate = (
+                    float(self.last_water_rates.get("rain_m3_day", 0.0))
+                    + float(self.last_water_rates.get("runoff_m3_day", 0.0))
+                    + float(self.last_water_rates.get("gw_m3_day", 0.0))
+                )
+                ev_rate = float(self.last_water_rates.get("evap_m3_day", 0.0))
+                storm_tag = f" + {storm_r_fb:.0f} mm/d storm" if storm_r_fb > 0.1 else ""
+                driver = (
+                    f"inflows ({in_rate:,.0f} m³/d rain/runoff/GW{storm_tag}) > evap ({ev_rate:,.0f} m³/d)"
+                    if in_rate > ev_rate + 1.0
+                    else f"rain {eff_r_fb:.1f} vs evap {eff_e_fb:.1f} mm/d{storm_tag}"
+                )
+                target_lbl = "Pit Sump / Overflow" if self.zero_discharge else "River Discharge"
+                effect_lbl = (
+                    "Spilling excess water back into Pit Sump / downstream storage (zero-discharge)"
+                    if self.zero_discharge
+                    else "Discharging excess contact water off-site to river"
+                )
+                fix_lbl = (
+                    "Build a Diversion Channel (cuts site runoff 50%), add an Evaporation Pond (1.35x evap), or pump water to TSF."
+                    if not has_diversion_fb
+                    else "Add an Evaporation Pond (1.35x evap) + Water Pipe/Pump, or expand pond storage."
+                )
+                sev = "halt" if (not self.zero_discharge or self.water.overflow_to_pit_m3 > 1.0) else "throttle"
+                alerts.append({
+                    "id": f"pond_overflow_{wpid}",
+                    "severity": sev,
+                    "source": f"{wp_pond.label} {wpid}",
+                    "target": target_lbl,
+                    "cause": (
+                        f"{wp_pond.label} {wpid} overflowing ({wp_pond.overflow_m3:,.0f} m³ total, "
+                        f"+{wp_pond.last_overflow_m3_day:,.0f} m³/d) — {driver}"
+                    ),
+                    "effect": effect_lbl,
+                    "message": (
+                        f"{wp_pond.label} {wpid} overflowed ({wp_pond.overflow_m3:,.0f} m³): {driver}."
+                    ),
+                    "fix": fix_lbl,
+                })
+            elif wp_pond.fill_pct >= 85.0:
+                alerts.append({
+                    "id": f"pond_high_{wpid}",
+                    "severity": "throttle",
+                    "source": f"{wp_pond.label} {wpid}",
+                    "target": "Site Water Balance",
+                    "cause": f"{wp_pond.label} {wpid} at {wp_pond.fill_pct:.0f}% capacity ({wp_pond.freeboard_m:.2f} m freeboard left)",
+                    "effect": "Approaching spill crest — heavy rain or pit dewatering will cause overflow",
+                    "message": (
+                        f"{wp_pond.label} {wpid} is {wp_pond.fill_pct:.0f}% full "
+                        f"({wp_pond.freeboard_m:.2f} m freeboard left)."
+                    ),
+                    "fix": (
+                        "Build a Diversion Channel (−50% site runoff) or add an Evaporation Pond (1.35x evap) + Pump."
+                        if not has_diversion_fb
+                        else "Add an Evaporation Pond (1.35x evap) or connect a Water Pipe + Pump Station."
+                    ),
+                })
             if wp_pond.setpoint_status == "blocked" and wp_pond.target_depth_m is not None:
                 alerts.append({
                     "id": f"pond_setpoint_blocked_{wpid}",

@@ -111,11 +111,12 @@ class World:
             for pid, p in sorted(old_layout.pits.items()):
                 lp = old_layout.loading_points.get(pid)
                 x, y, w, l = p.rect
+                start_xy = lp if lp is not None else (x + w, y + l / 2.0)
                 pit = Pit(
                     terrain, x, y, w, l,
                     depth=p.depth,
                     bench_height=p.bench_height,
-                    start_xy=lp,
+                    start_xy=start_xy,
                     batter_angle_deg=p.batter_angle_deg,
                     berm_width_m=p.berm_width_m,
                     ramp=p.ramp,
@@ -125,10 +126,11 @@ class World:
             for did, d in sorted(old_layout.dumps.items()):
                 tp = old_layout.tip_points.get(did)
                 x, y, w, l = d.rect
+                tip_xy = tp if tp is not None else (x, y + l / 2.0)
                 dump = Dump(
                     terrain, x, y, w, l,
                     lift_height=d.lift_height,
-                    tip_xy=tp,
+                    tip_xy=tip_xy,
                     kind=d.kind,
                     waste_class=d.waste_class,
                     repose_deg=d.repose_deg,
