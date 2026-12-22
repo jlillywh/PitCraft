@@ -28,6 +28,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V20** | WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene: `<main>` viewport landmark, 100% labeled controls (`6` subsurface/chat controls fixed), unique IDs, zero inline handlers, `:focus-visible` & `modeler_audit.mjs` | `tests/verify/test_v20_a11y_and_contracts.py` + `scripts/modeler_audit.mjs` | ✅ PASS (3/3) |
 | **V21** | 3-Pillar Mine Engineering Report & Bit-for-Bit Export Determinism: `/api/export/report.md`, `/api/export/water.csv`, `/api/export/economics.csv` live telemetry parity & byte-identical replay determinism | `tests/verify/test_v21_report_and_determinism.py` | ✅ PASS (2/2) |
 | **V22** | Kuz-Ram Blasting, Scope 1/2 Energy & Carbon Ledger & Export Key Parity: PF clamping/monotonicity, all 4 route kWh/t hand calcs & live `diesel_total_l`/`plant_kwh` export fix | `tests/verify/test_v22_energy_blast_and_export_parity.py` | ✅ PASS (6/6) |
+| **V23** | Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`): all 403 pytest tests across Phases 1–18 & V1–V22 + Pillar-4 6-viewport/theme + 6-stage `modeler_audit.mjs` | `pytest --durations=10` + `pillar4_gui_audit.mjs` + `modeler_audit.mjs` | ✅ PASS (0 failures) |
 | **V23** | Road/Pipe Rerouting CAPEX & Active-Route Sync, Route Profile & Dev Inbox Robustness: fixed stale `sim.route` on reroute, eliminated 2× reroute CAPEX double-counting & hardened waypoint bounds/NaN checks | `tests/verify/test_v23_reroute_capex_and_inbox_robustness.py` | ✅ PASS (4/4) |
 
 ---
@@ -326,6 +327,13 @@ Every mine-building stage is verified against strict conservation invariants, in
 | Live non-zero `diesel_total_l`, `plant_kwh` & CO₂e export parity | `copper_flotation` (24 h) → `economics.csv` & `report.md` | Exact match to live `sim.stats()` | Exact non-zero parity | `< 0.2 L` | ✅ PASS |
 
 - **Real export key-mismatch bug caught & fixed during V22 (`mine/plant.py`, `mine/report.py`):** `export_economics_csv()` and `build_engineering_report_md()` previously looked up `diesel_litres` and `electricity_kwh` instead of `sim.stats()`'s actual keys `diesel_total_l` and `plant_kwh`, silently exporting `0` L diesel and `0` kWh electricity while reporting non-zero CO₂e. Fixed both exporters and verified exact non-zero parity (`14/14` V22 + V21 + V20 + owner checks green).
+
+---
+
+## Stage V23 — Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`)
+
+- **Full pytest suite (`pytest --durations=10 -q`):** `100%` pass (`0` failures across all Phases 1–18, Stages V1–V22, and `tests/test_my_checks.py`; slowest test `test_v9_independent_reference_model` at `54.3 s`; V20–V22 all `< 3 s` each).
+- **Browser & Visual Gates:** `pillar4_gui_audit.mjs` (`6/6` Desktop/Tablet/Phone × Dark/Light + `3/3` commodity journeys, `0` errors) and `modeler_audit.mjs` (`6/6` stages, `0` errors) all green.
 
 ---
 
