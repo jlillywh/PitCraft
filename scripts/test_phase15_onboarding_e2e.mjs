@@ -82,11 +82,11 @@ async function main() {
     await waitFor('window.__PITCRAFT_AUDIT__?.snapshot?.()?.zRef > 0', 'PitCraft loaded');
     await evalJS("document.getElementById('btn-campaign-open')?.click()");
     await waitFor("document.querySelectorAll('#campaign-list .camp-card').length === 4", '4 campaign mission cards rendered');
-    const m2Locked = await evalJS("document.querySelector('[data-start-mission=\"wet_season_zero_discharge\"]')?.disabled === true");
+    const m2Locked = await evalJS("document.querySelector('[data-start-mission=\"m2_zero_discharge_monsoon\"]')?.disabled === true");
     assert(m2Locked, 'Mission 2 should be locked before Mission 1 completion');
 
     console.log('[2/4] Student clicks Start Mission 1 (First Gold Pour Under Budget)...');
-    await evalJS("document.querySelector('[data-start-mission=\"first_gold_pour\"]')?.click()");
+    await evalJS("document.querySelector('[data-start-mission=\"m1_first_gold\"]')?.click()");
     await waitFor("document.getElementById('campaign-panel')?.hidden === true", 'Campaign panel closed after start');
     await waitFor("document.getElementById('btn-blueprint-mode')?.classList.contains('active')", '2D Blueprint Mode active');
 
@@ -117,15 +117,19 @@ async function main() {
 
     console.log('[4/4] Student opens Campaign -> Check Score -> verifies 3-star Results & Mission 2 unlocked...');
     await evalJS("document.getElementById('btn-campaign-open')?.click()");
+    await waitFor("document.getElementById('btn-campaign-eval') != null", 'Check Score button visible');
+    const cardsTxt = await evalJS("document.getElementById('campaign-list')?.textContent || ''");
+    assert(!cardsTxt.includes('undefined'), `Campaign mission cards contained 'undefined': ${cardsTxt}`);
+    await evalJS("document.getElementById('btn-campaign-eval')?.click()");
     await waitFor("!document.getElementById('campaign-results')?.hidden", 'Campaign Results breakdown visible');
     const resTxt = await evalJS("document.getElementById('campaign-results')?.textContent || ''");
-    assert(resTxt.includes('COMPLETE!'), `Expected COMPLETE in results, got: ${resTxt}`);
-    assert(resTxt.includes('Cost:') && resTxt.includes('Time:') && resTxt.includes('Safety & Env:'), 'Missing 3-star explanations');
+    assert(!resTxt.includes('undefined'), `Campaign results contained 'undefined': ${resTxt}`);
+    assert(resTxt.includes('COMPLETE!'), `Expected COMPLETE! in results, got: ${resTxt}`);
+    assert(resTxt.includes('First Gold Pour') && resTxt.includes('Capital Discipline') && resTxt.includes('Safety'), `Missing 3-star breakdown criteria: ${resTxt}`);
 
-    // Re-open or verify Mission 2 button is now unlocked
-    await evalJS("document.getElementById('btn-campaign-eval')?.click()");
-    await sleep(300);
-    const m2Unlocked = await evalJS("document.querySelector('[data-start-mission=\"wet_season_zero_discharge\"]')?.disabled === false");
+    // Verify Mission 2 button is now unlocked
+    await waitFor("document.querySelector('[data-start-mission=\"m2_zero_discharge_monsoon\"]')?.disabled === false", 'Mission 2 unlocked');
+    const m2Unlocked = await evalJS("document.querySelector('[data-start-mission=\"m2_zero_discharge_monsoon\"]')?.disabled === false");
     assert(m2Unlocked, 'Mission 2 should now be UNLOCKED!');
 
     const png = await send('Page.captureScreenshot', { format: 'png' });

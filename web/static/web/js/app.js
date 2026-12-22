@@ -5769,7 +5769,8 @@ function renderCampaignResults(ev) {
   const head = document.createElement('div');
   head.className = 'camp-res-head';
   const titleSpan = document.createElement('span');
-  titleSpan.textContent = `Mission ${ev.number}: ${ev.title} — ${ev.goal_met ? 'COMPLETE!' : 'In Progress'}`;
+  const isComplete = Boolean(ev.completed ?? ev.goal_met);
+  titleSpan.textContent = `Mission ${ev.number}: ${ev.title} — ${isComplete ? 'COMPLETE!' : 'In Progress'}`;
   const starSpan = document.createElement('span');
   starSpan.className = 'camp-stars';
   starSpan.textContent = '★'.repeat(ev.stars || 0) + '☆'.repeat(Math.max(0, 3 - (ev.stars || 0)));
@@ -5777,13 +5778,17 @@ function renderCampaignResults(ev) {
   box.appendChild(head);
 
   const sum = document.createElement('div');
-  sum.textContent = String(ev.goal_summary || '');
+  sum.textContent = String(ev.summary || ev.goal_summary || '');
   box.appendChild(sum);
 
   for (const c of (ev.criteria || [])) {
+    const passed = Boolean(c.passed ?? c.earned);
+    const label = String(c.label || c.pillar || 'Goal');
+    const actual = c.actual ? ` [${c.actual}]` : '';
+    const why = String(c.why || c.reason || '');
     const row = document.createElement('div');
-    row.className = `camp-crit-row ${c.earned ? 'earned' : 'missed'}`;
-    row.textContent = `${c.earned ? '★' : '☆'} ${c.pillar}: ${c.reason}`;
+    row.className = `camp-crit-row ${passed ? 'earned' : 'missed'}`;
+    row.textContent = `${passed ? '★' : '☆'} ${label}${actual}: ${why}`;
     box.appendChild(row);
   }
   if (ev.unlocked_next) {
@@ -5825,11 +5830,11 @@ async function openCampaignPanel(showResults = false) {
 
     const tag = document.createElement('div');
     tag.className = 'camp-tagline';
-    tag.textContent = `${m.tagline} (${m.seed_code})`;
+    tag.textContent = `${m.subtitle || m.tagline || ''} (${m.seed_code})`;
 
     const goal = document.createElement('div');
     goal.className = 'camp-goal';
-    goal.textContent = `Goal: ${m.primary_goal_text}`;
+    goal.textContent = `Goal: ${m.primary_goal || m.primary_goal_text || ''}`;
 
     const actions = document.createElement('div');
     actions.className = 'camp-actions';

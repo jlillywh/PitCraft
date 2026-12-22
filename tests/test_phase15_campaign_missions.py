@@ -97,3 +97,86 @@ def test_mission4_scores_waste_dump_rehab_pct_not_whole_site_disturbance():
     assert e4["completed"] and e4["stars"] == 3
     assert "100% waste" in e4["criteria"][0]["actual"]
     assert "100% waste" in e4["criteria"][1]["actual"]
+
+
+def test_every_campaign_mission_goal_pass_and_fail_individually():
+    """Verify pass AND fail evaluation for every single star criterion across all 4 missions."""
+    # ── Mission 1: First Gold Pour Under Budget ──
+    m1_pass = {
+        "sim_time_s": 12 * 86400, "gold_recovered_oz": 320.0, "cash_balance_usd": 8_000_000.0,
+        "capex_usd": 9_500_000.0, "wall_fos": 1.75, "river_discharge_m3": 0.0, "mass_balance_error_t": 0.0,
+    }
+    r = missions.evaluate_mission("m1_first_gold", m1_pass)
+    assert r["completed"] is True and r["stars"] == 3 and all(c["passed"] for c in r["criteria"])
+
+    # M1 Goal 1 fail (too little gold OR low cash) -> completed=False, 0 stars
+    for override in ({"gold_recovered_oz": 120.0}, {"cash_balance_usd": 2_000_000.0}):
+        rf = missions.evaluate_mission("m1_first_gold", {**m1_pass, **override})
+        assert rf["completed"] is False and rf["stars"] == 0 and rf["criteria"][0]["passed"] is False
+
+    # M1 Goal 2 fail (CAPEX > $12M OR > Day 25) -> 2 stars (Star 1 + Star 3)
+    for override in ({"capex_usd": 14_500_000.0}, {"sim_time_s": 30 * 86400}):
+        rf = missions.evaluate_mission("m1_first_gold", {**m1_pass, **override})
+        assert rf["completed"] is True and rf["stars"] == 2 and rf["criteria"][1]["passed"] is False
+
+    # M1 Goal 3 fail (FoS < 1.30 OR discharge > 0) -> 2 stars (Star 1 + Star 2)
+    for override in ({"wall_fos": 1.15}, {"river_discharge_m3": 50.0}):
+        rf = missions.evaluate_mission("m1_first_gold", {**m1_pass, **override})
+        assert rf["completed"] is True and rf["stars"] == 2 and rf["criteria"][2]["passed"] is False
+
+    # ── Mission 2: Zero-Discharge Wet Season ──
+    m2_pass = {
+        "sim_time_s": 12 * 86400, "river_discharge_m3": 0.0, "pit_water_depth_m": 0.3,
+        "water_balance_error_m3": 0.0, "gold_recovered_oz": 200.0, "wall_fos": 1.65,
+    }
+    r = missions.evaluate_mission("m2_zero_discharge_monsoon", m2_pass)
+    assert r["completed"] is True and r["stars"] == 3 and all(c["passed"] for c in r["criteria"])
+
+    for override in ({"sim_time_s": 5 * 86400}, {"river_discharge_m3": 12.0}):
+        rf = missions.evaluate_mission("m2_zero_discharge_monsoon", {**m2_pass, **override})
+        assert rf["completed"] is False and rf["stars"] == 0 and rf["criteria"][0]["passed"] is False
+
+    for override in ({"pit_water_depth_m": 1.4}, {"water_balance_error_m3": 0.5}):
+        rf = missions.evaluate_mission("m2_zero_discharge_monsoon", {**m2_pass, **override})
+        assert rf["completed"] is True and rf["stars"] == 2 and rf["criteria"][1]["passed"] is False
+
+    for override in ({"gold_recovered_oz": 80.0}, {"wall_fos": 1.20}):
+        rf = missions.evaluate_mission("m2_zero_discharge_monsoon", {**m2_pass, **override})
+        assert rf["completed"] is True and rf["stars"] == 2 and rf["criteria"][2]["passed"] is False
+
+    # ── Mission 3: Hit 12,000 t/d With Your Fleet ──
+    m3_pass = {
+        "productivity_tph": 540.0, "trucks": 5, "avg_queue_min_per_load": 2.0,
+        "max_route_grade_pct": 8.5, "mass_balance_error_t": 0.0,
+    }
+    r = missions.evaluate_mission("m3_fleet_throughput", m3_pass)
+    assert r["completed"] is True and r["stars"] == 3 and all(c["passed"] for c in r["criteria"])
+
+    for override in ({"productivity_tph": 380.0}, {"trucks": 8}, {"trucks": 0}):
+        rf = missions.evaluate_mission("m3_fleet_throughput", {**m3_pass, **override})
+        assert rf["completed"] is False and rf["stars"] == 0 and rf["criteria"][0]["passed"] is False
+
+    rf = missions.evaluate_mission("m3_fleet_throughput", {**m3_pass, "avg_queue_min_per_load": 5.2})
+    assert rf["completed"] is True and rf["stars"] == 2 and rf["criteria"][1]["passed"] is False
+
+    for override in ({"max_route_grade_pct": 12.5}, {"mass_balance_error_t": 0.5}):
+        rf = missions.evaluate_mission("m3_fleet_throughput", {**m3_pass, **override})
+        assert rf["completed"] is True and rf["stars"] == 2 and rf["criteria"][2]["passed"] is False
+
+    # ── Mission 4: Close the Mine With Positive NPV ──
+    m4_pass = {
+        "npv_usd": 6_000_000.0, "waste_rehab_pct": 95.0, "river_discharge_m3": 0.0, "wall_fos": 1.80,
+    }
+    r = missions.evaluate_mission("m4_positive_npv_closure", m4_pass)
+    assert r["completed"] is True and r["stars"] == 3 and all(c["passed"] for c in r["criteria"])
+
+    for override in ({"npv_usd": -1_000_000.0}, {"waste_rehab_pct": 30.0}):
+        rf = missions.evaluate_mission("m4_positive_npv_closure", {**m4_pass, **override})
+        assert rf["completed"] is False and rf["stars"] == 0 and rf["criteria"][0]["passed"] is False
+
+    rf = missions.evaluate_mission("m4_positive_npv_closure", {**m4_pass, "waste_rehab_pct": 65.0})
+    assert rf["completed"] is True and rf["stars"] == 2 and rf["criteria"][1]["passed"] is False
+
+    for override in ({"river_discharge_m3": 25.0}, {"wall_fos": 1.18}):
+        rf = missions.evaluate_mission("m4_positive_npv_closure", {**m4_pass, **override})
+        assert rf["completed"] is True and rf["stars"] == 2 and rf["criteria"][2]["passed"] is False
