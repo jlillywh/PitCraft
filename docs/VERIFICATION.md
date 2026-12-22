@@ -32,6 +32,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V24** | Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`): all 403 pytest tests across Phases 1–18 & V1–V22 + Pillar-4 6-viewport/theme + 6-stage `modeler_audit.mjs` | `pytest --durations=10` + `pillar4_gui_audit.mjs` + `modeler_audit.mjs` | ✅ PASS (0 failures) |
 | **V25** | Multi-Pit, Multi-Plant & Multi-TSF Concurrent Operations Robustness: governing minimum `wall_fos` across all pits, route-weighted multi-plant Scope 2 kWh/t & independent 2-TSF freeboard interlock isolation | `tests/verify/test_v25_multi_facility_operations_robustness.py` | ✅ PASS (3/3) |
 | **V26** | Mine-Life Time-Series CSV Export & Per-Row Cashflow Closure: `/api/export/timeseries.csv` monotonicity, `project_cashflow == rev - opex - capex`, TSF freeboard & legacy save compatibility | `tests/verify/test_v26_timeseries_export.py` | ✅ PASS (2/2) |
+| **V27** | MineLayout Connectivity/Telemetry, Config Deep-Merge & SimTracer Integrity: throttled conveyor telemetry fix, recursive immutable `merged()`, sorted `to_dict`, `pitcraft.toml`↔`ASSUMPTIONS.md` parity & `SimTracer` round-trip | `tests/verify/test_v27_layout_config_trace_robustness.py` | ✅ PASS (4/4) |
 
 ---
 
@@ -376,3 +377,19 @@ Every mine-building stage is verified against strict conservation invariants, in
 |---|---|---|---|---|
 | `GET /api/export/timeseries.csv` monotonicity & per-row cashflow closure | `copper_flotation` (48 h, 8+ points) | HTTP 200 `text/csv`, monotonic `t_h`/`tonnes_dug`, `day == t_h/24`, `cf == rev - opex - capex`, positive `min_tsf_freeboard_m` for `t_h > 0` | Exact match across all rows (`<= $5` rounding) | ✅ PASS |
 | Bare-ground Day-1 & legacy `cashflow_history` backward compatibility | Fresh `World` + legacy 6-key dict | Clean 1-row CSV, `0.0` dug, blank TSF freeboard | Exact match | ✅ PASS |
+
+---
+
+## Stage V27 — MineLayout Connectivity/Telemetry, Config Deep-Merge & SimTracer Integrity (`tests/verify/test_v27_layout_config_trace_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| `conveyor_telemetry()` during `running`, `tsf_freeboard_throttle`, `low_feed`, combined & halted | `4,000 t/d` CIL conveyor | `100%` (`4k`), `50%` (`2k`), `75%` (`3k`), `37.5%` (`1.5k`), `0%` (`0`) + proportional belt speed | Exact match across all 7 states | `< 0.2 t/d` | ✅ PASS |
+| `MineLayout` rim-node route fallback, ore-only conveyor filter & sorted `to_dict()` IDs | Out-of-order IDs `(3, 1, 2)` | `[1, 2, 3]` sorted IDs, `70.0 m` rim route, waste conveyor filtered out | Exact match | `< 1e-6 m` | ✅ PASS |
+| `config.merged()` recursive deep-merge, immutability, `bucket_payload_t()` & `pitcraft.toml`↔`ASSUMPTIONS.md` parity | 2-level nested overrides + full TOML scan | Zero shared mutable refs, exact bucket payload, `0` undocumented TOML keys | `0` missing keys | `0.0` | ✅ PASS |
+| `SimTracer` JSON/CSV round-trip & monotonicity helpers | `gold_heap_leach` (4 × 3 h steps) | Finite JSON/CSV rows, monotonic `dug_t`/`sim_time_s`, `< 1e-4 t` mass / `< 1e-3 m³` water | Exact match | `< 1e-4` | ✅ PASS |
+
+- **Real bugs caught & fixed during V27 (`mine/layout.py`, `mine/config.py`):**
+  1. `mine/layout.py:conveyor_telemetry()`: Previously reported `0 t/d`, `0 m/s`, and `0 kW` whenever a plant was in `tsf_freeboard_throttle` (`50%` active rate), and ignored `low_feed` (`75%` slurry turndown). Fixed to compute the exact effective multiplier (`0.5` × `0.75`) for rate, belt speed, and power.
+  2. `mine/layout.py:to_dict()`: Sorted `pits` and `dumps` by ID to match all other layout collections for deterministic JSON output.
+  3. `mine/config.py:merged()`: Replaced 1-level shallow `.update()` with recursive `_deep_merge()` + `copy.deepcopy()` so multi-level overrides merge cleanly without sharing mutable lists/dicts (`20/20` V27 + roads + owner checks green).

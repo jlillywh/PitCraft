@@ -29,12 +29,18 @@ def kmh_to_ms(v_kmh: float) -> float:
     return v_kmh / 3.6
 
 
-def merged(cfg: dict, overrides: dict | None) -> dict:
-    """Deep-merge overrides into a copy of cfg (used by tests and commands)."""
-    out = copy.deepcopy(cfg)
-    for section, values in (overrides or {}).items():
-        if isinstance(values, dict):
-            out.setdefault(section, {}).update(values)
+def _deep_merge(dst: dict, src: dict) -> dict:
+    for key, val in src.items():
+        if isinstance(val, dict) and isinstance(dst.get(key), dict):
+            _deep_merge(dst[key], val)
         else:
-            out[section] = values
+            dst[key] = copy.deepcopy(val)
+    return dst
+
+
+def merged(cfg: dict, overrides: dict | None) -> dict:
+    """Deep-merge overrides into a fresh copy of cfg without sharing mutable references."""
+    out = copy.deepcopy(cfg)
+    if overrides:
+        _deep_merge(out, overrides)
     return out

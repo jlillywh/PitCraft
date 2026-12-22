@@ -381,8 +381,15 @@ class MineLayout:
         cap_tpd = float(pl.throughput_tpd) if pl is not None else 0.0
         cap_tph = cap_tpd / 24.0
         state = str(pl.state) if pl is not None else "standby"
-        running = state == "running" and pl is not None
-        rate_tpd = cap_tpd if running else 0.0
+        throttled_tsf = state == "tsf_freeboard_throttle"
+        running = (state in ("running", "tsf_freeboard_throttle")) and pl is not None
+        low_feed_slurry = bool(
+            pl is not None
+            and getattr(pl, "low_feed", False)
+            and pl.route_spec.get("generates_slurry", False)
+        )
+        eff_mult = (0.5 if throttled_tsf else 1.0) * (0.75 if low_feed_slurry else 1.0)
+        rate_tpd = cap_tpd * eff_mult if running else 0.0
         rate_tph = rate_tpd / 24.0
         ore_conveyed_t = float(pl.ore_processed_t) if pl is not None else 0.0
         active_s = float(pl.active_time_s) if pl is not None else 0.0
@@ -390,7 +397,7 @@ class MineLayout:
         sp_t = float(sp.placed_tonnes) if sp is not None else 0.0
         feed_g = float(sp.avg_grade_gt) if sp is not None else 0.0
         buf_h = (sp_t / cap_tph) if cap_tph > 1e-6 else 0.0
-        belt_speed = 2.2 if running else 0.0
+        belt_speed = (2.2 * eff_mult) if running else 0.0
         power_kw = (rate_tph * length_m * 0.00045 + 15.0) if running else 0.0
         c.update(
             {
@@ -435,7 +442,7 @@ class MineLayout:
                         if pid in self.loading_points else None
                     ),
                 }
-                for pid, pit in self.pits.items()
+                for pid, pit in sorted(self.pits.items())
             ],
             "dumps": [
                 {
@@ -465,7 +472,7 @@ class MineLayout:
                         if did in self.tip_points else None
                     ),
                 }
-                for did, dump in self.dumps.items()
+                for did, dump in sorted(self.dumps.items())
             ],
             "plants": [
                 plant.to_dict(pid) for pid, plant in sorted(self.plants.items())
