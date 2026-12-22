@@ -34,6 +34,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V26** | Mine-Life Time-Series CSV Export & Per-Row Cashflow Closure: `/api/export/timeseries.csv` monotonicity, `project_cashflow == rev - opex - capex`, TSF freeboard & legacy save compatibility | `tests/verify/test_v26_timeseries_export.py` | ✅ PASS (2/2) |
 | **V27** | MineLayout Connectivity/Telemetry, Config Deep-Merge & SimTracer Integrity: throttled conveyor telemetry fix, recursive immutable `merged()`, sorted `to_dict`, `pitcraft.toml`↔`ASSUMPTIONS.md` parity & `SimTracer` round-trip | `tests/verify/test_v27_layout_config_trace_robustness.py` | ✅ PASS (4/4) |
 | **V28** | Blueprint `dt`-Invariance, Stage 5 Expansion CAPEX Honesty, Save Security & World Guards: leftover-time `step(dt_s)` carryover, progressive Stage 5 CAPEX burn, PAF `dump_extension` 2× CAPEX double-count fix, save sanitization & World tick/click guards | `tests/verify/test_v28_construction_save_world_robustness.py` | ✅ PASS (4/4) |
+| **V29** | Complete Engineering Lab Bundle ZIP & Export Link Integrity: deterministic `/api/export/bundle.zip` byte-identical to all 4 standalone exports + 100% HTTP 200 verification of all `/api/export/*` UI links | `tests/verify/test_v29_export_bundle_and_hygiene.py` | ✅ PASS (2/2) |
 
 ---
 
@@ -410,3 +411,12 @@ Every mine-building stage is verified against strict conservation invariants, in
   1. `mine/construction.py:BlueprintPlan.step()`: Previously discarded leftover seconds whenever a task finished mid-step, making multi-stage construction schedules drift with step size `dt_s`. Added exact per-lane (`core` + `expansion`) leftover-time carryover so schedules are strictly `dt`-invariant.
   2. `mine/construction.py:building_and_early_works_capex_spent_usd()`: Previously omitted `STAGE_EXPANSION` tasks while `status == "building"`, making Stage 5 expansion CAPEX jump abruptly at 100% instead of burning progressively during construction.
   3. `mine/tools.py` & `mine/haulage.py:_advance_construction()`: Completing a PAF `dump_extension` previously added `task.capex_usd` to `earthworks_capex_usd` even though `compute_layout_capex()` automatically reprices PAF dump footprint area once `d.rect` expands — double-counting PAF extension CAPEX 2×! Tagged PAF `dump_extension` payloads with `repriced_in_layout=True` and skipped the duplicate `earthworks_capex_usd` charge (`15/15` V28 + V2 + V23 + Phase 14 + owner checks + `6/6` `modeler_audit.mjs` green).
+
+---
+
+## Stage V29 — Complete Engineering Lab Bundle ZIP & Export Link Integrity (`tests/verify/test_v29_export_bundle_and_hygiene.py`)
+
+| Check | Scope | Expected | Observed | Result |
+|---|---|---|---|---|
+| `GET /api/export/bundle.zip` deterministic ZIP & byte-for-byte parity | `copper_flotation` (18 h) vs. all 4 standalone endpoints | HTTP 200 `application/zip`, identical repeated ZIP bytes, all 4 files (`report.md`, `water.csv`, `economics.csv`, `timeseries.csv`) byte-identical | Exact match | ✅ PASS |
+| All `/api/export/*` links in rendered `/` HTML resolve HTTP 200 | Full `File` menu + Water Diagram links (`5` endpoints) | Every link returns HTTP 200 & non-empty body | `5/5` HTTP 200 | ✅ PASS |

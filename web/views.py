@@ -396,3 +396,14 @@ def api_export_timeseries_csv(request):
     resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
     resp["Content-Disposition"] = 'attachment; filename="pitcraft_timeseries.csv"'
     return resp
+
+
+@require_GET
+def api_export_bundle_zip(request):
+    """Download all 4 engineering exports (report + water/economics/timeseries CSVs) as one ZIP."""
+    from mine.report import export_engineering_bundle_zip
+
+    raw = export_engineering_bundle_zip(get_world())
+    resp = HttpResponse(raw, content_type="application/zip")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_engineering_bundle.zip"'
+    return resp
