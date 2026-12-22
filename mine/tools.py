@@ -3763,8 +3763,12 @@ def draft_blueprint_expansion(
                 geom["rect"] = list(pit.rect)
             label = f"Pit {target_id} Slope/Depth Redesign"
         elif task_kind == "dump_extension":
-            payload = {"direction": str(direction).lower(), "expand_m": float(expand_m)}
             d = world.layout.dumps.get(int(target_id))
+            payload = {
+                "direction": str(direction).lower(),
+                "expand_m": float(expand_m),
+                "repriced_in_layout": bool(d is not None and d.waste_class == "paf"),
+            }
             if d is not None:
                 _, strip = Pit.compute_lateral_rect(d.rect, direction, expand_m)
                 geom["rect"] = [round(v, 2) for v in strip]

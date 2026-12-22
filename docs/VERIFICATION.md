@@ -33,6 +33,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V25** | Multi-Pit, Multi-Plant & Multi-TSF Concurrent Operations Robustness: governing minimum `wall_fos` across all pits, route-weighted multi-plant Scope 2 kWh/t & independent 2-TSF freeboard interlock isolation | `tests/verify/test_v25_multi_facility_operations_robustness.py` | ✅ PASS (3/3) |
 | **V26** | Mine-Life Time-Series CSV Export & Per-Row Cashflow Closure: `/api/export/timeseries.csv` monotonicity, `project_cashflow == rev - opex - capex`, TSF freeboard & legacy save compatibility | `tests/verify/test_v26_timeseries_export.py` | ✅ PASS (2/2) |
 | **V27** | MineLayout Connectivity/Telemetry, Config Deep-Merge & SimTracer Integrity: throttled conveyor telemetry fix, recursive immutable `merged()`, sorted `to_dict`, `pitcraft.toml`↔`ASSUMPTIONS.md` parity & `SimTracer` round-trip | `tests/verify/test_v27_layout_config_trace_robustness.py` | ✅ PASS (4/4) |
+| **V28** | Blueprint `dt`-Invariance, Stage 5 Expansion CAPEX Honesty, Save Security & World Guards: leftover-time `step(dt_s)` carryover, progressive Stage 5 CAPEX burn, PAF `dump_extension` 2× CAPEX double-count fix, save sanitization & World tick/click guards | `tests/verify/test_v28_construction_save_world_robustness.py` | ✅ PASS (4/4) |
 
 ---
 
@@ -393,3 +394,19 @@ Every mine-building stage is verified against strict conservation invariants, in
   1. `mine/layout.py:conveyor_telemetry()`: Previously reported `0 t/d`, `0 m/s`, and `0 kW` whenever a plant was in `tsf_freeboard_throttle` (`50%` active rate), and ignored `low_feed` (`75%` slurry turndown). Fixed to compute the exact effective multiplier (`0.5` × `0.75`) for rate, belt speed, and power.
   2. `mine/layout.py:to_dict()`: Sorted `pits` and `dumps` by ID to match all other layout collections for deterministic JSON output.
   3. `mine/config.py:merged()`: Replaced 1-level shallow `.update()` with recursive `_deep_merge()` + `copy.deepcopy()` so multi-level overrides merge cleanly without sharing mutable lists/dicts (`20/20` V27 + roads + owner checks green).
+
+---
+
+## Stage V28 — Blueprint `dt`-Invariance, Stage 5 Expansion CAPEX Honesty, Save Security & World Guards (`tests/verify/test_v28_construction_save_world_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| `BlueprintPlan.step(dt_s)` leftover-time carryover invariance | `dt = 600 s` vs `3,600 s` vs `50,000 s` over 4-stage schedule | Identical completion status, exact `duration_s`, `capex_spent == capex_usd`, zero early unlocks | Identical across all 3 step sizes | `< $0.01` / `0 s` | ✅ PASS |
+| Stage 5 progressive & permanent `1×` CAPEX (TSF raise, dump lift, PAF `dump_extension`) | `copper_flotation` + PAF dump extension | Monotonic progressive CAPEX burn while building; exact `1×` total delta on completion (no 2× PAF double-count) | Exact `1×` CAPEX across all 3 expansions | `< $5.00` | ✅ PASS |
+| `mine/save.py` filename sanitization, path-traversal defense & missing-save guard | Traversal/XSS strings + missing save | Strictly safe slugs, empty rejected, missing load raises `FileNotFoundError` | Exact match | `0` | ✅ PASS |
+| `World` tick/pause/speed clamping & `add_click` finiteness/FIFO cap | Speed bounds `[0.25, 10000]`, paused tick, NaN/Inf & 12 clicks | Clamped speeds, paused `tick()` no-op, NaN/Inf rejected, 10-click FIFO cap | Exact match | `0` | ✅ PASS |
+
+- **Real construction & CAPEX accounting bugs caught & fixed during V28 (`mine/construction.py`, `mine/haulage.py`, `mine/tools.py`):**
+  1. `mine/construction.py:BlueprintPlan.step()`: Previously discarded leftover seconds whenever a task finished mid-step, making multi-stage construction schedules drift with step size `dt_s`. Added exact per-lane (`core` + `expansion`) leftover-time carryover so schedules are strictly `dt`-invariant.
+  2. `mine/construction.py:building_and_early_works_capex_spent_usd()`: Previously omitted `STAGE_EXPANSION` tasks while `status == "building"`, making Stage 5 expansion CAPEX jump abruptly at 100% instead of burning progressively during construction.
+  3. `mine/tools.py` & `mine/haulage.py:_advance_construction()`: Completing a PAF `dump_extension` previously added `task.capex_usd` to `earthworks_capex_usd` even though `compute_layout_capex()` automatically reprices PAF dump footprint area once `d.rect` expands — double-counting PAF extension CAPEX 2×! Tagged PAF `dump_extension` payloads with `repriced_in_layout=True` and skipped the duplicate `earthworks_capex_usd` charge (`15/15` V28 + V2 + V23 + Phase 14 + owner checks + `6/6` `modeler_audit.mjs` green).

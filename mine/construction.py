@@ -215,12 +215,18 @@ class BlueprintPlan:
         return any(not t.approved and t.status == "planned" for t in self.tasks)
 
     def building_and_early_works_capex_spent_usd(self) -> float:
-        """Progressive CAPEX spent on Stage 1 Early Works and in-progress Stage 2-4 builds (no double-counting built layout)."""
+        """Progressive CAPEX spent on Stage 1 Early Works and in-progress Stage 2-5 builds.
+
+        Stage 2-4 and Stage 5 tasks are counted here only while ``status == "building"`` so that
+        upon completion ``compute_layout_capex`` (for layout-repriced items) or
+        ``sim.earthworks_capex_usd`` (for non-repriced Stage 5 expansions) owns the permanent cost
+        without ever double-counting.
+        """
         total = 0.0
         for t in self.tasks:
             if t.stage == STAGE_EARLY_WORKS:
                 total += float(t.capex_spent_usd)
-            elif t.stage in (STAGE_ROADS_PIPES, STAGE_PAD_PREP, STAGE_FACILITIES) and t.status == "building":
+            elif t.stage in (STAGE_ROADS_PIPES, STAGE_PAD_PREP, STAGE_FACILITIES, STAGE_EXPANSION) and t.status == "building":
                 total += float(t.capex_spent_usd)
         return total
 
@@ -384,41 +390,53 @@ class BlueprintPlan:
         return ready
 
     def step(self, dt_s: float) -> tuple[float, list[ConstructionTask]]:
-        """Advance active construction task(s) by ``dt_s``; returns ``(capex_delta_usd, completed_tasks)``."""
+        """Advance active construction task(s) by ``dt_s`` with exact leftover-time carryover.
+
+        Runs up to 1 active core task (stages 1-4) and 1 concurrent expansion task (stage 5).
+        When a task finishes mid-step, leftover seconds carry over immediately to the next ready
+        task in that lane so construction schedules are invariant to step size ``dt_s``.
+        """
         if dt_s <= 0.0:
             return 0.0, []
-        ready = self.ready_tasks()
-        if not ready:
-            return 0.0, []
-
-        # Run up to 1 active core task (stages 1-4) plus 1 concurrent expansion task (stage 5)
-        active: list[ConstructionTask] = []
-        core = [t for t in ready if t.stage < STAGE_EXPANSION]
-        exps = [t for t in ready if t.stage == STAGE_EXPANSION]
-        if core:
-            active.append(core[0])
-        if exps:
-            active.append(exps[0])
 
         capex_delta = 0.0
         completed: list[ConstructionTask] = []
-        for t in active:
-            if t.status == "planned":
-                t.status = "building"
-                if t.facility_ref:
-                    self.facility_status[t.facility_ref] = "building"
-            prev_frac = t.progress
-            t.elapsed_s = min(t.duration_s, t.elapsed_s + dt_s)
-            new_frac = 1.0 if t.elapsed_s >= t.duration_s - 1e-6 else t.progress
-            delta_usd = max(0.0, (new_frac - prev_frac) * t.capex_usd)
-            t.capex_spent_usd += delta_usd
-            capex_delta += delta_usd
-            if t.elapsed_s >= t.duration_s - 1e-6:
-                t.status = "built"
-                t.elapsed_s = t.duration_s
-                if t.facility_ref:
-                    self.facility_status[t.facility_ref] = "built"
-                completed.append(t)
+
+        def _advance_lane(is_expansion: bool, budget_s: float) -> None:
+            nonlocal capex_delta
+            rem = float(budget_s)
+            guard = 0
+            while rem > 1e-6 and guard < 256:
+                guard += 1
+                ready = [
+                    t for t in self.ready_tasks()
+                    if (t.stage == STAGE_EXPANSION) == is_expansion
+                ]
+                if not ready:
+                    break
+                t = ready[0]
+                if t.status == "planned":
+                    t.status = "building"
+                    if t.facility_ref:
+                        self.facility_status[t.facility_ref] = "building"
+                prev_frac = t.progress
+                need_s = max(0.0, t.duration_s - t.elapsed_s)
+                used_s = min(rem, need_s)
+                t.elapsed_s = min(t.duration_s, t.elapsed_s + used_s)
+                rem -= used_s
+                new_frac = 1.0 if t.elapsed_s >= t.duration_s - 1e-6 else t.progress
+                delta_usd = max(0.0, (new_frac - prev_frac) * t.capex_usd)
+                t.capex_spent_usd += delta_usd
+                capex_delta += delta_usd
+                if t.elapsed_s >= t.duration_s - 1e-6:
+                    t.status = "built"
+                    t.elapsed_s = t.duration_s
+                    if t.facility_ref:
+                        self.facility_status[t.facility_ref] = "built"
+                    completed.append(t)
+
+        _advance_lane(False, dt_s)
+        _advance_lane(True, dt_s)
 
         # Update early_works aggregate status
         if self.early_works is not None:

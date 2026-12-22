@@ -587,9 +587,10 @@ class MineSim:
         capex_delta, completed = self.blueprint.step(dt)
         for task in completed:
             if task.stage == STAGE_EXPANSION:
-                # road_reroute and pipe_reroute update layout.roads/water_pipes lengths, which
-                # compute_layout_capex() already prices — avoid double-counting them in earthworks_capex_usd.
-                if task.kind not in ("road_reroute", "pipe_reroute"):
+                # Layout-repriced expansions (road_reroute, pipe_reroute, and PAF dump_extension) are
+                # priced automatically by compute_layout_capex() once applied — never double-count them!
+                repriced = task.kind in ("road_reroute", "pipe_reroute") or bool((task.payload or {}).get("repriced_in_layout"))
+                if not repriced:
                     self.earthworks_capex_usd += float(task.capex_usd)
                 self._apply_completed_blueprint_task(task)
         if was_blocked and not self.blueprint.has_unbuilt_core_works():
