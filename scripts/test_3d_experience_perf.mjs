@@ -271,6 +271,7 @@ async function main() {
     assert(perfOps.triangles <= 450000, `WebGL triangles too high for laptop iGPU: ${perfOps.triangles}`);
     assert(perfOps.geometries <= 300, `Possible GPU geometry leak: ${perfOps.geometries}`);
     assert(perfOps.textures <= 20, `Possible GPU texture leak: ${perfOps.textures}`);
+    assert((perfOps.layoutRebuilds || 0) <= 25, `Spurious per-tick 3D layout rebuilds detected: ${perfOps.layoutRebuilds}`);
     assert(perfOps.tsfPonds >= 2, `Expected >= 2 animated water/TSF surfaces (decant pool + barge + contact pond), got ${perfOps.tsfPonds}`);
     assert(Math.abs(snapDiag.stats.mass_balance_error_t) < 1e-3, `Mass balance drift: ${snapDiag.stats.mass_balance_error_t}`);
     assert(Math.abs(snapDiag.stats.water_balance_error_m3) < 1e-2, `Water balance drift: ${snapDiag.stats.water_balance_error_m3}`);

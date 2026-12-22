@@ -569,6 +569,68 @@ function buildDioramaPlinth() {
   S.dioramaPlinth = g;
 }
 
+function _setAttrPartialUpdate(attr, minK, maxK, totalVerts) {
+  if (!attr) return;
+  if (typeof attr.clearUpdateRanges === 'function' && typeof attr.addUpdateRange === 'function') {
+    attr.clearUpdateRanges();
+    if (minK <= maxK && (maxK - minK + 1) < totalVerts * 0.4) {
+      attr.addUpdateRange(minK * 3, (maxK - minK + 1) * 3);
+    }
+  }
+  attr.needsUpdate = true;
+}
+
+function updateLocalTerrainNormals(geo, idx) {
+  const normAttr = geo.attributes.normal;
+  if (!normAttr || !S.heights) {
+    geo.computeVertexNormals();
+    return { minK: 0, maxK: S.nx * S.ny - 1 };
+  }
+  const nArr = normAttr.array;
+  const h = S.heights;
+  const nx = S.nx;
+  const ny = S.ny;
+  const inv2Cell = 0.5 / S.cell;
+  const nCells = nx * ny;
+  let minK = nCells;
+  let maxK = -1;
+  const touched = new Set();
+  for (let n = 0; n < idx.length; n++) {
+    const k = idx[n];
+    if (k < 0 || k >= nCells) continue;
+    const i = k % nx;
+    const j = (k - i) / nx;
+    touched.add(k);
+    if (i > 0) touched.add(k - 1);
+    if (i < nx - 1) touched.add(k + 1);
+    if (j > 0) touched.add(k - nx);
+    if (j < ny - 1) touched.add(k + nx);
+  }
+  for (const k of touched) {
+    const i = k % nx;
+    const j = (k - i) / nx;
+    const hL = i > 0 ? h[k - 1] : h[k];
+    const hR = i < nx - 1 ? h[k + 1] : h[k];
+    const hD = j > 0 ? h[k - nx] : h[k];
+    const hU = j < ny - 1 ? h[k + nx] : h[k];
+    const dxSpan = (i > 0 && i < nx - 1) ? inv2Cell : (1.0 / S.cell);
+    const dySpan = (j > 0 && j < ny - 1) ? inv2Cell : (1.0 / S.cell);
+    const dzdx = (hR - hL) * dxSpan;
+    const dzdy = (hU - hD) * dySpan;
+    const nxv = -dzdx;
+    const nyv = 1.0;
+    const nzv = dzdy;
+    const invLen = 1.0 / Math.hypot(nxv, nyv, nzv);
+    const o = 3 * k;
+    nArr[o] = nxv * invLen;
+    nArr[o + 1] = nyv * invLen;
+    nArr[o + 2] = nzv * invLen;
+    if (k < minK) minK = k;
+    if (k > maxK) maxK = k;
+  }
+  return { minK, maxK };
+}
+
 function applyTerrainDiff(diff) {
   if (!diff || !S.terrain) return;
   const idx = diff.idx || [];
@@ -579,6 +641,8 @@ function applyTerrainDiff(diff) {
   const pos = geo.attributes.position.array;
   const col = geo.attributes.color.array;
   const nCells = S.nx * S.ny;
+  let minPos = nCells, maxPos = -1;
+  let minCol = nCells, maxCol = -1;
   for (const k of blasted) {
     if (k >= 0 && k < nCells) S.blasted[k] = 1;
   }
@@ -590,18 +654,35 @@ function applyTerrainDiff(diff) {
     S.heights[k] = diff.z[n];
     pos[3 * k + 1] = diff.z[n] - S.zRef;
     colourVertex(k, col);
+    if (k < minPos) minPos = k;
+    if (k > maxPos) maxPos = k;
+    if (k < minCol) minCol = k;
+    if (k > maxCol) maxCol = k;
   }
   for (const k of blasted) {
-    if (k >= 0 && k < nCells) colourVertex(k, col);
+    if (k >= 0 && k < nCells) {
+      colourVertex(k, col);
+      if (k < minCol) minCol = k;
+      if (k > maxCol) maxCol = k;
+    }
   }
   for (const k of unblasted) {
-    if (k >= 0 && k < nCells) colourVertex(k, col);
+    if (k >= 0 && k < nCells) {
+      colourVertex(k, col);
+      if (k < minCol) minCol = k;
+      if (k > maxCol) maxCol = k;
+    }
   }
   if (idx.length) {
-    geo.attributes.position.needsUpdate = true;
-    geo.computeVertexNormals();
+    _setAttrPartialUpdate(geo.attributes.position, minPos, maxPos, nCells);
+    if (idx.length > nCells * 0.25) {
+      geo.computeVertexNormals();
+    } else {
+      const { minK, maxK } = updateLocalTerrainNormals(geo, idx);
+      _setAttrPartialUpdate(geo.attributes.normal, minK, maxK, nCells);
+    }
   }
-  geo.attributes.color.needsUpdate = true;
+  _setAttrPartialUpdate(geo.attributes.color, minCol, maxCol, nCells);
   clampAllEquipmentAboveGround();
   if (blasted.length && (S.lastSimDt || 0) <= 600) {
     triggerBlastPlume(blasted);
@@ -805,6 +886,8 @@ function bpStatusOf(ref) {
 }
 
 function buildLayout(layout) {
+  S.layoutRebuildCount = (S.layoutRebuildCount || 0) + 1;
+  S.layoutLabels = { dumps: new Map(), plants: new Map(), tsfs: new Map(), conveyors: new Map(), ponds: new Map() };
   removeGroup(S.layout);
   const g = new THREE.Group();
   const roadJointMat = new THREE.MeshStandardMaterial({
@@ -1108,6 +1191,7 @@ function buildLayout(layout) {
     const dumpLabel = label(text, 'label label-facility');
     dumpLabel.position.copy(toV(dx + dw / 2, dy - 8, heightAt(dx + dw / 2, dy) + 2));
     g.add(dumpLabel);
+    S.layoutLabels?.dumps?.set(dump.id, dumpLabel.element);
 
     // Engineered gravel access ramp, top multi-bay tipping pad, crest safety berm & spreading dozer
     if (!isTopsoil && (dump.tip_point || dump.tonnes > 0)) {
@@ -1441,6 +1525,7 @@ function buildLayout(layout) {
     const plLabel = label(`${pl.route_label || 'Plant'} ${pl.id} (${fmt(pl.throughput_tpd)} t/d · ${pl.state} · ${prodTxt})`, 'label label-facility');
     plLabel.position.copy(toV(px + pw / 2, py + plLen + 5, z0 + 15));
     g.add(plLabel);
+    S.layoutLabels?.plants?.set(pl.id, plLabel.element);
   }
 
   // Render Tailings Storage Facilities (perimeter embankments + sandy tailings beach + scaled decant supernatant pond + live slurry spigot).
@@ -1575,6 +1660,7 @@ function buildLayout(layout) {
     );
     tsfLabel.position.copy(toV(tx + tw / 2, ty + tl + 6, baseZ + h + 3));
     g.add(tsfLabel);
+    S.layoutLabels?.tsfs?.set(tsf.id, tsfLabel.element);
   }
 
   // Helper: check if a 2D segment crosses or passes near any haul road (so conveyors build an 8.5 m truck overpass!)
@@ -1743,6 +1829,7 @@ function buildLayout(layout) {
     const cvTag = label(`Conveyor ${cv.id} (${Math.round(cv.length_m || 0)} m · ${rateTxt})`, 'label label-facility');
     cvTag.position.copy(toV(midPt[0], midPt[1], heightAt(midPt[0], midPt[1]) + 6.0));
     g.add(cvTag);
+    S.layoutLabels?.conveyors?.set(cv.id, cvTag.element);
   }
 
   // Render Twin HDPE Slurry Discharge + Reclaim Water Return Pipelines.
@@ -1918,6 +2005,7 @@ function buildLayout(layout) {
     const wpTag = label(`${wp.label} ${wp.id} (${pctFill}% · ${fmt(wp.volume_m3)} / ${fmt(wp.capacity_m3)} m³)`, 'label label-facility');
     wpTag.position.copy(toV(wx + ww / 2, wy + wl + 5, baseZ + h + 2.5));
     g.add(wpTag);
+    S.layoutLabels?.ponds?.set(wp.id, wpTag.element);
   }
 
   // Render Diversion & Drainage Open Channels (with animated water-flow chevrons)
@@ -2826,15 +2914,111 @@ function setSubsurfaceOpen(open) {
   }
 }
 
+function layoutStructuralKey(layout, bpStat) {
+  const q = (v, step) => Math.round((Number(v) || 0) / step);
+  return JSON.stringify({
+    bpStat,
+    roads: layout.roads || null,
+    pits: (layout.pits || []).map((p) => [
+      p.id, p.rect, p.depth, p.bench_height, p.batter_angle_deg, p.berm_width_m,
+      p.current_bench, p.ramp, p.topsoil_stripped, p.overburden_free_dig_done,
+      p.pushback_count, p.loading_point, q(p.topsoil_stripped_m3, 200),
+    ]),
+    dumps: (layout.dumps || []).map((d) => [
+      d.id, d.kind, d.waste_class, d.rect, d.lift_height, d.max_lifts,
+      d.capacity_state, d.extension_count, d.tip_point,
+      (d.tonnes || 0) > 0, q(d.loose_m3, 2500), q(d.rehab_frac, 0.05),
+    ]),
+    plants: (layout.plants || []).map((pl) => [
+      pl.id, pl.rect, pl.route, pl.state, pl.throughput_tpd,
+    ]),
+    tsfs: (layout.tsfs || []).map((t) => [
+      t.id, t.rect, t.dam_height_m, t.min_freeboard_m, t.raises_count,
+      q(t.beach_height_m, 0.25), q(t.pond_depth_m, 0.20), q(t.freeboard_m, 0.25),
+    ]),
+    water_ponds: (layout.water_ponds || []).map((w) => [
+      w.id, w.rect, w.kind, w.depth_m, w.capacity_m3,
+      q(w.capacity_m3 > 0 ? w.volume_m3 / w.capacity_m3 : 0, 0.04),
+    ]),
+    conveyors: (layout.conveyors || []).map((c) => [
+      c.id, c.stockpile_id, c.plant_id, c.points, c.state,
+    ]),
+    pipelines: layout.pipelines || null,
+    channels: layout.channels || null,
+    water_pipes: layout.water_pipes || null,
+    pumps: layout.pumps || null,
+  });
+}
+
+function updateLayoutLabelTexts(layout) {
+  const lbls = S.layoutLabels;
+  if (!lbls) return;
+  for (const dump of layout.dumps || []) {
+    const el = lbls.dumps?.get(dump.id);
+    if (!el) continue;
+    if (dump.kind === 'ore') {
+      const baseName = `Ore stockpile ${dump.id}`;
+      if (dump.tonnes > 0) {
+        const gTxt = S.deposit === 'copper'
+          ? `${Number(dump.cu_pct || 0).toFixed(2)}% Cu`
+          : (S.deposit === 'iron'
+            ? `${Number(dump.fe_pct || 0).toFixed(1)}% Fe`
+            : `${Number(dump.grade_gt || 0).toFixed(2)} g/t`);
+        el.textContent = `${baseName} (${fmt(dump.tonnes)} t @ ${gTxt})`;
+      } else {
+        el.textContent = baseName;
+      }
+    } else if (dump.waste_class === 'paf') {
+      const baseName = `PAF dump ${dump.id}`;
+      el.textContent = dump.tonnes > 0 ? `${baseName} (${fmt(dump.tonnes)} t PAF)` : baseName;
+    } else if (dump.kind === 'topsoil') {
+      const baseName = `Topsoil pile ${dump.id}`;
+      el.textContent = dump.tonnes > 0 ? `${baseName} (${fmt(dump.tonnes)} t saved)` : baseName;
+    }
+  }
+  for (const pl of layout.plants || []) {
+    const el = lbls.plants?.get(pl.id);
+    if (!el) continue;
+    const prodTxt = pl.fe_recovered_t > 0
+      ? `${fmt(pl.fe_recovered_t)} t Fe`
+      : (pl.cu_recovered_t > 0 && pl.gold_recovered_oz > 0
+        ? `${fmt(pl.gold_recovered_oz, 1)} oz Au · ${fmt(pl.cu_recovered_t, 1)} t Cu`
+        : (pl.cu_recovered_t > 0 ? `${fmt(pl.cu_recovered_t, 1)} t Cu` : `${fmt(pl.gold_recovered_oz, 1)} oz Au`));
+    el.textContent = `${pl.route_label || 'Plant'} ${pl.id} (${fmt(pl.throughput_tpd)} t/d · ${pl.state} · ${prodTxt})`;
+  }
+  for (const tsf of layout.tsfs || []) {
+    const el = lbls.tsfs?.get(tsf.id);
+    if (!el) continue;
+    el.textContent = `TSF ${tsf.id} (${fmt(tsf.solids_t)} t · pond ${fmt(tsf.pond_volume_m3)} m³ · FB ${Number(tsf.freeboard_m).toFixed(1)} m)`;
+  }
+  for (const cv of layout.conveyors || []) {
+    const el = lbls.conveyors?.get(cv.id);
+    if (el) {
+      const rateTxt = Number(cv.rate_tph ?? 0) > 0
+        ? `${fmt(cv.rate_tph, 1)} t/h · ${fmt(cv.utilization_pct ?? 0, 0)}%`
+        : String(cv.state || 'standby').replace(/_/g, ' ');
+      el.textContent = `Conveyor ${cv.id} (${Math.round(cv.length_m || 0)} m · ${rateTxt})`;
+    }
+  }
+  for (const wp of layout.water_ponds || []) {
+    const el = lbls.ponds?.get(wp.id);
+    if (!el) continue;
+    const fillFrac = wp.capacity_m3 > 0 ? Math.max(0, Math.min(1, wp.volume_m3 / wp.capacity_m3)) : 0;
+    el.textContent = `${wp.label} ${wp.id} (${Math.round(fillFrac * 100)}% · ${fmt(wp.volume_m3)} / ${fmt(wp.capacity_m3)} m³)`;
+  }
+}
+
 function updateLayout(layout) {
   if (!layout) return;
   S.lastLayout = layout;
   updateDrillholes(layout.drillholes);
   renderCoreLog();
-  const { drillholes: _dh, ...rest } = layout;
   const bpStat = S.lastBlueprint?.facility_status || {};
-  const key = JSON.stringify({ rest, bpStat });
-  if (key === S.layoutKey) return;
+  const key = layoutStructuralKey(layout, bpStat);
+  if (key === S.layoutKey) {
+    updateLayoutLabelTexts(layout);
+    return;
+  }
   S.layoutKey = key;
   buildLayout(layout);
   refreshAssignOptions();
@@ -6647,7 +6831,9 @@ function updateNewsTicker(news) {
   if (pending) {
     el.classList.add('breaking');
     el.textContent = `BREAKING: ${pending.ticker_label} — Decide!`;
-    if (_lastShownEventId !== pending.id) {
+    const otherModalOpen = ($('campaign-panel') && !$('campaign-panel').hidden)
+      || ($('mentor-panel') && !$('mentor-panel').hidden);
+    if (_lastShownEventId !== pending.id && !otherModalOpen) {
       _lastShownEventId = pending.id;
       openNewsEventModal(pending);
     }
@@ -8663,6 +8849,7 @@ window.__PITCRAFT_AUDIT__ = {
       estFps: d50 > 0 ? Number((1000 / d50).toFixed(1)) : 0,
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
+      layoutRebuilds: S.layoutRebuildCount || 0,
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
       constructionRigs: S.constructionRigs.length,
