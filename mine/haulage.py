@@ -1648,7 +1648,7 @@ class MineSim:
                 pm = self.events.price_mult(now_s)
                 if abs(pm - 1.0) > 1e-6:
                     au_base = (res["gold_recovered_g"] / 31.1034768) * float(ec.get("gold_price_usd_oz", 2600.0))
-                    cu_base = res["cu_recovered_t"] * float(ec.get("copper_price_usd_t", 9120.0))
+                    cu_base = res["cu_recovered_t"] * float(ec.get("copper_price_usd_t", 9000.0))
                     fe_base = res["fe_recovered_t"] * float(ec.get("iron_price_usd_t", 110.0))
                     self.event_revenue_delta_usd += (au_base + cu_base + fe_base) * (pm - 1.0)
                 wear = self.events.plant_wear_usd_t(now_s)
@@ -3924,6 +3924,10 @@ class MineSim:
         g_m = self.route_grade_metrics() if gm is None else gm
         kr = compute_kuz_ram(self.powder_factor, density_t_m3=self.density)
         primary_pl = next(iter(self.mine_layout.plants.values()), None)
+        ore_by_route: dict[str, float] = {}
+        for pl in self.mine_layout.plants.values():
+            if pl.ore_processed_t > EPS:
+                ore_by_route[pl.route] = ore_by_route.get(pl.route, 0.0) + float(pl.ore_processed_t)
         en = compute_energy_carbon_ledger(
             self.cfg,
             dug_t=self.dug_t,
@@ -3933,6 +3937,7 @@ class MineSim:
             plant_route=(primary_pl.route if primary_pl is not None else "cil"),
             max_route_grade_pct=g_m["max_route_grade_pct"],
             mill_energy_mult=kr["mill_energy_mult"],
+            plant_ore_by_route=ore_by_route or None,
         )
         return {
             "powder_factor_kg_t": kr["powder_factor_kg_t"],
@@ -4015,25 +4020,35 @@ class MineSim:
         lc = self.lifecycle_economics(econ)
         wb = self.water_balance()
         primary_tsf = self._primary_tsf()
-        pit_for_geo = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
-        if pit_for_geo is not None:
+        all_pits = list(self.mine_layout.pits.values())
+        if not all_pits and self.pit is not None:
+            all_pits = [self.pit]
+        pit_for_geo = self.pit or (all_pits[0] if all_pits else None)
+        if all_pits:
             pd = self.cfg.get("pit_design", {})
-            px, py, pw, pl = pit_for_geo.rect
-            gt = evaluate_pit_stability(
-                depth_m=pit_for_geo.depth,
-                bench_height_m=pit_for_geo.bench_height,
-                batter_angle_deg=pit_for_geo.batter_angle_deg,
-                berm_width_m=pit_for_geo.berm_width_m,
-                density_t_m3=self.density,
-                overburden_depth_m=self.block_model.overburden_depth_m,
-                oxide_depth_m=self.block_model.oxide_depth_m,
-                transition_depth_m=self.block_model.transition_depth_m,
-                dewatering_on=self.dewatering_on,
-                pit_water_m3=getattr(self.water, "pit_water_m3", 0.0),
-                pit_area_m2=pw * pl,
-                min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
-                critical_fos=float(pd.get("critical_fos", 1.10)),
-            )
+            tot_pit_area = sum(max(1.0, float(p.rect[2] * p.rect[3])) for p in all_pits)
+            pit_water = getattr(self.water, "pit_water_m3", 0.0)
+            gt = None
+            for pit_obj in all_pits:
+                px, py, pw, pl = pit_obj.rect
+                p_area = max(1.0, float(pw * pl))
+                cand = evaluate_pit_stability(
+                    depth_m=pit_obj.depth,
+                    bench_height_m=pit_obj.bench_height,
+                    batter_angle_deg=pit_obj.batter_angle_deg,
+                    berm_width_m=pit_obj.berm_width_m,
+                    density_t_m3=self.density,
+                    overburden_depth_m=self.block_model.overburden_depth_m,
+                    oxide_depth_m=self.block_model.oxide_depth_m,
+                    transition_depth_m=self.block_model.transition_depth_m,
+                    dewatering_on=self.dewatering_on,
+                    pit_water_m3=pit_water * (p_area / tot_pit_area),
+                    pit_area_m2=p_area,
+                    min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
+                    critical_fos=float(pd.get("critical_fos", 1.10)),
+                )
+                if gt is None or float(cand["wall_fos"]) < float(gt["wall_fos"]):
+                    gt = cand
         else:
             gt = None
         plant_list = list(self.mine_layout.plants.values())

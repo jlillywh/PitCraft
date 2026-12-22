@@ -28,8 +28,9 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V20** | WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene: `<main>` viewport landmark, 100% labeled controls (`6` subsurface/chat controls fixed), unique IDs, zero inline handlers, `:focus-visible` & `modeler_audit.mjs` | `tests/verify/test_v20_a11y_and_contracts.py` + `scripts/modeler_audit.mjs` | ✅ PASS (3/3) |
 | **V21** | 3-Pillar Mine Engineering Report & Bit-for-Bit Export Determinism: `/api/export/report.md`, `/api/export/water.csv`, `/api/export/economics.csv` live telemetry parity & byte-identical replay determinism | `tests/verify/test_v21_report_and_determinism.py` | ✅ PASS (2/2) |
 | **V22** | Kuz-Ram Blasting, Scope 1/2 Energy & Carbon Ledger & Export Key Parity: PF clamping/monotonicity, all 4 route kWh/t hand calcs & live `diesel_total_l`/`plant_kwh` export fix | `tests/verify/test_v22_energy_blast_and_export_parity.py` | ✅ PASS (6/6) |
-| **V23** | Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`): all 403 pytest tests across Phases 1–18 & V1–V22 + Pillar-4 6-viewport/theme + 6-stage `modeler_audit.mjs` | `pytest --durations=10` + `pillar4_gui_audit.mjs` + `modeler_audit.mjs` | ✅ PASS (0 failures) |
 | **V23** | Road/Pipe Rerouting CAPEX & Active-Route Sync, Route Profile & Dev Inbox Robustness: fixed stale `sim.route` on reroute, eliminated 2× reroute CAPEX double-counting & hardened waypoint bounds/NaN checks | `tests/verify/test_v23_reroute_capex_and_inbox_robustness.py` | ✅ PASS (4/4) |
+| **V24** | Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`): all 403 pytest tests across Phases 1–18 & V1–V22 + Pillar-4 6-viewport/theme + 6-stage `modeler_audit.mjs` | `pytest --durations=10` + `pillar4_gui_audit.mjs` + `modeler_audit.mjs` | ✅ PASS (0 failures) |
+| **V25** | Multi-Pit, Multi-Plant & Multi-TSF Concurrent Operations Robustness: governing minimum `wall_fos` across all pits, route-weighted multi-plant Scope 2 kWh/t & independent 2-TSF freeboard interlock isolation | `tests/verify/test_v25_multi_facility_operations_robustness.py` | ✅ PASS (3/3) |
 
 ---
 
@@ -330,7 +331,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 
 ---
 
-## Stage V23 — Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`)
+## Stage V24 — Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`)
 
 - **Full pytest suite (`pytest --durations=10 -q`):** `100%` pass (`0` failures across all Phases 1–18, Stages V1–V22, and `tests/test_my_checks.py`; slowest test `test_v9_independent_reference_model` at `54.3 s`; V20–V22 all `< 3 s` each).
 - **Browser & Visual Gates:** `pillar4_gui_audit.mjs` (`6/6` Desktop/Tablet/Phone × Dark/Light + `3/3` commodity journeys, `0` errors) and `modeler_audit.mjs` (`6/6` stages, `0` errors) all green.
@@ -350,3 +351,18 @@ Every mine-building stage is verified against strict conservation invariants, in
   1. `mine/haulage.py` & `mine/tools.py`: Completing a `road_reroute` (staged Blueprint or immediate) replaced `layout.roads` without updating `sim.route` (`self._resolve_route()`), leaving trucks and `route_grade_metrics()` on the old deleted polyline. Fixed both paths to refresh `sim.route` immediately.
   2. `mine/haulage.py` & `mine/tools.py`: Both `road_reroute` and `pipe_reroute` added `capex_delta` to `earthworks_capex_usd` even though `compute_layout_capex()` already prices the updated `layout.roads` / `layout.water_pipes` length — double-counting every reroute extension 2×! Removed the duplicate `earthworks_capex_usd` addition.
   3. `mine/tools.py`: Added map-bounds and finite-number (`math.isfinite`) waypoint validation to both `reroute_haul_road()` and `reroute_water_pipe()` (`9/9` V23 + Phase 13D + owner checks green).
+
+---
+
+## Stage V25 — Multi-Pit, Multi-Plant & Multi-TSF Concurrent Operations (`tests/verify/test_v25_multi_facility_operations_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Multi-pit governing minimum `wall_fos` | Pit 1 safe (`60°/5m`) + Pit 2 unsafe (`84°/0.5m`, `40 m`, un-dewatered) | `sim.stats()["wall_fos"]` equals Pit 2 (`< 1.30`) & fails M1 Star 3; flattening Pit 2 restores `>= 1.30` | Exact governing minimum | `0` | ✅ PASS |
+| Concurrent 2-Plant (`heap_leach` 6 kWh/t + `cil` 26 kWh/t) + 2-TSF milling, Scope 2 electricity & conservation | `AU-EASY-101` (24 h, `10 kt` per stockpile) | Both plants mill independently; only CIL discharges solids to TSF 1; `plant_kwh == (pl1*6 + pl2*26)*e_mult`; closed mass/water/solids/cash | Exact weighted `plant_kwh` & closure | `< 1.5 kWh` / `< $0.15` | ✅ PASS |
+| Independent 2-TSF freeboard interlock isolation | Plant 1 → TSF 1 (`0.25 m` FB) & Plant 2 → TSF 2 (`15 m` FB) | Plant 1 halts (`tsf_full_halt`, `0 t`), Plant 2 stays `running` (`> 800 t`), closed water balance | Complete isolation | `< 1e-3 m³` | ✅ PASS |
+
+- **Real multi-facility bugs caught & fixed during V25 (`mine/haulage.py`, `mine/energy_blast.py`):**
+  1. `mine/haulage.py:stats()`: Previously evaluated `wall_fos` only on `self.pit` (Pit 1), hiding an unsafe second pit (`FoS < 1.30`) behind a safe first pit. Now evaluates all pits and reports the governing site-wide minimum `wall_fos`.
+  2. `mine/energy_blast.py` & `mine/haulage.py:energy_and_blast_metrics()`: Previously multiplied total site `ore_processed_t` by Plant 1's route intensity (`6 kWh/t` heap leach) even when a 2nd CIL/Flotation plant (`26 kWh/t`) ran alongside it (underestimating Scope 2 electricity up to 3×). Added `plant_ore_by_route` weighting across all active plants.
+  3. `mine/haulage.py:_advance_plant()`: Aligned fallback `copper_price_usd_t` (`9120.0 → 9000.0`) with `mine/plant.py` and `pitcraft.toml` (`19/19` V25 + V22 + V11 + owner checks green).
