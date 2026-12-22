@@ -2711,11 +2711,16 @@ def describe_mine(world: World) -> dict:
             ]
             lines.append("Slurry Pipelines: " + "; ".join(pp_parts))
         if layout.water_ponds:
-            wp_parts = [
-                f"{wp.label} {wpid} ({wp.kind}): {wp.rect[2]:g}x{wp.rect[3]:g}x{wp.depth_m:g} m "
-                f"at ({wp.rect[0]:g}, {wp.rect[1]:g}) ({wp.volume_m3:,.0f}/{wp.usable_capacity_m3:,.0f} m3)"
-                for wpid, wp in sorted(layout.water_ponds.items())
-            ]
+            wp_parts = []
+            for wpid, wp in sorted(layout.water_ponds.items()):
+                ov_tag = (
+                    f", OVERFLOW {wp.overflow_m3:,.0f} m3 (+{wp.last_overflow_m3_day:,.0f} m3/d)"
+                    if wp.overflow_m3 > 1.0 or wp.last_overflow_m3_day > 0.5 else ""
+                )
+                wp_parts.append(
+                    f"{wp.label} {wpid} ({wp.kind}): {wp.rect[2]:g}x{wp.rect[3]:g}x{wp.depth_m:g} m "
+                    f"at ({wp.rect[0]:g}, {wp.rect[1]:g}) ({wp.volume_m3:,.0f}/{wp.usable_capacity_m3:,.0f} m3{ov_tag})"
+                )
             lines.append("Water Ponds: " + "; ".join(wp_parts))
         if layout.channels:
             ch_parts = [
@@ -2776,6 +2781,28 @@ def describe_mine(world: World) -> dict:
             )
         else:
             lines.append("Excavator: unassigned (0 trucks)")
+
+        bp_snap = sim.blueprint.snapshot()
+        if bp_snap["mode"] or bp_snap["total_tasks"] > 0:
+            act = bp_snap.get("active_task")
+            act_str = (
+                f", building {act['label']} ({act['progress'] * 100:.0f}%)"
+                if act else ""
+            )
+            lines.append(
+                f"Blueprint: mode={'ON' if bp_snap['mode'] else 'OFF'}, "
+                f"{bp_snap['built_tasks']}/{bp_snap['total_tasks']} built, "
+                f"{bp_snap['unapproved_tasks']} unapproved{act_str} "
+                f"(est. CAPEX ${bp_snap['total_capex_usd']:,.0f}, {bp_snap['remaining_hours']:.1f} h left)"
+            )
+
+        ms = s.get("mission_status")
+        if ms:
+            lines.append(
+                f"Campaign Mission: M{ms['number']} ({ms['title']}) — "
+                f"{'PASSED' if ms['completed'] else 'IN PROGRESS'} "
+                f"({ms['stars']}/3 stars, {ms['passed_count']}/{ms['total_criteria']} criteria)"
+            )
 
         if s.get("feedback_alerts"):
             fb_parts = [
