@@ -580,6 +580,68 @@ class MineSim:
                 wp["length_m"] = round(sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])), 1)
                 self.expansion_actions_count += 1
 
+    def _apply_deferred_blueprint_grading(self, task) -> None:
+        """Apply deferred DEM pad/road earthworks grading when a Blueprint build task completes."""
+        k = str(task.kind).lower()
+        geom = task.geometry or {}
+        rate = float(self.cfg.get("economics", {}).get("earthworks_capex_usd_m3", 4.50))
+        excl: list[tuple[float, float, float, float]] = []
+        own_ref = task.facility_ref
+        for pid, p in self.mine_layout.pits.items():
+            if f"pit:{pid}" != own_ref:
+                excl.append(p.rect)
+        for did, d in self.mine_layout.dumps.items():
+            if f"dump:{did}" != own_ref:
+                excl.append(d.rect)
+        for plid, pl in self.mine_layout.plants.items():
+            if f"plant:{plid}" != own_ref:
+                excl.append(pl.rect)
+        for tid, tsf in self.mine_layout.tsfs.items():
+            if f"tsf:{tid}" != own_ref:
+                excl.append(tsf.rect)
+        for wpid, wp in self.mine_layout.water_ponds.items():
+            if f"pond:{wpid}" != own_ref:
+                excl.append(wp.rect)
+
+        if k == "road":
+            pts = geom.get("points") or []
+            if len(pts) < 2:
+                return
+            roads_cfg = self.cfg.get("roads", {})
+            g = self.terrain.grade_road_corridor(
+                pts,
+                width_m=float(roads_cfg.get("corridor_width_m", 12.0)),
+                skirt_m=4.0,
+                exclude_rects=excl,
+                max_grade=float(roads_cfg.get("max_grade", 0.10)),
+            )
+        elif k in ("dump", "stockpile", "paf_dump", "topsoil", "water_pond", "plant", "tsf"):
+            rect = geom.get("rect")
+            if not rect or len(rect) < 4:
+                return
+            skirt_m = float(self.cfg.get("roads", {}).get("pad_skirt_m", 6.0))
+            g = self.terrain.grade_pad(rect[0], rect[1], rect[2], rect[3], skirt_m=skirt_m, exclude_rects=excl)
+            if g.get("graded") and task.target_id is not None:
+                tid = int(task.target_id)
+                if k in ("dump", "stockpile", "paf_dump", "topsoil") and tid in self.mine_layout.dumps:
+                    dmp = self.mine_layout.dumps[tid]
+                    if dmp.placed_loose_m3 <= EPS:
+                        dmp.base = self.terrain.flat[dmp.order].copy()
+                elif k == "water_pond" and tid in self.mine_layout.water_ponds:
+                    wp = self.mine_layout.water_ponds[tid]
+                    wp.base_elevation_m = float(self.terrain.flat[wp.cells].mean())
+                elif k == "tsf" and tid in self.mine_layout.tsfs:
+                    tsf = self.mine_layout.tsfs[tid]
+                    tsf.base_elevation_m = float(self.terrain.flat[tsf.cells].mean())
+        else:
+            return
+
+        if g.get("graded"):
+            ew_m3 = float(g.get("earthworks_m3", 0.0))
+            self.earthworks_cut_m3 += float(g.get("cut_m3", 0.0))
+            self.earthworks_fill_m3 += float(g.get("fill_m3", 0.0))
+            self.earthworks_capex_usd += ew_m3 * rate
+
     def _advance_construction(self, dt: float) -> None:
         if dt <= EPS or not self.blueprint.has_pending_approved():
             return
@@ -593,6 +655,8 @@ class MineSim:
                 if not repriced:
                     self.earthworks_capex_usd += float(task.capex_usd)
                 self._apply_completed_blueprint_task(task)
+            elif (task.payload or {}).get("defer_grading"):
+                self._apply_deferred_blueprint_grading(task)
         if was_blocked and not self.blueprint.has_unbuilt_core_works():
             # Core early works, roads, and pads are built -> wake any waiting excavators!
             if not self._blast_event.triggered:

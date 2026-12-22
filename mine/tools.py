@@ -1215,6 +1215,8 @@ def _existing_facility_rects(world: World) -> list[tuple[float, float, float, fl
 
 
 def _apply_pad_grading(world: World, rect: tuple[float, float, float, float]) -> tuple[dict, str]:
+    if world.sim.blueprint.mode:
+        return {"graded": False, "deferred_to_blueprint": True}, ""
     skirt_m = float(world.cfg.get("roads", {}).get("pad_skirt_m", 6.0))
     excl = _existing_facility_rects(world)
     g = world.sim.terrain.grade_pad(rect[0], rect[1], rect[2], rect[3], skirt_m=skirt_m, exclude_rects=excl)
@@ -1232,6 +1234,8 @@ def _apply_pad_grading(world: World, rect: tuple[float, float, float, float]) ->
 
 
 def _apply_road_grading(world: World, points: list[list[float]]) -> tuple[dict, str]:
+    if world.sim.blueprint.mode:
+        return {"graded": False, "deferred_to_blueprint": True}, ""
     roads_cfg = world.cfg.get("roads", {})
     corridor_w = float(roads_cfg.get("corridor_width_m", 12.0))
     max_g = float(roads_cfg.get("max_grade", 0.10))
@@ -1352,6 +1356,7 @@ def _register_confirmed_in_blueprint(world: World, prop: dict, res: dict) -> dic
                 geometry={"points": pts},
                 capex_usd=rcap,
                 length_m=rlen,
+                payload={"defer_grading": True},
             )
             tids.append(t.id)
         world.sim.record_cashflow_point(force=True)
@@ -1394,6 +1399,7 @@ def _register_confirmed_in_blueprint(world: World, prop: dict, res: dict) -> dic
         "pump": f"Pump Station {obj_id}",
     }
     label = lbl_map.get(kind, f"{kind.replace('_', ' ').title()} {obj_id}")
+    defer_grade = kind in ("road", "dump", "stockpile", "paf_dump", "topsoil", "water_pond", "plant", "tsf")
     task = bp.add_task(
         kind,
         label,
@@ -1402,6 +1408,7 @@ def _register_confirmed_in_blueprint(world: World, prop: dict, res: dict) -> dic
         capex_usd=capex,
         length_m=length_m,
         area_m2=area_m2,
+        payload={"defer_grading": True} if defer_grade else None,
     )
     if kind == "plant" and obj_id is not None and obj_id in layout.plants:
         layout.plants[obj_id].state = "planned"
