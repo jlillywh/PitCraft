@@ -36,6 +36,7 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V28** | Blueprint `dt`-Invariance, Stage 5 Expansion CAPEX Honesty, Save Security & World Guards: leftover-time `step(dt_s)` carryover, progressive Stage 5 CAPEX burn, PAF `dump_extension` 2× CAPEX double-count fix, save sanitization & World tick/click guards | `tests/verify/test_v28_construction_save_world_robustness.py` | ✅ PASS (4/4) |
 | **V29** | Complete Engineering Lab Bundle ZIP & Export Link Integrity: deterministic `/api/export/bundle.zip` byte-identical to all 4 standalone exports + 100% HTTP 200 verification of all `/api/export/*` UI links | `tests/verify/test_v29_export_bundle_and_hygiene.py` | ✅ PASS (2/2) |
 | **V30** | DEM Drillhole & 3D IDW Elevation Alignment, Progressive Topsoil Stripping & Blasting Lifecycle: `collar_z` drillhole fix (no mid-air assays), 3D IDW `z_mid` elevation alignment & DEM infill convergence, zero double-strip topsoil sync & active-windrow flush, free-dig OB + ANFO/CO₂e closure | `tests/verify/test_v30_dem_subsurface_topsoil_blast_robustness.py` | ✅ PASS (4/4) |
+| **V31** | Full Post-Release Regression Gate (`feat/pitcraft-next-after-1221` after V25–V30): complete `422`-test `pytest -q` suite across Phases 1–18 & V1–V30 + Pillar-4 6-viewport/theme & 3-commodity GUI audit | `pytest -q` + `pillar4_gui_audit.mjs` | ✅ PASS (0 failures) |
 
 ---
 
@@ -438,3 +439,10 @@ Every mine-building stage is verified against strict conservation invariants, in
   2. `mine/subsurface.py:interpolate_drillholes_idw()`: Previously mapped drill samples using collar-relative depth `0.5*(from_m + to_m)` instead of elevation-relative `ground_elevation_m - iv["z_mid"]`, floating valley drill assays 15–35 m above terrain in 3D IDW. Fixed to use `z_mid` (bit-for-bit identical on flat ground; exact 3D elevation alignment on DEMs).
   3. `mine/terrain.py:Pit.strip_topsoil_step()`: Previously failed to record stripped cells in `self.topsoil_cell_done`, allowing double-stripping if mixed with `strip_topsoil_lane_band()` or `strip_topsoil()`. Fixed to check and update `topsoil_cell_done`.
   4. `mine/haulage.py:_resolve_topsoil_route()` & `strip_topsoil()`: Previously raised `ValueError("Topsoil has already been stripped")` if `strip_topsoil()` was called to flush an active progressive windrow/truck haul after dozers finished clearing the pit cells. Allowed `allow_active_flush=True` so `strip_topsoil()` cleanly flushes remaining windrow/truck mass to the Topsoil Pile with `0.0 t` loss (`50/50` V30 + V12 + V15 + geology + subsurface + terrain + owner checks + `6/6` `modeler_audit.mjs` green).
+
+---
+
+## Stage V31 — Full Post-Release Regression Gate (`feat/pitcraft-next-after-1221`)
+
+- **Complete pytest suite (`pytest -q`):** `100%` pass (`0` failures across all `422` tests spanning Phases 1–18, Stages V1–V30, and `tests/test_my_checks.py`).
+- **Pillar-4 Cross-Viewport & Commodity GUI Audit (`scripts/pillar4_gui_audit.mjs`):** `6/6` Desktop/Tablet/Phone × Dark/Light layouts (`0` overlaps, `0` horizontal overflow) and `3/3` commodity journeys (`gold_heap_leach`, `copper_flotation`, `iron_beneficiation`, HUD=API exact, `0` errors) passed.
