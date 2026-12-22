@@ -56,6 +56,19 @@ def test_greenfield_blueprint_to_staged_construction_to_operations_and_save_roun
     assert bp0["core_ready"] is False
     assert w.layout.plants[1].state == "planned"
 
+    # Strict pre-approval gate: advancing simulated time without approving builds NOTHING!
+    w.advance(48 * 3600)
+    bp_unapp = w.sim.blueprint.snapshot()
+    assert bp_unapp["built_tasks"] == 0
+    assert bp_unapp["unapproved_tasks"] == 9
+    assert bp_unapp["early_works"] is None
+    assert bp_unapp["core_ready"] is False
+    assert w.sim.economics()["capex_usd"] == pytest.approx(0.0, abs=1.0)
+    assert w.sim.dug_t == pytest.approx(0.0, abs=1e-6)
+    assert w.sim.ore_processed_t == pytest.approx(0.0, abs=1e-6)
+    for ref, st in bp_unapp["facility_status"].items():
+        assert st == "planned", f"{ref} must remain planned before blueprint approval"
+
     # 2. Approve blueprint -> auto-inserts Stage 1 Early Works (laydown, office, access road)
     r_app = tools.approve_blueprint(w, start_sim=False)
     assert r_app["ok"]
@@ -123,10 +136,22 @@ def test_unified_blueprint_expansions_build_progressively_during_operations():
     r3 = tools.draft_blueprint_expansion(w, kind="tsf_raise", target_id=1, raise_m=3.0)
     assert r3["ok"], r3
 
-    # Before approval, NOTHING has mutated yet!
+    # Before approval, NOTHING has mutated — even if simulated time advances 48 h!
     assert pit.rect == pit_rect_before
     assert sp.rect == sp_rect_before
     assert tsf.dam_height_m == pytest.approx(tsf_h_before)
+    earthworks_before = w.sim.earthworks_capex_usd
+    w.advance(48 * 3600)
+    assert pit.rect == pit_rect_before
+    assert pit.pushback_count == 0
+    assert sp.rect == sp_rect_before
+    assert sp.extension_count == 0
+    assert tsf.dam_height_m == pytest.approx(tsf_h_before)
+    assert w.sim.earthworks_capex_usd == pytest.approx(earthworks_before, abs=1e-6)
+    bp_exp_unapp = w.sim.blueprint.snapshot()
+    assert bp_exp_unapp["unapproved_tasks"] == 3
+    assert bp_exp_unapp["built_tasks"] == 0
+    dug_before = w.sim.dug_t
 
     # Approve blueprint expansions -> build progressively while mining continues!
     assert tools.approve_blueprint(w, start_sim=False)["ok"]

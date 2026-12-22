@@ -188,6 +188,23 @@ async function main() {
     const stPlanned = await (await fetch(`${baseUrl}/api/state`)).json();
     assert(stPlanned.blueprint.unapproved_tasks === 11, `Expected 11 planned tasks, got ${stPlanned.blueprint.unapproved_tasks}`);
     assert(stPlanned.stats.capex_usd === 0, `Expected $0 upfront CAPEX in Blueprint Mode, got ${stPlanned.stats.capex_usd}`);
+
+    // Strict gate check: advancing 24 h BEFORE clicking Approve & Build must build NOTHING!
+    await api('/api/command', { text: 'advance 24 h' });
+    const stStillUnapproved = await (await fetch(`${baseUrl}/api/state`)).json();
+    assert(stStillUnapproved.blueprint.built_tasks === 0, `Unapproved blueprint built ${stStillUnapproved.blueprint.built_tasks} tasks!`);
+    assert(stStillUnapproved.blueprint.unapproved_tasks === 11, `Expected 11 unapproved tasks after advance`);
+    assert(stStillUnapproved.stats.capex_usd === 0, `Expected $0 CAPEX before approval, got ${stStillUnapproved.stats.capex_usd}`);
+    assert(stStillUnapproved.stats.tonnes_dug === 0, `Expected 0 t dug before approval, got ${stStillUnapproved.stats.tonnes_dug}`);
+    assert(stStillUnapproved.stats.ore_processed_t === 0, `Expected 0 t processed before approval`);
+
+    // AI Blueprint Mentor check directly inside Blueprint UI BEFORE approval
+    await cdp.evalJS(`document.getElementById('btn-bp-mentor')?.click()`);
+    await waitFor(`!document.getElementById('mentor-panel')?.hidden && document.querySelectorAll('#mentor-findings .mentor-card').length >= 1`, 'Blueprint Mentor review shown before approval');
+    const mentorTxt = await cdp.evalJS(`document.getElementById('mentor-panel')?.textContent || ''`);
+    assert(mentorTxt.includes('Year-3') || mentorTxt.includes('TSF') || mentorTxt.includes('storm'), `Expected concrete engineering findings in Mentor UI, got: ${mentorTxt.slice(0, 180)}`);
+    await cdp.evalJS(`document.getElementById('btn-mentor-close')?.click()`);
+
     await waitFor(`!document.getElementById('btn-bp-approve')?.hidden`, 'Approve & Build button visible');
     await sleep(300);
     await shot(path.join(OUT_DIR, '01_blueprint_2d_plan.png'));
@@ -227,6 +244,12 @@ async function main() {
     await waitFor(`!document.getElementById('btn-bp-approve')?.hidden`, 'Blueprint bar Approve button visible for drafted expansion');
     const stDraft = await (await fetch(`${baseUrl}/api/state`)).json();
     assert(JSON.stringify(stDraft.layout.pits[0].rect) === JSON.stringify(pitBefore), 'Pit rect mutated instantly instead of staging in Blueprint!');
+    assert(stDraft.blueprint.unapproved_tasks === 1, `Expected 1 unapproved expansion task, got ${stDraft.blueprint.unapproved_tasks}`);
+    // Advancing 24 h BEFORE approving the expansion must NOT build or mutate pit geometry!
+    await api('/api/command', { text: 'advance 24 h' });
+    const stDraftAfterWait = await (await fetch(`${baseUrl}/api/state`)).json();
+    assert(JSON.stringify(stDraftAfterWait.layout.pits[0].rect) === JSON.stringify(pitBefore), 'Unapproved expansion mutated pit rect after 24 h!');
+    assert(stDraftAfterWait.blueprint.unapproved_tasks === 1, 'Unapproved expansion should remain awaiting approval');
     await sleep(300);
     await shot(path.join(OUT_DIR, '04_blueprint_expansion_draft.png'));
 
