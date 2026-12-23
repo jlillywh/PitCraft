@@ -3857,6 +3857,29 @@ def remove_blueprint_task(
             elif k == "pump":
                 layout.pumps.pop(tid, None)
 
+            # Cascade-remove any unapproved Stage 5 expansion drafts targeting this removed facility
+            exp_kinds_by_parent = {
+                "pit": {"pit_pushback", "pit_redesign"},
+                "dump": {"dump_extension", "dump_lift"},
+                "stockpile": {"dump_extension", "dump_lift"},
+                "paf_dump": {"dump_extension", "dump_lift"},
+                "topsoil": {"dump_extension", "dump_lift"},
+                "waste": {"dump_extension", "dump_lift"},
+                "ore": {"dump_extension", "dump_lift"},
+                "tsf": {"tsf_raise"},
+                "plant": {"plant_expansion"},
+                "road": {"road_reroute"},
+                "water_pipe": {"pipe_reroute"},
+            }.get(k, set())
+            if exp_kinds_by_parent:
+                orphan_ids = [
+                    t.id for t in bp.tasks
+                    if t.stage == STAGE_EXPANSION and not t.approved and t.status == "planned"
+                    and t.target_id == tid and str(t.kind).lower() in exp_kinds_by_parent
+                ]
+                for oid in orphan_ids:
+                    bp.remove_unapproved_task(task_id=oid)
+
         sim.record_cashflow_point(force=True)
         snap = bp.snapshot()
 

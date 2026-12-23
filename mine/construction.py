@@ -421,6 +421,8 @@ class BlueprintPlan:
                     "dump_lift": "dump",
                     "tsf_raise": "tsf",
                     "plant_expansion": "plant",
+                    "road_reroute": "road",
+                    "pipe_reroute": "water_pipe",
                 }.get(str(t.kind).lower())
                 if tgt_prefix and t.target_id is not None:
                     tgt_ref = f"{tgt_prefix}:{t.target_id}"

@@ -562,22 +562,37 @@ class MineSim:
         elif k == "road_reroute":
             pts = [(float(p[0]), float(p[1])) for p in (pl.get("points") or [])]
             if len(pts) >= 2 and tid in self.mine_layout.roads.roads:
-                from .roads import RoadNetwork
-                rn = self.mine_layout.roads
-                other_polys = [
-                    [rn.nodes[n] for n in nids if n in rn.nodes]
-                    for other_id, nids in sorted(rn.roads.items())
-                    if other_id != tid
-                ]
-                new_rn = RoadNetwork(snap_m=rn.snap_m)
-                for poly in other_polys:
-                    if len(poly) >= 2:
-                        new_rn.add_road(poly)
-                new_rn.add_road(pts)
-                self.mine_layout.roads = new_rn
+                self.mine_layout.roads.replace_road(tid, pts)
+                roads_cfg = self.cfg.get("roads", {})
+                excl = (
+                    [p.rect for p in self.mine_layout.pits.values()]
+                    + [d.rect for d in self.mine_layout.dumps.values()]
+                    + [p.rect for p in self.mine_layout.plants.values()]
+                    + [t.rect for t in self.mine_layout.tsfs.values()]
+                    + [w.rect for w in self.mine_layout.water_ponds.values()]
+                )
+                g = self.terrain.grade_road_corridor(
+                    pts,
+                    width_m=float(roads_cfg.get("corridor_width_m", 12.0)),
+                    skirt_m=4.0,
+                    exclude_rects=excl,
+                    max_grade=float(roads_cfg.get("max_grade", 0.10)),
+                )
+                if g.get("graded"):
+                    ew_m3 = float(g.get("earthworks_m3", 0.0))
+                    rate = float(self.cfg.get("economics", {}).get("earthworks_capex_usd_m3", 4.50))
+                    self.earthworks_cut_m3 += float(g.get("cut_m3", 0.0))
+                    self.earthworks_fill_m3 += float(g.get("fill_m3", 0.0))
+                    self.earthworks_capex_usd += ew_m3 * rate
                 new_route = self._resolve_route()
                 if new_route is not None:
                     self.route = new_route
+                new_ore = self._resolve_ore_route()
+                if new_ore is not None:
+                    self.route_ore = new_ore
+                new_paf = self._resolve_paf_route()
+                if new_paf is not None:
+                    self.route_paf = new_paf
                 self.expansion_actions_count += 1
         elif k == "pipe_reroute":
             pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in (pl.get("points") or [])]
