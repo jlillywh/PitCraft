@@ -188,12 +188,14 @@ class BlueprintPlan:
         self._next_id: int = 1
         self.facility_status: dict[str, str] = {}
         self.early_works: dict[str, Any] | None = None
+        self.core_commissioned: bool = False
 
     def clear(self) -> None:
         self.tasks.clear()
         self._next_id = 1
         self.facility_status.clear()
         self.early_works = None
+        self.core_commissioned = False
 
     def get_status(self, ref: str) -> str:
         """Return 'planned', 'building', or 'built' (defaults to 'built' for legacy/direct builds)."""
@@ -511,6 +513,9 @@ class BlueprintPlan:
             else:
                 self.early_works["status"] = "planned"
 
+        if self.tasks and not self.has_unbuilt_core_works():
+            self.core_commissioned = True
+
         return capex_delta, completed
 
     def snapshot(self) -> dict[str, Any]:
@@ -548,6 +553,7 @@ class BlueprintPlan:
         return {
             "mode": bool(self.mode),
             "next_id": int(self._next_id),
+            "core_commissioned": bool(self.core_commissioned),
             "early_works": dict(self.early_works) if self.early_works else None,
             "facility_status": dict(self.facility_status),
             "tasks": [t.to_dict() for t in self.tasks],
@@ -565,4 +571,7 @@ class BlueprintPlan:
         bp.tasks = [ConstructionTask.from_dict(td) for td in (data.get("tasks") or [])]
         if bp.tasks:
             bp._next_id = max(bp._next_id, max(t.id for t in bp.tasks) + 1)
+        bp.core_commissioned = bool(
+            data.get("core_commissioned", bool(bp.tasks) and not bp.has_unbuilt_core_works())
+        )
         return bp

@@ -3405,6 +3405,8 @@ def preview_modification(
             }
 
         if k in ("plant_expansion", "plant_expand"):
+            if not world.layout.plants:
+                return {"ok": False, "message": "No processing plant built yet. Build a processing plant first."}
             plant = world.layout.plants.get(int(target_id))
             if plant is None:
                 return {"ok": False, "message": f"Unknown plant {target_id}."}

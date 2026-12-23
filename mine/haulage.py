@@ -16,7 +16,7 @@ import numpy as np
 import simpy
 
 from .config import bucket_payload_t, kmh_to_ms
-from .construction import BlueprintPlan, STAGE_EXPANSION
+from .construction import BlueprintPlan, STAGE_EARLY_WORKS, STAGE_EXPANSION
 from .energy_blast import compute_energy_carbon_ledger, compute_kuz_ram
 from .events import EventEngine
 from .geology import TROY_OZ_G, BlockModel, Drillhole, grams_to_oz
@@ -649,10 +649,79 @@ class MineSim:
             self.earthworks_fill_m3 += float(g.get("fill_m3", 0.0))
             self.earthworks_capex_usd += ew_m3 * rate
 
+    def _route_uses_unbuilt_road(self, route: Route | None) -> bool:
+        """True if ``route`` traverses a road segment belonging only to an unbuilt Blueprint road."""
+        if route is None or not self.blueprint.tasks:
+            return False
+        rn = self.mine_layout.roads
+        unbuilt_rids = [
+            rid for rid in rn.roads
+            if not self.blueprint.is_built(f"road:{rid}")
+        ]
+        if not unbuilt_rids:
+            return False
+        # Build edge sets (quantized endpoints) for built vs unbuilt roads
+        def _seg_key(a: tuple[float, float], b: tuple[float, float]):
+            pa = (round(float(a[0]), 2), round(float(a[1]), 2))
+            pb = (round(float(b[0]), 2), round(float(b[1]), 2))
+            return (pa, pb) if pa <= pb else (pb, pa)
+
+        built_edges = set()
+        unbuilt_edges = set()
+        for rid, nids in rn.roads.items():
+            target = built_edges if self.blueprint.is_built(f"road:{rid}") else unbuilt_edges
+            for u, v in zip(nids, nids[1:]):
+                if u in rn.nodes and v in rn.nodes:
+                    target.add(_seg_key(rn.nodes[u], rn.nodes[v]))
+        unbuilt_only = unbuilt_edges - built_edges
+        if not unbuilt_only:
+            return False
+        pts = route.points
+        for a, b in zip(pts, pts[1:]):
+            if _seg_key(a, b) in unbuilt_only:
+                return True
+        return False
+
+    def _active_haulage_blocked_by_blueprint(self, pit: Pit | None = None) -> bool:
+        """True if active pit-to-dump haulage depends on any still-unbuilt Blueprint facility or road.
+
+        Allows already-built mines to keep operating uninterrupted while the player drafts or
+        constructs new mid-run expansion facilities (e.g. a new pond, 2nd dump, or expansion road).
+        """
+        bp = self.blueprint
+        if not bp.tasks:
+            return False
+        # Before initial greenfield mine commissioning, all Stage 1-3 core works must complete first
+        if not bp.core_commissioned and bp.has_unbuilt_core_works():
+            return True
+        if any(t.stage == STAGE_EARLY_WORKS and t.status != "built" for t in bp.tasks):
+            return True
+        pid = self.active_pit_id
+        if pid is None and pit is not None:
+            for k, p_obj in self.mine_layout.pits.items():
+                if p_obj is pit:
+                    pid = k
+                    break
+        if pid is not None and not bp.is_built(f"pit:{pid}"):
+            return True
+        if self.active_dump_id is not None and not bp.is_built(f"dump:{self.active_dump_id}"):
+            return True
+        if self.active_stockpile_id is not None and not bp.is_built(f"dump:{self.active_stockpile_id}"):
+            return True
+        if self.active_paf_dump_id is not None and not bp.is_built(f"dump:{self.active_paf_dump_id}"):
+            return True
+        if self._route_uses_unbuilt_road(self.route):
+            return True
+        if self._route_uses_unbuilt_road(self.route_ore):
+            return True
+        if self._route_uses_unbuilt_road(self.route_paf):
+            return True
+        return False
+
     def _advance_construction(self, dt: float) -> None:
         if dt <= EPS or not self.blueprint.has_pending_approved():
             return
-        was_blocked = self.blueprint.has_unbuilt_core_works()
+        was_blocked = self._active_haulage_blocked_by_blueprint() or self.blueprint.has_unbuilt_core_works()
         capex_delta, completed = self.blueprint.step(dt)
         for task in completed:
             if task.stage == STAGE_EXPANSION:
@@ -664,8 +733,8 @@ class MineSim:
                 self._apply_completed_blueprint_task(task)
             elif (task.payload or {}).get("defer_grading"):
                 self._apply_deferred_blueprint_grading(task)
-        if was_blocked and not self.blueprint.has_unbuilt_core_works():
-            # Core early works, roads, and pads are built -> wake any waiting excavators!
+        if was_blocked and not self._active_haulage_blocked_by_blueprint():
+            # Active pit, dumps, and haul roads are built -> wake any waiting excavators!
             if not self._blast_event.triggered:
                 self._blast_event.succeed()
             self._blast_event = self.env.event()
@@ -3467,7 +3536,7 @@ class MineSim:
     def _pit_safety_hold_reason(self, pit: Pit) -> str | None:
         if pit.complete:
             return None
-        if self.blueprint.has_unbuilt_core_works():
+        if self._active_haulage_blocked_by_blueprint(pit):
             return "construction_in_progress"
         if self._update_pit_flood_state(pit):
             return "bench_flooded"

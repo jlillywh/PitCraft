@@ -6954,7 +6954,16 @@ $('btn-truck-minus')?.addEventListener('click', () => {
 $('btn-buy-excavator')?.addEventListener('click', () => callTool('buy_equipment', { kind: 'excavator', count: 1 }));
 $('btn-buy-truck')?.addEventListener('click', () => callTool('buy_equipment', { kind: 'truck', count: 1 }));
 $('btn-buy-bucket')?.addEventListener('click', () => callTool('buy_upgrade', { kind: 'bucket' }));
-$('btn-buy-plant-exp')?.addEventListener('click', () => callTool('buy_upgrade', { kind: 'plant_expansion', add_tpd: 2000 }));
+$('btn-buy-plant-exp')?.addEventListener('click', () => {
+  const firstPl = (S.lastLayout?.plants || [])[0];
+  const pid = firstPl ? Number(firstPl.id) : 1;
+  callTool('draft_blueprint_expansion', {
+    kind: 'plant_expansion',
+    target_id: pid,
+    add_tpd: 2000,
+    approve_now: false,
+  });
+});
 $('btn-budget-set')?.addEventListener('click', async () => {
   const m = Number($('inp-budget-m')?.value ?? 25);
   if (!Number.isFinite(m) || m < 0) return;
