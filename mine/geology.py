@@ -615,6 +615,21 @@ class BlockModel:
         arr = self.grades_gt if element is None else self.grades[element]
         return float(arr[kz, jy, ix])
 
+    def cell_geology_at(self, x: float, y: float, z: float) -> tuple[float, float, float, str, bool]:
+        """Single-index lookup returning (Au_gt, Cu_pct, Fe_pct, domain_name, is_paf)."""
+        loc = self._indices_at(x, y, z)
+        if loc is None:
+            return 0.0, 0.0, 0.0, "overburden", False
+        kz, jy, ix = loc
+        dom_idx = int(self.domains[kz, jy, ix])
+        return (
+            float(self.grades["Au"][kz, jy, ix]),
+            float(self.grades["Cu"][kz, jy, ix]),
+            float(self.grades["Fe"][kz, jy, ix]),
+            DOMAIN_NAMES[dom_idx],
+            bool(self.paf_sulfide and dom_idx == DOMAIN_SULFIDE),
+        )
+
     def element_grades_at(self, x: float, y: float, z: float) -> dict[str, float]:
         """Return ``{'Au': g/t, 'Cu': %, 'Fe': %}`` at (x, y, z)."""
         loc = self._indices_at(x, y, z)

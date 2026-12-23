@@ -70,32 +70,35 @@ class Route:
         step = max(2.0, float(sample_step_m))
         n_steps = max(1, int(math.ceil(total_len / step)))
         ds = total_len / n_steps
-        # Sample elevations along route (or reversed for return leg)
+        # Vectorized elevation sampling along route (or reversed for return leg)
         s_vals = np.linspace(total_len, 0.0, n_steps + 1) if reverse else np.linspace(0.0, total_len, n_steps + 1)
-        zs = [float(terrain.height_at(*self.point_at(float(s))[:2])) for s in s_vals]
+        k = np.clip(np.searchsorted(self.cum, s_vals, side="right") - 1, 0, len(self.seg_len) - 1)
+        L = self.seg_len[k]
+        safe_L = np.where(L == 0.0, 1.0, L)
+        f = np.where(L == 0.0, 0.0, (s_vals - self.cum[k]) / safe_L)
+        xy = self.points[k] + f[:, None] * (self.points[k + 1] - self.points[k])
 
-        t_total = 0.0
-        max_g = 0.0
-        sum_abs_g = 0.0
-        elev_gain = 0.0
+        if hasattr(terrain, "heights") and hasattr(terrain, "cell"):
+            ii = np.clip(np.floor(xy[:, 0] / terrain.cell).astype(np.int64), 0, terrain.nx - 1)
+            jj = np.clip(np.floor(xy[:, 1] / terrain.cell).astype(np.int64), 0, terrain.ny - 1)
+            zs = terrain.heights[jj, ii]
+        else:
+            zs = np.array([float(terrain.height_at(float(px), float(py))) for px, py in xy], dtype=np.float64)
+
+        dz = np.diff(zs)
         ku = max(0.0, float(k_up))
         kd = max(0.0, float(k_dn))
-        for z0, z1 in zip(zs, zs[1:]):
-            dz = z1 - z0
-            if dz > 0.0:
-                elev_gain += dz
-            g = dz / ds
-            ag = abs(g)
-            if ag > max_g:
-                max_g = ag
-            sum_abs_g += ag
-            if ag < 1e-6:
-                v_seg = v_b
-            elif g > 0.0:
-                v_seg = v_b / (1.0 + ku * g)
-            else:
-                v_seg = v_b / (1.0 + kd * (-g))
-            t_total += ds / max(0.5, v_seg)
+        elev_gain = float(np.sum(np.maximum(dz, 0.0)))
+        g = dz / ds
+        ag = np.abs(g)
+        max_g = float(np.max(ag)) if ag.size else 0.0
+        sum_abs_g = float(np.sum(ag))
+        v_seg = np.where(
+            ag < 1e-6,
+            v_b,
+            np.where(g > 0.0, v_b / (1.0 + ku * g), v_b / (1.0 + kd * (-g))),
+        )
+        t_total = float(np.sum(ds / np.maximum(0.5, v_seg)))
 
         penalty_pct = ((t_total - flat_time_s) / flat_time_s * 100.0) if flat_time_s > 1e-6 else 0.0
         return {

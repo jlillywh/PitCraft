@@ -397,9 +397,7 @@ class TailingsFacility:
             return 0.0
         vol = s / float(dry_density_t_m3)
         dz = vol / self.area_m2
-        flat = self.terrain.flat
-        for idx in self.cells:
-            self.terrain.set_flat(int(idx), float(flat[idx]) + dz)
+        self.terrain.add_flat_many(self.cells, dz)
         self.solids_t += s
         self.beach_volume_m3 += vol
         return vol

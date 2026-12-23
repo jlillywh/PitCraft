@@ -19,11 +19,22 @@ class Terrain:
         self.cell = float(cell_size_m)
         self.nx = int(round(width_m / self.cell))
         self.ny = int(round(length_m / self.cell))
-        self.heights = np.full((self.ny, self.nx), float(ground_elevation_m), dtype=np.float64)
-        self.original = self.heights.copy()
+        self._heights = np.full((self.ny, self.nx), float(ground_elevation_m), dtype=np.float64)
+        self._flat = self._heights.reshape(-1)
+        self.original = self._heights.copy()
         self.blasted = np.zeros(self.ny * self.nx, dtype=bool)
-        self._dirty: set[int] = set()
+        self._dirty_mask = np.zeros(self.ny * self.nx, dtype=bool)
+        self._has_dirty: bool = False
         self._dirty_blasted: set[int] = set()
+
+    @property
+    def heights(self) -> np.ndarray:
+        return self._heights
+
+    @heights.setter
+    def heights(self, arr: np.ndarray) -> None:
+        self._heights = arr
+        self._flat = arr.reshape(-1)
 
     @classmethod
     def from_config(cls, cfg: dict) -> "Terrain":
@@ -46,7 +57,7 @@ class Terrain:
     @property
     def flat(self) -> np.ndarray:
         """Writable 1-D view of the height grid."""
-        return self.heights.reshape(-1)
+        return self._flat
 
     def cell_center(self, idx: int) -> tuple[float, float]:
         j, i = divmod(int(idx), self.nx)
@@ -346,17 +357,27 @@ class Terrain:
 
     # --- change tracking for the browser ---------------------------------
     def set_flat(self, idx: int, z: float) -> None:
-        self.flat[idx] = z
-        self._dirty.add(int(idx))
+        self._flat[idx] = z
+        self._dirty_mask[idx] = True
+        self._has_dirty = True
+
+    def add_flat_many(self, indices: np.ndarray, dz: float) -> None:
+        """Vectorized uniform elevation delta across flat cell indices (exact bit-for-bit match)."""
+        if indices.size == 0 or dz == 0.0:
+            return
+        self._flat[indices] += dz
+        self._dirty_mask[indices] = True
+        self._has_dirty = True
 
     def pop_dirty(self) -> tuple[list[int], list[float]]:
         """Return and clear the cells changed since the last call."""
-        if not self._dirty:
+        if not self._has_dirty:
             return [], []
-        idx = sorted(self._dirty)
-        self._dirty.clear()
-        z = self.flat[idx]
-        return idx, [round(float(v), 3) for v in z]
+        idx_arr = np.flatnonzero(self._dirty_mask)
+        self._dirty_mask[idx_arr] = False
+        self._has_dirty = False
+        z = self._flat[idx_arr]
+        return idx_arr.tolist(), [round(float(v), 3) for v in z]
 
     def set_blasted(self, idx: int, state: bool) -> None:
         flag = bool(state)
@@ -1206,12 +1227,23 @@ class Pit:
         domains = {"overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0}
         paf_t = 0.0
 
+        _fast_geo = getattr(block_model, "cell_geology_at", None) if block_model is not None else None
+
         def _accum_geology(idx: int, slice_vol: float, z_mid: float) -> None:
             nonlocal paf_t
             if block_model is None or slice_vol <= 0.0:
                 return
             cx, cy = self.terrain.cell_center(idx)
             mass_t = slice_vol * density
+            if _fast_geo is not None:
+                au, cu, fe, dom, is_paf = _fast_geo(cx, cy, z_mid)
+                metals["Au_g"] += mass_t * au
+                metals["Cu_t"] += mass_t * (cu / 100.0)
+                metals["Fe_t"] += mass_t * (fe / 100.0)
+                domains[dom] = domains.get(dom, 0.0) + mass_t
+                if is_paf:
+                    paf_t += mass_t
+                return
             el = block_model.element_grades_at(cx, cy, z_mid)
             metals["Au_g"] += mass_t * el["Au"]
             metals["Cu_t"] += mass_t * (el["Cu"] / 100.0)
