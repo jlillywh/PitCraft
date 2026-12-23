@@ -2,21 +2,28 @@
 
 [![tests](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml/badge.svg)](https://github.com/jlillywh/PitCraft/actions/workflows/tests.yml)
 
-A 3D physics-based mining engineering simulator in the browser (Phases 1–17 complete): explore a
+A 3D physics-based mining engineering simulator in the browser (Phases 1–18A complete): explore a
 seeded 3D Gold, Copper, or Iron deposit, plan your mine in 2D Blueprint Mode ($0 upfront CAPEX),
-review your layout with the AI Blueprint Mentor, watch crews build your site in 3D, and operate
-a profitable, zero-discharge mine with exact mass, metal, topsoil, water, and energy/carbon balances.
+review your layout with the AI Blueprint Mentor, watch crews build your site in 3D, handle live
+market/weather events, and operate a profitable, zero-discharge mine with exact mass, metal,
+topsoil, water, and energy/carbon balances.
 
 - **New to PitCraft?** Read the student quick-start guide: [`HOW_TO_PLAY.md`](HOW_TO_PLAY.md)
 - **Engineering numbers & roadmap:** See [`ASSUMPTIONS.md`](ASSUMPTIONS.md), [`ROADMAP.md`](ROADMAP.md), and [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Run
 ```bash
+# Linux / macOS
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python manage.py runserver
+
+# Windows PowerShell
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+.\.venv\Scripts\python.exe manage.py runserver
 ```
-Open http://127.0.0.1:8000/ (needs internet the first time to load Three.js from the CDN).
+Open http://127.0.0.1:8000/ (Three.js is vendored locally under `web/static/web/vendor/three/` — works fully offline).
 
 ## Run in GitHub Codespaces
 On GitHub: **Code → Codespaces → Create codespace on main**. Setup installs everything.
@@ -131,13 +138,13 @@ No Node build step is required for the web app (plain ES-module JavaScript + Thr
 Open http://127.0.0.1:8000/. All configuration lives in `pitcraft.toml` (loaded by `mine/config.py`).
 
 ### 3. Architecture
-- `mine/` — Pure-Python simulation engine (zero Django imports): `terrain.py`, `geology.py`, `haulage.py` (SimPy cycles & ledgers), `plant.py`, `water.py`, `blueprint.py`, `missions.py`, `optimize.py`, `energy_blast.py`, `mentor.py`, `tools.py`, `world.py`.
-- `web/` — Thin Django JSON API views (`/api/state`, `/api/tick`, `/api/tool`, `/api/command`, `/api/say`, `/api/dem/upload`), security middleware (`web/middleware.py`: nonce CSP + per-endpoint rate limits), and Three.js front end (`web/static/web/js/app.js`).
-- `tests/` — Pytest suite covering physics, mass/water/topsoil closure, campaign scoring, optimization, mentor rules, CSP/XSS security, and accessibility.
+- `mine/` — Pure-Python simulation engine (zero Django imports): `terrain.py`, `geology.py`, `subsurface.py`, `haulage.py` (SimPy cycles & ledgers), `plant.py`, `water.py`, `construction.py` (Blueprint & Stage 1–5 construction), `missions.py`, `events.py` (Living Mine News Ticker), `optimize.py`, `energy_blast.py`, `mentor.py`, `report.py` (Phase 13E CSV/Markdown/ZIP exports), `scenarios.py`, `save.py`, `tools.py`, `world.py`.
+- `web/` — Thin Django JSON API views (`/api/state`, `/api/tick`, `/api/tool`, `/api/command`, `/api/say`, `/api/dem/upload`, `/api/export/{water.csv,economics.csv,timeseries.csv,report.md,bundle.zip}`), security middleware (`web/middleware.py`: nonce CSP + per-endpoint rate limits), and vendored Three.js front end (`web/static/web/js/app.js`).
+- `tests/` — Pytest suite (500+ tests) covering physics, mass/water/topsoil closure, Blueprint staged construction, campaign scoring, optimization, mentor rules, exports, CSP/XSS security, and mobile/WCAG accessibility.
 
 ### 4. Test & Quality Gates
 ```bash
-# Full Python unit & integration suite (all 300+ tests)
+# Full Python unit & integration suite (500+ tests)
 .venv/bin/python -m pytest
 
 # Owner's hand-calculation checks only (never edit these to make tests pass)
@@ -146,8 +153,12 @@ Open http://127.0.0.1:8000/. All configuration lives in `pitcraft.toml` (loaded 
 # Release dependency & security audit
 .venv/bin/python scripts/release_security_audit.py
 
-# Browser E2E, responsive & 3D laptop-GPU performance audits (requires Node + Chromium)
+# Browser E2E, Blueprint, mobile/a11y, responsive & 3D laptop-GPU audits (requires Node + Chromium)
+node scripts/test_phase14_blueprint_e2e.mjs
+node scripts/test_phase15_onboarding_e2e.mjs
 node scripts/modeler_audit.mjs --screenshots /tmp/pitcraft-audit
+node scripts/pillar4_gui_audit.mjs
+node scripts/test_mobile_blueprint_a11y_e2e.mjs
 node scripts/student_bugbash_audit.mjs
 node scripts/test_3d_experience_perf.mjs
 node scripts/perf_longtask_audit.mjs

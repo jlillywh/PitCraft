@@ -28,19 +28,21 @@
 - Click **Mentor Review** in the Blueprint bar! The **AI Blueprint Mentor** checks real engineering rules (ore sterilization, TSF capacity, haul road grade ≤ 10%, 100-year storm pond storage, wall stability FoS, topsoil salvage) and offers **one-tap fixes**.
 
 ## 4. Approve & Watch Staged 3D Construction
-- Click **Approve & Build** in the Blueprint bar.
+- Click **Approve & Build** in the Blueprint bar (or open **Schedule** to inspect every build stage and undo any unapproved item first).
 - The camera glides smoothly into 3D as crews build your mine in real dependency order:
   1. **Stage 1:** Early Works (Laydown Yard, Site Office, Access Road)
   2. **Stage 2:** Roads, Conveyors & Water/Slurry Pipes
-  3. **Stage 3:** Pad Site-Prep, Liners & Processing Facilities (watch the amber scaffolding and slewing tower crane!)
-- Use the **Speed** selector (`1x`..`500x`) or **Skip…** (`+1h`, `+1d`, `+5d`) to fast-forward through construction or operations.
+  3. **Stage 3:** Pad Site-Prep, Liners & Water Ponds
+  4. **Stage 4:** Processing Plant & TSF Starter Dam (watch the amber scaffolding and slewing tower crane!)
+  5. **Stage 5:** Mid-Run Blueprint Expansions (pit pushbacks, dump extensions, TSF raises, mill expansions, and road/pipe reroutes build progressively while operations keep running!)
+- Use the **Speed** selector (`1x`..`60x`) or **Skip…** (`+1 hour`, `+6 hours`, `+1 day`, `+7 days`, `+30 days`) to fast-forward through construction or operations.
 
 ## 5. Run Operations & Solve Live Engineering Trade-Offs
 - Click **Start** to run the mine! Watch haul trucks climb pit ramps, tip waste/ore, wheel loaders feed the conveyor, and the plant pour gold/copper/iron.
-- Watch the top **System Feedback Banner** for live `Cause → Effect → Engineering Fix` alerts (e.g., stockpile full, pit sump flooding, storm surge, or wall FoS warnings).
+- Watch the top **System Feedback Banner** for live `Cause → Effect → Engineering Fix` alerts (e.g., stockpile full, pond overflow, pit sump flooding, storm surge, or wall FoS warnings), and respond to **Living Mine News Ticker** market & weather events (*Option A vs Option B* real trade-offs).
 - Use the right-hand **Dashboard** to monitor **Cash Balance**, **NPV / IRR**, **Material & Water Balance** (always `0.0` mass and water error!), and **Mine Sequence**.
-- Click any built facility on the 3D map to open the **Inspector** — deepen your pit, raise a TSF dam (+3 m), set pond water-level pumpdown targets, or rehabilitate waste dumps with salvaged topsoil.
-- Toggle **Engineer View** in the Dashboard to unlock deeper tools: 3D Optimised Pit Shells & Lane Cutoff Curve, Queue-Aware GPS Dispatch KPIs, Kuz-Ram Blast Fragmentation (`P80`), and Scope 1/2 Energy & Carbon Intensity (`CO₂e / oz`).
+- Click any built facility on the 3D map to open the **Inspector** — deepen or push back your pit, expand your plant (+2,000 t/d), raise a TSF dam (+3 m), set pond water-level pumpdown targets, or rehabilitate waste dumps with salvaged topsoil.
+- Toggle **Engineer View** in the Dashboard to unlock deeper tools: 3D Optimised Pit Shells & Lane Cutoff Curve, Queue-Aware GPS Dispatch KPIs, Kuz-Ram Blast Fragmentation (`P80`), and Scope 1/2 Energy & Carbon Intensity (`CO₂e / oz`), or use **File → Export Full Lab Bundle (ZIP)…** to download your Markdown report and closed Water/Economics/Time-Series CSVs.
 
 ## 6. Score & Iterate
 - Click **Campaign → Check Score** to see your **0–3 Star** rating and plain-English *Why* breakdown for every criterion, unlock the next mission, or tweak your layout and replay for 3 stars!

@@ -7106,7 +7106,9 @@ function updateNewsTicker(news) {
     el.textContent = `BREAKING: ${pending.ticker_label} — Decide!`;
     const otherModalOpen = ($('campaign-panel') && !$('campaign-panel').hidden)
       || ($('mentor-panel') && !$('mentor-panel').hidden)
-      || ($('bp-schedule-panel') && !$('bp-schedule-panel').hidden);
+      || ($('bp-schedule-panel') && !$('bp-schedule-panel').hidden)
+      || ($('water-diagram-panel') && !$('water-diagram-panel').hidden)
+      || ($('map-inspector') && !$('map-inspector').hidden && $('map-inspector').classList.contains('pinned'));
     if (_lastShownEventId !== pending.id && !otherModalOpen) {
       _lastShownEventId = pending.id;
       openNewsEventModal(pending);
