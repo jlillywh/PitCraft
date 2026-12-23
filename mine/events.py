@@ -9,7 +9,7 @@ Every event is physically and economically honest:
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 DAY_S = 86400.0

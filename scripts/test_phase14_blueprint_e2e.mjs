@@ -21,30 +21,24 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  defaultPreviewDir,
+  findChrome,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'scratch', 'vis_audit', 'phase14');
-const PREV_PATH = '/home/jason/MissionControl/previews/pitcraft/latest.png';
+const PREV_PATH = path.join(defaultPreviewDir(), 'latest.png');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`PHASE 14 E2E FAILED: ${msg}`);
-}
-
-function findChrome() {
-  const pwDir = path.join(process.env.HOME || '', '.cache', 'ms-playwright');
-  if (fs.existsSync(pwDir)) {
-    for (const d of fs.readdirSync(pwDir).filter((x) => x.startsWith('chromium-')).sort().reverse()) {
-      for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-        const p = path.join(pwDir, d, rel);
-        if (fs.existsSync(p)) return p;
-      }
-    }
-  }
-  for (const p of ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('Chrome binary not found');
 }
 
 function getFreePort() {
@@ -113,19 +107,18 @@ async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const chromeBin = findChrome();
   const port = await getFreePort();
-  const py = fs.existsSync(path.join(ROOT, '.venv/bin/python')) ? path.join(ROOT, '.venv/bin/python') : 'python3';
+  const py = findPython(ROOT);
   const server = spawn(py, ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
-    cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    cwd: ROOT, stdio: 'ignore', env: { ...process.env, PYTHONUNBUFFERED: '1' },
   });
   const baseUrl = `http://127.0.0.1:${port}`;
   await waitForHttp(`${baseUrl}/api/state`, 20000);
 
   const cPort = await getFreePort();
-  const chrome = spawn(chromeBin, [
-    '--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-    `--remote-debugging-port=${cPort}`, '--window-size=1280,800', 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const userDataDir = createChromeProfile('pitcraft-p14-');
+  const chrome = spawn(chromeBin, headlessChromeArgs({ port: cPort, width: 1280, height: 800, userDataDir }), {
+    stdio: 'ignore',
+  });
   await waitForHttp(`http://127.0.0.1:${cPort}/json/list`, 15000);
   const targets = await (await fetch(`http://127.0.0.1:${cPort}/json/list`)).json();
   const cdp = new CDP((targets.find((t) => t.type === 'page') || targets[0]).webSocketDebuggerUrl);
@@ -195,6 +188,36 @@ async function main() {
     const stPlanned = await (await fetch(`${baseUrl}/api/state`)).json();
     assert(stPlanned.blueprint.unapproved_tasks === 11, `Expected 11 planned tasks, got ${stPlanned.blueprint.unapproved_tasks}`);
     assert(stPlanned.stats.capex_usd === 0, `Expected $0 upfront CAPEX in Blueprint Mode, got ${stPlanned.stats.capex_usd}`);
+
+    // Strict gate check: advancing 24 h BEFORE clicking Approve & Build must build NOTHING!
+    await api('/api/command', { text: 'advance 24 h' });
+    const stStillUnapproved = await (await fetch(`${baseUrl}/api/state`)).json();
+    assert(stStillUnapproved.blueprint.built_tasks === 0, `Unapproved blueprint built ${stStillUnapproved.blueprint.built_tasks} tasks!`);
+    assert(stStillUnapproved.blueprint.unapproved_tasks === 11, `Expected 11 unapproved tasks after advance`);
+    assert(stStillUnapproved.stats.capex_usd === 0, `Expected $0 CAPEX before approval, got ${stStillUnapproved.stats.capex_usd}`);
+    assert(stStillUnapproved.stats.tonnes_dug === 0, `Expected 0 t dug before approval, got ${stStillUnapproved.stats.tonnes_dug}`);
+    assert(stStillUnapproved.stats.ore_processed_t === 0, `Expected 0 t processed before approval`);
+
+    // AI Blueprint Mentor check directly inside Blueprint UI BEFORE approval
+    await cdp.evalJS(`document.getElementById('btn-bp-mentor')?.click()`);
+    await waitFor(`!document.getElementById('mentor-panel')?.hidden && document.querySelectorAll('#mentor-findings .mentor-card').length >= 1`, 'Blueprint Mentor review shown before approval');
+    const mentorTxt = await cdp.evalJS(`document.getElementById('mentor-panel')?.textContent || ''`);
+    assert(mentorTxt.includes('Year-3') || mentorTxt.includes('TSF') || mentorTxt.includes('storm'), `Expected concrete engineering findings in Mentor UI, got: ${mentorTxt.slice(0, 180)}`);
+    await cdp.evalJS(`document.getElementById('btn-mentor-close')?.click()`);
+
+    // Test Blueprint Schedule Drawer (#btn-bp-schedule) + per-task remove button & Undo Plan (#btn-bp-undo)
+    await stage('propose_water_pond', { x: 215, y: 40, width: 45, length: 40, kind: 'contact_pond', depth_m: 4 });
+    const stWithExtra = await (await fetch(`${baseUrl}/api/state`)).json();
+    assert(stWithExtra.blueprint.unapproved_tasks === 12, `Expected 12 planned tasks before undo, got ${stWithExtra.blueprint.unapproved_tasks}`);
+    await cdp.evalJS(`document.getElementById('btn-bp-schedule')?.click()`);
+    await waitFor(`!document.getElementById('bp-schedule-panel')?.hidden && document.querySelectorAll('#bp-sched-list .bp-task-row').length === 12`, 'Blueprint Schedule Drawer rendered all 12 tasks');
+    await sleep(250);
+    await shot(path.join(OUT_DIR, '01b_blueprint_schedule.png'));
+    await cdp.evalJS(`document.getElementById('btn-bp-sched-close')?.click()`);
+    await waitFor(`!document.getElementById('btn-bp-undo')?.hidden`, 'Undo Plan button visible');
+    await cdp.evalJS(`document.getElementById('btn-bp-undo')?.click()`);
+    await waitFor(`window.__PITCRAFT_AUDIT__?.snapshot?.() != null && document.getElementById('bp-summary-text')?.textContent?.includes('11 planned')`, 'Undo Plan removed last planned item');
+
     await waitFor(`!document.getElementById('btn-bp-approve')?.hidden`, 'Approve & Build button visible');
     await sleep(300);
     await shot(path.join(OUT_DIR, '01_blueprint_2d_plan.png'));
@@ -234,6 +257,12 @@ async function main() {
     await waitFor(`!document.getElementById('btn-bp-approve')?.hidden`, 'Blueprint bar Approve button visible for drafted expansion');
     const stDraft = await (await fetch(`${baseUrl}/api/state`)).json();
     assert(JSON.stringify(stDraft.layout.pits[0].rect) === JSON.stringify(pitBefore), 'Pit rect mutated instantly instead of staging in Blueprint!');
+    assert(stDraft.blueprint.unapproved_tasks === 1, `Expected 1 unapproved expansion task, got ${stDraft.blueprint.unapproved_tasks}`);
+    // Advancing 24 h BEFORE approving the expansion must NOT build or mutate pit geometry!
+    await api('/api/command', { text: 'advance 24 h' });
+    const stDraftAfterWait = await (await fetch(`${baseUrl}/api/state`)).json();
+    assert(JSON.stringify(stDraftAfterWait.layout.pits[0].rect) === JSON.stringify(pitBefore), 'Unapproved expansion mutated pit rect after 24 h!');
+    assert(stDraftAfterWait.blueprint.unapproved_tasks === 1, 'Unapproved expansion should remain awaiting approval');
     await sleep(300);
     await shot(path.join(OUT_DIR, '04_blueprint_expansion_draft.png'));
 
@@ -261,8 +290,9 @@ async function main() {
     console.log('\n✅ PHASE 14 BLUEPRINT & STAGED CONSTRUCTION E2E PASSED (0 console/CSP errors)!');
   } finally {
     cdp.close();
-    try { chrome.kill('SIGTERM'); } catch {}
-    try { server.kill('SIGTERM'); } catch {}
+    killChild(chrome);
+    cleanupChromeProfile(userDataDir);
+    killChild(server);
   }
 }
 

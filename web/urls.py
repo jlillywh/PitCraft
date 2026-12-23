@@ -18,4 +18,9 @@ urlpatterns = [
     path("api/inbox", views.api_inbox, name="api_inbox"),
     path("api/inbox/ack", views.api_inbox_ack, name="api_inbox_ack"),
     path("api/dem/upload", views.api_dem_upload, name="api_dem_upload"),
+    path("api/export/water.csv", views.api_export_water_csv, name="api_export_water_csv"),
+    path("api/export/economics.csv", views.api_export_economics_csv, name="api_export_economics_csv"),
+    path("api/export/report.md", views.api_export_report_md, name="api_export_report_md"),
+    path("api/export/timeseries.csv", views.api_export_timeseries_csv, name="api_export_timeseries_csv"),
+    path("api/export/bundle.zip", views.api_export_bundle_zip, name="api_export_bundle_zip"),
 ]

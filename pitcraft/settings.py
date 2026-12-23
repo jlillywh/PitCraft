@@ -9,6 +9,15 @@ DEBUG = os.environ.get("PITCRAFT_DEBUG", "1") == "1"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
 CSRF_TRUSTED_ORIGINS = []
 
+for _h in os.environ.get("PITCRAFT_ALLOWED_HOSTS", "").split(","):
+    _h = _h.strip()
+    if _h and _h not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_h)
+for _o in os.environ.get("PITCRAFT_CSRF_TRUSTED_ORIGINS", "").split(","):
+    _o = _o.strip()
+    if _o and _o not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_o)
+
 # GitHub Codespaces serves forwarded ports at https://<name>-8000.app.github.dev
 if os.environ.get("CODESPACES") == "true":
     ALLOWED_HOSTS.append(".app.github.dev")

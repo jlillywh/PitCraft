@@ -348,6 +348,7 @@ def test_tool_specs_match_callable_tools():
         "set_blueprint_mode",
         "blueprint_summary",
         "approve_blueprint",
+        "remove_blueprint_task",
         "draft_blueprint_expansion",
         "reroute_haul_road",
         "reroute_water_pipe",

@@ -615,6 +615,21 @@ class BlockModel:
         arr = self.grades_gt if element is None else self.grades[element]
         return float(arr[kz, jy, ix])
 
+    def cell_geology_at(self, x: float, y: float, z: float) -> tuple[float, float, float, str, bool]:
+        """Single-index lookup returning (Au_gt, Cu_pct, Fe_pct, domain_name, is_paf)."""
+        loc = self._indices_at(x, y, z)
+        if loc is None:
+            return 0.0, 0.0, 0.0, "overburden", False
+        kz, jy, ix = loc
+        dom_idx = int(self.domains[kz, jy, ix])
+        return (
+            float(self.grades["Au"][kz, jy, ix]),
+            float(self.grades["Cu"][kz, jy, ix]),
+            float(self.grades["Fe"][kz, jy, ix]),
+            DOMAIN_NAMES[dom_idx],
+            bool(self.paf_sulfide and dom_idx == DOMAIN_SULFIDE),
+        )
+
     def element_grades_at(self, x: float, y: float, z: float) -> dict[str, float]:
         """Return ``{'Au': g/t, 'Cu': %, 'Fe': %}`` at (x, y, z)."""
         loc = self._indices_at(x, y, z)
@@ -651,10 +666,12 @@ class BlockModel:
         y: float,
         depth_m: float,
         interval_m: float | None = None,
+        collar_z: float | None = None,
     ) -> list[dict]:
-        """Sample vertical downhole assay & domain intervals from surface to ``depth_m``."""
+        """Sample vertical downhole assay & domain intervals from collar ``collar_z`` down to ``depth_m``."""
         xf, yf, df = float(x), float(y), float(depth_m)
         step = self.block_z if interval_m is None else float(interval_m)
+        cz = self.ground_elevation_m if collar_z is None else float(collar_z)
         if not (0.0 <= xf <= self.width_m and 0.0 <= yf <= self.length_m):
             raise ValueError(f"Drill collar ({xf:g}, {yf:g}) is outside the map")
         if df <= 0.0 or df > self.max_depth_m + EPS:
@@ -668,7 +685,7 @@ class BlockModel:
         while d0 < df - EPS:
             d1 = min(d0 + step, df)
             d_mid = 0.5 * (d0 + d1)
-            z_mid = self.ground_elevation_m - d_mid
+            z_mid = cz - d_mid
             el = self.element_grades_at(xf, yf, z_mid)
             primary_val = el[self.primary_element]
             dom = self.domain_at(xf, yf, z_mid)

@@ -48,6 +48,7 @@ DEFAULT_DURATIONS_H: dict[str, float] = {
     "dump_extension": 10.0,
     "dump_lift": 8.0,
     "tsf_raise": 18.0,
+    "plant_expansion": 20.0,
     "road_reroute": 6.0,
     "pipe_reroute": 5.0,
 }
@@ -75,6 +76,7 @@ EQUIPMENT_LABELS: dict[str, str] = {
     "dump_extension": "Clearing Dozer + Grader",
     "dump_lift": "Dozer + Compactor",
     "tsf_raise": "Rockfill Haul + Compactor",
+    "plant_expansion": "Heavy Crane + Millwright Crew",
     "road_reroute": "Motor Grader + Civil Crew",
     "pipe_reroute": "Trencher + Pipe Crew",
 }
@@ -186,12 +188,14 @@ class BlueprintPlan:
         self._next_id: int = 1
         self.facility_status: dict[str, str] = {}
         self.early_works: dict[str, Any] | None = None
+        self.core_commissioned: bool = False
 
     def clear(self) -> None:
         self.tasks.clear()
         self._next_id = 1
         self.facility_status.clear()
         self.early_works = None
+        self.core_commissioned = False
 
     def get_status(self, ref: str) -> str:
         """Return 'planned', 'building', or 'built' (defaults to 'built' for legacy/direct builds)."""
@@ -214,13 +218,65 @@ class BlueprintPlan:
     def has_unapproved_planned(self) -> bool:
         return any(not t.approved and t.status == "planned" for t in self.tasks)
 
+    def has_unapproved_ref(self, ref: str) -> bool:
+        return any(
+            t.facility_ref == ref and not t.approved and t.status == "planned"
+            for t in self.tasks
+        )
+
+    def remove_unapproved_task(
+        self,
+        *,
+        task_id: int | None = None,
+        facility_ref: str | None = None,
+    ) -> ConstructionTask | None:
+        """Remove an unapproved 'planned' task (by id, facility_ref, or last added).
+
+        Never removes already-approved, building, or built tasks.
+        """
+        idx: int | None = None
+        if task_id is not None:
+            tid = int(task_id)
+            for i, t in enumerate(self.tasks):
+                if t.id == tid:
+                    if t.approved or t.status != "planned":
+                        return None
+                    idx = i
+                    break
+        elif facility_ref:
+            ref = str(facility_ref).strip().lower()
+            for i in range(len(self.tasks) - 1, -1, -1):
+                t = self.tasks[i]
+                if t.facility_ref == ref and not t.approved and t.status == "planned":
+                    idx = i
+                    break
+        else:
+            for i in range(len(self.tasks) - 1, -1, -1):
+                t = self.tasks[i]
+                if not t.approved and t.status == "planned":
+                    idx = i
+                    break
+        if idx is None:
+            return None
+        removed = self.tasks.pop(idx)
+        if removed.facility_ref and not any(t.facility_ref == removed.facility_ref for t in self.tasks):
+            self.facility_status.pop(removed.facility_ref, None)
+        self._rebuild_dependencies()
+        return removed
+
     def building_and_early_works_capex_spent_usd(self) -> float:
-        """Progressive CAPEX spent on Stage 1 Early Works and in-progress Stage 2-4 builds (no double-counting built layout)."""
+        """Progressive CAPEX spent on Stage 1 Early Works and in-progress Stage 2-5 builds.
+
+        Stage 2-4 and Stage 5 tasks are counted here only while ``status == "building"`` so that
+        upon completion ``compute_layout_capex`` (for layout-repriced items) or
+        ``sim.earthworks_capex_usd`` (for non-repriced Stage 5 expansions) owns the permanent cost
+        without ever double-counting.
+        """
         total = 0.0
         for t in self.tasks:
             if t.stage == STAGE_EARLY_WORKS:
                 total += float(t.capex_spent_usd)
-            elif t.stage in (STAGE_ROADS_PIPES, STAGE_PAD_PREP, STAGE_FACILITIES) and t.status == "building":
+            elif t.stage in (STAGE_ROADS_PIPES, STAGE_PAD_PREP, STAGE_FACILITIES, STAGE_EXPANSION) and t.status == "building":
                 total += float(t.capex_spent_usd)
         return total
 
@@ -355,8 +411,25 @@ class BlueprintPlan:
                 prev = by_stage[STAGE_PAD_PREP] or by_stage[STAGE_ROADS_PIPES] or by_stage[STAGE_EARLY_WORKS]
                 t.depends_on = list(prev)
             elif t.stage == STAGE_EXPANSION:
-                # Stage 5 expansions only wait on early works (if any) so they run concurrently with operations
-                t.depends_on = [x.id for x in self.tasks if x.stage == STAGE_EARLY_WORKS and x.status != "built"]
+                # Stage 5 expansions wait on unbuilt Early Works AND any unbuilt Stage 1-4 task
+                # for their own target facility (while running concurrently with built operations).
+                deps = [x.id for x in self.tasks if x.stage == STAGE_EARLY_WORKS and x.status != "built"]
+                tgt_prefix = {
+                    "pit_pushback": "pit",
+                    "pit_redesign": "pit",
+                    "dump_extension": "dump",
+                    "dump_lift": "dump",
+                    "tsf_raise": "tsf",
+                    "plant_expansion": "plant",
+                    "road_reroute": "road",
+                    "pipe_reroute": "water_pipe",
+                }.get(str(t.kind).lower())
+                if tgt_prefix and t.target_id is not None:
+                    tgt_ref = f"{tgt_prefix}:{t.target_id}"
+                    for x in self.tasks:
+                        if x.stage < STAGE_EXPANSION and x.status != "built" and x.facility_ref == tgt_ref and x.id not in deps:
+                            deps.append(x.id)
+                t.depends_on = deps
 
     def approve_all(self, terrain_nx: int, terrain_ny: int, cell: float, pit_rect: tuple[float, float, float, float] | None = None) -> int:
         """Approve all planned blueprint tasks and auto-insert Early Works for greenfield builds."""
@@ -384,41 +457,53 @@ class BlueprintPlan:
         return ready
 
     def step(self, dt_s: float) -> tuple[float, list[ConstructionTask]]:
-        """Advance active construction task(s) by ``dt_s``; returns ``(capex_delta_usd, completed_tasks)``."""
+        """Advance active construction task(s) by ``dt_s`` with exact leftover-time carryover.
+
+        Runs up to 1 active core task (stages 1-4) and 1 concurrent expansion task (stage 5).
+        When a task finishes mid-step, leftover seconds carry over immediately to the next ready
+        task in that lane so construction schedules are invariant to step size ``dt_s``.
+        """
         if dt_s <= 0.0:
             return 0.0, []
-        ready = self.ready_tasks()
-        if not ready:
-            return 0.0, []
-
-        # Run up to 1 active core task (stages 1-4) plus 1 concurrent expansion task (stage 5)
-        active: list[ConstructionTask] = []
-        core = [t for t in ready if t.stage < STAGE_EXPANSION]
-        exps = [t for t in ready if t.stage == STAGE_EXPANSION]
-        if core:
-            active.append(core[0])
-        if exps:
-            active.append(exps[0])
 
         capex_delta = 0.0
         completed: list[ConstructionTask] = []
-        for t in active:
-            if t.status == "planned":
-                t.status = "building"
-                if t.facility_ref:
-                    self.facility_status[t.facility_ref] = "building"
-            prev_frac = t.progress
-            t.elapsed_s = min(t.duration_s, t.elapsed_s + dt_s)
-            new_frac = 1.0 if t.elapsed_s >= t.duration_s - 1e-6 else t.progress
-            delta_usd = max(0.0, (new_frac - prev_frac) * t.capex_usd)
-            t.capex_spent_usd += delta_usd
-            capex_delta += delta_usd
-            if t.elapsed_s >= t.duration_s - 1e-6:
-                t.status = "built"
-                t.elapsed_s = t.duration_s
-                if t.facility_ref:
-                    self.facility_status[t.facility_ref] = "built"
-                completed.append(t)
+
+        def _advance_lane(is_expansion: bool, budget_s: float) -> None:
+            nonlocal capex_delta
+            rem = float(budget_s)
+            guard = 0
+            while rem > 1e-6 and guard < 256:
+                guard += 1
+                ready = [
+                    t for t in self.ready_tasks()
+                    if (t.stage == STAGE_EXPANSION) == is_expansion
+                ]
+                if not ready:
+                    break
+                t = ready[0]
+                if t.status == "planned":
+                    t.status = "building"
+                    if t.facility_ref:
+                        self.facility_status[t.facility_ref] = "building"
+                prev_frac = t.progress
+                need_s = max(0.0, t.duration_s - t.elapsed_s)
+                used_s = min(rem, need_s)
+                t.elapsed_s = min(t.duration_s, t.elapsed_s + used_s)
+                rem -= used_s
+                new_frac = 1.0 if t.elapsed_s >= t.duration_s - 1e-6 else t.progress
+                delta_usd = max(0.0, (new_frac - prev_frac) * t.capex_usd)
+                t.capex_spent_usd += delta_usd
+                capex_delta += delta_usd
+                if t.elapsed_s >= t.duration_s - 1e-6:
+                    t.status = "built"
+                    t.elapsed_s = t.duration_s
+                    if t.facility_ref:
+                        self.facility_status[t.facility_ref] = "built"
+                    completed.append(t)
+
+        _advance_lane(False, dt_s)
+        _advance_lane(True, dt_s)
 
         # Update early_works aggregate status
         if self.early_works is not None:
@@ -429,6 +514,9 @@ class BlueprintPlan:
                 self.early_works["status"] = "building"
             else:
                 self.early_works["status"] = "planned"
+
+        if self.tasks and not self.has_unbuilt_core_works():
+            self.core_commissioned = True
 
         return capex_delta, completed
 
@@ -467,6 +555,7 @@ class BlueprintPlan:
         return {
             "mode": bool(self.mode),
             "next_id": int(self._next_id),
+            "core_commissioned": bool(self.core_commissioned),
             "early_works": dict(self.early_works) if self.early_works else None,
             "facility_status": dict(self.facility_status),
             "tasks": [t.to_dict() for t in self.tasks],
@@ -484,4 +573,7 @@ class BlueprintPlan:
         bp.tasks = [ConstructionTask.from_dict(td) for td in (data.get("tasks") or [])]
         if bp.tasks:
             bp._next_id = max(bp._next_id, max(t.id for t in bp.tasks) + 1)
+        bp.core_commissioned = bool(
+            data.get("core_commissioned", bool(bp.tasks) and not bp.has_unbuilt_core_works())
+        )
         return bp

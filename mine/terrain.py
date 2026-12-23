@@ -19,11 +19,22 @@ class Terrain:
         self.cell = float(cell_size_m)
         self.nx = int(round(width_m / self.cell))
         self.ny = int(round(length_m / self.cell))
-        self.heights = np.full((self.ny, self.nx), float(ground_elevation_m), dtype=np.float64)
-        self.original = self.heights.copy()
+        self._heights = np.full((self.ny, self.nx), float(ground_elevation_m), dtype=np.float64)
+        self._flat = self._heights.reshape(-1)
+        self.original = self._heights.copy()
         self.blasted = np.zeros(self.ny * self.nx, dtype=bool)
-        self._dirty: set[int] = set()
+        self._dirty_mask = np.zeros(self.ny * self.nx, dtype=bool)
+        self._has_dirty: bool = False
         self._dirty_blasted: set[int] = set()
+
+    @property
+    def heights(self) -> np.ndarray:
+        return self._heights
+
+    @heights.setter
+    def heights(self, arr: np.ndarray) -> None:
+        self._heights = arr
+        self._flat = arr.reshape(-1)
 
     @classmethod
     def from_config(cls, cfg: dict) -> "Terrain":
@@ -46,7 +57,7 @@ class Terrain:
     @property
     def flat(self) -> np.ndarray:
         """Writable 1-D view of the height grid."""
-        return self.heights.reshape(-1)
+        return self._flat
 
     def cell_center(self, idx: int) -> tuple[float, float]:
         j, i = divmod(int(idx), self.nx)
@@ -346,17 +357,27 @@ class Terrain:
 
     # --- change tracking for the browser ---------------------------------
     def set_flat(self, idx: int, z: float) -> None:
-        self.flat[idx] = z
-        self._dirty.add(int(idx))
+        self._flat[idx] = z
+        self._dirty_mask[idx] = True
+        self._has_dirty = True
+
+    def add_flat_many(self, indices: np.ndarray, dz: float) -> None:
+        """Vectorized uniform elevation delta across flat cell indices (exact bit-for-bit match)."""
+        if indices.size == 0 or dz == 0.0:
+            return
+        self._flat[indices] += dz
+        self._dirty_mask[indices] = True
+        self._has_dirty = True
 
     def pop_dirty(self) -> tuple[list[int], list[float]]:
         """Return and clear the cells changed since the last call."""
-        if not self._dirty:
+        if not self._has_dirty:
             return [], []
-        idx = sorted(self._dirty)
-        self._dirty.clear()
-        z = self.flat[idx]
-        return idx, [round(float(v), 3) for v in z]
+        idx_arr = np.flatnonzero(self._dirty_mask)
+        self._dirty_mask[idx_arr] = False
+        self._has_dirty = False
+        z = self._flat[idx_arr]
+        return idx_arr.tolist(), [round(float(v), 3) for v in z]
 
     def set_blasted(self, idx: int, state: bool) -> None:
         flag = bool(state)
@@ -675,6 +696,10 @@ class Pit:
         pushback cells are appended to every bench top-down as unblasted in-situ rock so
         excavators progressively strip and mine the pushback with exact 0.0 m3 volume closure.
         """
+        if self.topsoil_in_progress:
+            raise ValueError(
+                "Wait for active topsoil stripping to finish (or complete it) before staging a lateral pushback."
+            )
         new_rect, strip_rect = self.compute_lateral_rect(self.rect, direction, expand_m)
         nx0, ny0, nw, nl = new_rect
         new_all = self.terrain.cells_in_rect(nx0, ny0, nw, nl)
@@ -798,14 +823,21 @@ class Pit:
         start_xy: tuple[float, float],
         thickness_m: float = 0.5,
         lane_width_m: float = 6.0,
+        *,
+        preserve_done: bool = False,
+        allow_completed: bool = False,
     ) -> dict:
         """Divide the pit into systematic parallel bulldozer push lanes running across the full pit
         from the far end toward the topsoil collection edge nearest start_xy."""
-        if self.topsoil_stripped:
+        if self.topsoil_stripped and not allow_completed:
             raise ValueError("Topsoil has already been stripped from this pit")
-        if self.removed_bank_m3 > EPS or self.blasted_bank_m3 > EPS:
+        if (self.removed_bank_m3 > EPS or self.blasted_bank_m3 > EPS) and not allow_completed:
             raise ValueError("Cannot strip topsoil after rock blasting or excavation has begun")
-        h = min(float(thickness_m), self.bench_thickness(0) * 0.5)
+        h = (
+            self.topsoil_thickness_m
+            if (preserve_done and self.topsoil_thickness_m > EPS)
+            else min(float(thickness_m), self.bench_thickness(0) * 0.5)
+        )
         if h <= EPS:
             return {"target_m3": 0.0, "lanes": [], "windrow_xy": start_xy, "push_dir": (-1.0, 0.0), "side": "west"}
 
@@ -907,9 +939,10 @@ class Pit:
         self.topsoil_lanes = lanes
         self.topsoil_order = np.concatenate([ln["cells"] for ln in lanes]) if lanes else self.cells.copy()
         self.topsoil_ptr = 0
-        self.topsoil_cell_done = set()
+        if not preserve_done:
+            self.topsoil_cell_done = set()
         self.topsoil_thickness_m = h
-        self.topsoil_in_progress = True
+        self.topsoil_in_progress = not self.topsoil_stripped
         target_m3 = float(self.cells.size * self.terrain.cell_area * h)
         return {
             "target_m3": target_m3,
@@ -981,15 +1014,19 @@ class Pit:
         n = min(rem, max(1, int(round(float(bank_m3) / cell_vol))))
         flat = self.terrain.flat
         slice_cells = self.topsoil_order[self.topsoil_ptr : self.topsoil_ptr + n]
+        stripped_now = 0
         for idx in slice_cells:
             i_idx = int(idx)
-            self.terrain.set_flat(i_idx, float(flat[i_idx]) - h)
+            if i_idx not in self.topsoil_cell_done:
+                self.terrain.set_flat(i_idx, float(flat[i_idx]) - h)
+                self.topsoil_cell_done.add(i_idx)
+                stripped_now += 1
         self.topsoil_ptr += n
-        got_m3 = float(n * cell_vol)
+        got_m3 = float(stripped_now * cell_vol)
         self.topsoil_stripped_m3 += got_m3
         front_idx = int(self.topsoil_order[min(self.topsoil_ptr, int(self.topsoil_order.size) - 1)])
         front_xy = self.terrain.cell_center(front_idx)
-        if self.topsoil_ptr >= int(self.topsoil_order.size):
+        if self.topsoil_ptr >= int(self.topsoil_order.size) or len(self.topsoil_cell_done) >= int(self.cells.size):
             self.topsoil_stripped = True
             self.topsoil_in_progress = False
         return got_m3, front_xy
@@ -1190,12 +1227,23 @@ class Pit:
         domains = {"overburden": 0.0, "oxide": 0.0, "transition": 0.0, "sulfide": 0.0}
         paf_t = 0.0
 
+        _fast_geo = getattr(block_model, "cell_geology_at", None) if block_model is not None else None
+
         def _accum_geology(idx: int, slice_vol: float, z_mid: float) -> None:
             nonlocal paf_t
             if block_model is None or slice_vol <= 0.0:
                 return
             cx, cy = self.terrain.cell_center(idx)
             mass_t = slice_vol * density
+            if _fast_geo is not None:
+                au, cu, fe, dom, is_paf = _fast_geo(cx, cy, z_mid)
+                metals["Au_g"] += mass_t * au
+                metals["Cu_t"] += mass_t * (cu / 100.0)
+                metals["Fe_t"] += mass_t * (fe / 100.0)
+                domains[dom] = domains.get(dom, 0.0) + mass_t
+                if is_paf:
+                    paf_t += mass_t
+                return
             el = block_model.element_grades_at(cx, cy, z_mid)
             metals["Au_g"] += mass_t * el["Au"]
             metals["Cu_t"] += mass_t * (el["Cu"] / 100.0)

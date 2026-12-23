@@ -175,6 +175,8 @@ class WaterPond:
         self.cells = cells
         self.base_elevation_m = float(terrain.flat[cells].mean())
         self.volume_m3 = 0.0
+        self.overflow_m3: float = 0.0
+        self.last_overflow_m3_day: float = 0.0
         # Phase 11.1: Active operator water-level setpoint (simulated pumping drawdown)
         self.target_depth_m: float | None = None
         self.setpoint_status: str = "none"  # "none" | "holding" | "pumping" | "blocked"
@@ -237,6 +239,8 @@ class WaterPond:
             "water_elevation_m": round(self.water_elevation_m, 2),
             "freeboard_m": round(self.freeboard_m, 2),
             "fill_pct": round(self.fill_pct, 1),
+            "overflow_m3": round(self.overflow_m3, 1),
+            "last_overflow_m3_day": round(self.last_overflow_m3_day, 1),
             "evap_factor": float(self.spec["evap_factor"]),
             "target_depth_m": None if self.target_depth_m is None else round(self.target_depth_m, 2),
             "setpoint_status": self.setpoint_status,
@@ -393,9 +397,7 @@ class TailingsFacility:
             return 0.0
         vol = s / float(dry_density_t_m3)
         dz = vol / self.area_m2
-        flat = self.terrain.flat
-        for idx in self.cells:
-            self.terrain.set_flat(int(idx), float(flat[idx]) + dz)
+        self.terrain.add_flat_many(self.cells, dz)
         self.solids_t += s
         self.beach_volume_m3 += vol
         return vol
@@ -510,3 +512,87 @@ class WaterBalance:
             "lime_consumed_kg": self.lime_consumed_kg,
             "acidity_balance_error_kg": acidity_err,
         }
+
+
+def export_water_balance_csv(sim) -> str:
+    """Export closed site water balance, TSF/pond states & 12-month climate regime as CSV (Phase 13E)."""
+    import csv
+    import io
+
+    wb = sim.water_balance()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["section", "item", "value", "unit", "notes"])
+    sim_days = float(sim.env.now) / 86400.0
+    w.writerow(["metadata", "sim_days", f"{sim_days:.4f}", "days", ""])
+    w.writerow(["metadata", "climate_profile", str(getattr(sim, "climate_profile", "steady")), "", ""])
+    w.writerow(["metadata", "deposit", str(getattr(sim.block_model, "deposit", "gold")), "", ""])
+    w.writerow(["metadata", "zero_discharge", str(bool(getattr(sim, "zero_discharge", True))), "", ""])
+
+    ledger_rows = [
+        ("inflow", "makeup_m3", "m3", "Fresh make-up water drawn for plant"),
+        ("inflow", "rainfall_m3", "m3", "Direct precipitation onto pits, ponds & TSF"),
+        ("inflow", "groundwater_m3", "m3", "Pit wall & floor groundwater inflow"),
+        ("inflow", "runoff_in_m3", "m3", "Contact runoff from disturbed pads"),
+        ("inflow", "inflows_m3", "m3", "Total site inflows"),
+        ("outflow", "evaporation_m3", "m3", "Open-water & moist-beach evaporation"),
+        ("outflow", "seepage_m3", "m3", "TSF basal seepage"),
+        ("outflow", "entrained_m3", "m3", "Interstitial pore water locked in settled tailings"),
+        ("outflow", "river_discharge_m3", "m3", "Controlled off-site discharge"),
+        ("outflow", "outflows_m3", "m3", "Total site outflows"),
+        ("internal", "reclaim_m3", "m3", "TSF supernatant water recycled to plant"),
+        ("internal", "dewater_to_tsf_m3", "m3", "Pit sump water pumped to TSF"),
+        ("internal", "channel_flow_m3", "m3", "Gravity drainage channel transfer"),
+        ("internal", "pump_transfer_m3", "m3", "Pressurized pump/pipe water transfer"),
+        ("storage", "tsf_pond_m3", "m3", "Supernatant pond stored across TSFs"),
+        ("storage", "water_ponds_m3", "m3", "Water stored across site ponds"),
+        ("storage", "pit_water_m3", "m3", "Water stored in pit sumps"),
+        ("storage", "storage_m3", "m3", "Total site water storage"),
+        ("closure", "water_balance_error_m3", "m3", "inflows - outflows - storage"),
+        ("solids", "plant_tailings_t", "t", "Tailings solids discharged by plant"),
+        ("solids", "tsf_solids_t", "t", "Tailings solids stored in TSFs"),
+        ("solids", "solids_balance_error_t", "t", "Tailings solids residual"),
+        ("ard", "ard_acidity_kg", "kg_CaCO3", "Total ARD acidity load"),
+        ("ard", "lime_consumed_kg", "kg_CaOH2", "Hydrated lime dosed for neutralization"),
+    ]
+    for sec, key, unit, note in ledger_rows:
+        w.writerow([sec, key, f"{float(wb.get(key, 0.0)):.6f}", unit, note])
+
+    for tid, tsf in sorted(sim.mine_layout.tsfs.items()):
+        w.writerow(["tsf", f"tsf_{tid}_solids_t", f"{tsf.solids_t:.3f}", "t", f"dam_h={tsf.dam_height_m:.2f}m"])
+        w.writerow(["tsf", f"tsf_{tid}_pond_m3", f"{tsf.pond_volume_m3:.3f}", "m3", f"freeboard={tsf.freeboard_m:.3f}m"])
+        w.writerow(["tsf", f"tsf_{tid}_eff_evap_area_m2", f"{tsf.effective_evap_area_m2():.2f}", "m2", f"basin={tsf.area_m2:.1f}m2"])
+
+    for wpid, wp in sorted(sim.mine_layout.water_ponds.items()):
+        w.writerow([
+            "pond",
+            f"pond_{wpid}_volume_m3",
+            f"{wp.volume_m3:.3f}",
+            "m3",
+            f"kind={wp.kind},usable_cap={wp.usable_capacity_m3:.1f}m3,gross_cap={wp.capacity_m3:.1f}m3",
+        ])
+        w.writerow([
+            "pond",
+            f"pond_{wpid}_overflow_m3",
+            f"{wp.overflow_m3:.3f}",
+            "m3",
+            f"last_rate={wp.last_overflow_m3_day:.1f}m3/day",
+        ])
+
+    prof = str(getattr(sim, "climate_profile", "steady") or "steady")
+    if prof == "steady":
+        r_arr = [float(sim.rainfall_mm_day)] * 12
+        e_arr = [float(sim.evaporation_mm_day)] * 12
+    elif prof == "custom" and getattr(sim, "custom_monthly_rain", None) and getattr(sim, "custom_monthly_evap", None):
+        r_arr = [float(v) for v in sim.custom_monthly_rain]
+        e_arr = [float(v) for v in sim.custom_monthly_evap]
+    else:
+        spec = CLIMATE_PROFILES.get(prof, CLIMATE_PROFILES["steady"])
+        r_arr = [float(v) for v in (spec.get("monthly_rain_mm_day") or [sim.rainfall_mm_day] * 12)]
+        e_arr = [float(v) for v in (spec.get("monthly_evap_mm_day") or [sim.evaporation_mm_day] * 12)]
+    for m_idx in range(12):
+        r_v = float(r_arr[m_idx]) if m_idx < len(r_arr) else float(sim.rainfall_mm_day)
+        e_v = float(e_arr[m_idx]) if m_idx < len(e_arr) else float(sim.evaporation_mm_day)
+        w.writerow(["climate", f"month_{m_idx + 1:02d}_rain_mm_day", f"{r_v:.3f}", "mm/day", f"evap={e_v:.3f}mm/day"])
+
+    return buf.getvalue()

@@ -3,7 +3,7 @@ import json
 import math
 from pathlib import Path
 
-from django.http import HttpResponseBadRequest, JsonResponse
+from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
@@ -346,3 +346,64 @@ def api_dem_upload(request):
             "reset": True,
         }
     )
+
+
+@require_GET
+def api_export_water_csv(request):
+    """Phase 13E: Download closed site water balance, TSF/pond states & seasonal climate as CSV."""
+    from mine.water import export_water_balance_csv
+
+    world = get_world()
+    with world.lock:
+        csv_text = export_water_balance_csv(world.sim)
+    resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_water_balance.csv"'
+    return resp
+
+
+@require_GET
+def api_export_economics_csv(request):
+    """Download closed mass balance, production, CAPEX/OPEX, NPV/IRR & Scope 1/2 carbon as CSV."""
+    from mine.plant import export_economics_csv
+
+    world = get_world()
+    with world.lock:
+        csv_text = export_economics_csv(world.sim)
+    resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_economics_production.csv"'
+    return resp
+
+
+@require_GET
+def api_export_report_md(request):
+    """Download a self-contained 3-pillar Mine Engineering Report in Markdown."""
+    from mine.report import build_engineering_report_md
+
+    md_text = build_engineering_report_md(get_world())
+    resp = HttpResponse(md_text, content_type="text/markdown; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_engineering_report.md"'
+    return resp
+
+
+@require_GET
+def api_export_timeseries_csv(request):
+    """Download chronological mine-life cashflow, production & TSF freeboard time-series CSV."""
+    from mine.report import export_timeseries_csv
+
+    world = get_world()
+    with world.lock:
+        csv_text = export_timeseries_csv(world.sim)
+    resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_timeseries.csv"'
+    return resp
+
+
+@require_GET
+def api_export_bundle_zip(request):
+    """Download all 4 engineering exports (report + water/economics/timeseries CSVs) as one ZIP."""
+    from mine.report import export_engineering_bundle_zip
+
+    raw = export_engineering_bundle_zip(get_world())
+    resp = HttpResponse(raw, content_type="application/zip")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_engineering_bundle.zip"'
+    return resp

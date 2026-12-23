@@ -28,6 +28,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  findChrome,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
@@ -41,26 +50,6 @@ function parseArgs(argv) {
     else if (argv[i] === '--screenshot-dir' && argv[i + 1]) out.screenshotDir = argv[++i];
   }
   return out;
-}
-
-function findChrome() {
-  if (process.env.PITCRAFT_CHROME && fs.existsSync(process.env.PITCRAFT_CHROME)) {
-    return process.env.PITCRAFT_CHROME;
-  }
-  const cacheDir = path.join(os.homedir(), '.cache', 'ms-playwright');
-  if (fs.existsSync(cacheDir)) {
-    const entries = fs.readdirSync(cacheDir).filter((d) => d.startsWith('chromium-')).sort().reverse();
-    for (const dir of entries) {
-      for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-        const cand = path.join(cacheDir, dir, rel);
-        if (fs.existsSync(cand)) return cand;
-      }
-    }
-  }
-  for (const bin of ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
-    if (fs.existsSync(bin)) return bin;
-  }
-  throw new Error('Could not find Chrome/Chromium binary. Set PITCRAFT_CHROME or install Playwright chromium.');
 }
 
 function getFreePort() {
@@ -90,12 +79,10 @@ async function waitForHttp(url, timeoutMs = 20000) {
 }
 
 function startDjangoServer(port) {
-  const py = fs.existsSync(path.join(ROOT, '.venv/bin/python'))
-    ? path.join(ROOT, '.venv/bin/python')
-    : 'python3';
+  const py = findPython(ROOT);
   const proc = spawn(py, ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
     cwd: ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'ignore', 'pipe'],
   });
   let stderr = '';
   proc.stderr.on('data', (d) => { stderr += d.toString(); });
@@ -104,23 +91,15 @@ function startDjangoServer(port) {
 
 async function launchChrome(chromeBin) {
   const dbgPort = await getFreePort();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pitcraft-e2e-'));
-  const args = [
-    '--headless=new',
-    '--no-sandbox',
-    '--disable-setuid-sandbox',
-    '--disable-dev-shm-usage',
-    '--enable-webgl',
-    '--ignore-gpu-blocklist',
-    '--use-gl=angle',
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
-    `--window-size=${VIEW_W},${VIEW_H}`,
-    `--remote-debugging-port=${dbgPort}`,
-    `--user-data-dir=${userDataDir}`,
-    'about:blank',
-  ];
-  const proc = spawn(chromeBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const userDataDir = createChromeProfile('pitcraft-e2e-');
+  const args = headlessChromeArgs({
+    port: dbgPort,
+    width: VIEW_W,
+    height: VIEW_H,
+    userDataDir,
+    extra: ['--disable-setuid-sandbox', '--enable-webgl'],
+  });
+  const proc = spawn(chromeBin, args, { stdio: 'ignore' });
   const listUrl = `http://127.0.0.1:${dbgPort}/json/list`;
   await waitForHttp(listUrl, 15000);
   const targets = await (await fetch(listUrl)).json();
@@ -671,9 +650,9 @@ async function main() {
     );
   } finally {
     cdp.close();
-    chrome.proc.kill('SIGKILL');
-    fs.rmSync(chrome.userDataDir, { recursive: true, force: true });
-    if (server) server.proc.kill('SIGKILL');
+    killChild(chrome.proc);
+    cleanupChromeProfile(chrome.userDataDir);
+    if (server) killChild(server.proc);
   }
 }
 

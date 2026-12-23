@@ -97,7 +97,13 @@ def interpolate_drillholes_idw(
         for iv in dh.intervals:
             sx_list.append(float(dh.x))
             sy_list.append(float(dh.y))
-            sd_list.append(0.5 * (float(iv["from_m"]) + float(iv["to_m"])))
+            if "z_mid" in iv:
+                sd_val = float(block_model.ground_elevation_m) - float(iv["z_mid"])
+            else:
+                sd_val = float(block_model.ground_elevation_m) - (
+                    float(dh.collar_z) - 0.5 * (float(iv["from_m"]) + float(iv["to_m"]))
+                )
+            sd_list.append(sd_val)
             if block_model.deposit == "gold_copper" and cu_eq_factor > 0.0:
                 g_val = float(iv.get("au_gt", iv.get("grade_gt", 0.0))) + float(iv.get("cu_pct", 0.0)) * cu_eq_factor
             else:

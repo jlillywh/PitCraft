@@ -76,6 +76,7 @@ def compute_energy_carbon_ledger(
     plant_route: str = "cil",
     max_route_grade_pct: float = 0.0,
     mill_energy_mult: float = 1.0,
+    plant_ore_by_route: dict[str, float] | None = None,
 ) -> dict:
     """Compute Scope 1 (diesel + ANFO) and Scope 2 (plant electricity) energy & CO2e ledger."""
     en = cfg.get("energy", {})
@@ -88,9 +89,18 @@ def compute_energy_carbon_ledger(
     dig_diesel_l = max(0.0, float(dug_t)) * diesel_dig_l_t
     total_diesel_l = haul_diesel_l + dig_diesel_l
 
-    base_kwh_t = float(ROUTE_BASE_KWH_T.get(str(plant_route or "cil").lower(), 26.0))
-    eff_kwh_t = base_kwh_t * max(0.75, min(1.30, float(mill_energy_mult)))
-    plant_kwh = max(0.0, float(ore_processed_t)) * eff_kwh_t
+    e_mult = max(0.75, min(1.30, float(mill_energy_mult)))
+    if plant_ore_by_route and sum(max(0.0, float(v)) for v in plant_ore_by_route.values()) > 0.0:
+        tot_route_ore = sum(max(0.0, float(v)) for v in plant_ore_by_route.values())
+        plant_kwh = sum(
+            max(0.0, float(v)) * float(ROUTE_BASE_KWH_T.get(str(r or "cil").lower(), 26.0)) * e_mult
+            for r, v in plant_ore_by_route.items()
+        )
+        eff_kwh_t = plant_kwh / tot_route_ore
+    else:
+        base_kwh_t = float(ROUTE_BASE_KWH_T.get(str(plant_route or "cil").lower(), 26.0))
+        eff_kwh_t = base_kwh_t * e_mult
+        plant_kwh = max(0.0, float(ore_processed_t)) * eff_kwh_t
 
     scope1_co2_t = (total_diesel_l * DIESEL_KG_CO2_PER_L + max(0.0, float(explosives_kg)) * ANFO_KG_CO2_PER_KG) / 1000.0
     scope2_co2_t = (plant_kwh * grid_kg_co2_kwh) / 1000.0

@@ -13,6 +13,7 @@ from typing import Callable, Sequence
 
 from . import commands, inbox
 from .autoroute import plan_auto_haul_roads
+from .construction import STAGE_EXPANSION
 from .geotech import evaluate_pit_stability
 from .plant import (
     PROCESSING_ROUTES,
@@ -1214,6 +1215,8 @@ def _existing_facility_rects(world: World) -> list[tuple[float, float, float, fl
 
 
 def _apply_pad_grading(world: World, rect: tuple[float, float, float, float]) -> tuple[dict, str]:
+    if world.sim.blueprint.mode:
+        return {"graded": False, "deferred_to_blueprint": True}, ""
     skirt_m = float(world.cfg.get("roads", {}).get("pad_skirt_m", 6.0))
     excl = _existing_facility_rects(world)
     g = world.sim.terrain.grade_pad(rect[0], rect[1], rect[2], rect[3], skirt_m=skirt_m, exclude_rects=excl)
@@ -1231,6 +1234,8 @@ def _apply_pad_grading(world: World, rect: tuple[float, float, float, float]) ->
 
 
 def _apply_road_grading(world: World, points: list[list[float]]) -> tuple[dict, str]:
+    if world.sim.blueprint.mode:
+        return {"graded": False, "deferred_to_blueprint": True}, ""
     roads_cfg = world.cfg.get("roads", {})
     corridor_w = float(roads_cfg.get("corridor_width_m", 12.0))
     max_g = float(roads_cfg.get("max_grade", 0.10))
@@ -1351,6 +1356,7 @@ def _register_confirmed_in_blueprint(world: World, prop: dict, res: dict) -> dic
                 geometry={"points": pts},
                 capex_usd=rcap,
                 length_m=rlen,
+                payload={"defer_grading": True},
             )
             tids.append(t.id)
         world.sim.record_cashflow_point(force=True)
@@ -1393,6 +1399,7 @@ def _register_confirmed_in_blueprint(world: World, prop: dict, res: dict) -> dic
         "pump": f"Pump Station {obj_id}",
     }
     label = lbl_map.get(kind, f"{kind.replace('_', ' ').title()} {obj_id}")
+    defer_grade = kind in ("road", "dump", "stockpile", "paf_dump", "topsoil", "water_pond", "plant", "tsf")
     task = bp.add_task(
         kind,
         label,
@@ -1401,6 +1408,7 @@ def _register_confirmed_in_blueprint(world: World, prop: dict, res: dict) -> dic
         capex_usd=capex,
         length_m=length_m,
         area_m2=area_m2,
+        payload={"defer_grading": True} if defer_grade else None,
     )
     if kind == "plant" and obj_id is not None and obj_id in layout.plants:
         layout.plants[obj_id].state = "planned"
@@ -1939,10 +1947,11 @@ def set_cutoff(world: World, grade_gt: float) -> dict:
     }
 
 
-def set_plant_rate(world: World, throughput_tpd: float) -> dict:
-    """Set the milling throughput (tonnes/day) on built processing plants."""
+def set_plant_rate(world: World, throughput_tpd: float, plant_id: int | None = None) -> dict:
+    """Set the milling throughput (tonnes/day) on a specific or all built processing plants."""
     try:
         tpd = _to_float(throughput_tpd, "throughput_tpd")
+        pid = None if plant_id is None else _to_int(plant_id, "plant_id")
     except ValueError as e:
         return {"ok": False, "message": str(e)}
     if tpd <= 0.0:
@@ -1950,6 +1959,16 @@ def set_plant_rate(world: World, throughput_tpd: float) -> dict:
     with world.lock:
         if not world.layout.plants:
             return {"ok": False, "message": "No processing plant built yet."}
+        if pid is not None:
+            if pid not in world.layout.plants:
+                return {"ok": False, "message": f"Unknown plant id {pid}."}
+            world.layout.plants[pid].throughput_tpd = tpd
+            return {
+                "ok": True,
+                "message": f"Processing plant {pid} rate set to {tpd:,.0f} t/day.",
+                "plant_id": pid,
+                "throughput_tpd": tpd,
+            }
         for plant in world.layout.plants.values():
             plant.throughput_tpd = tpd
     return {
@@ -2321,7 +2340,10 @@ def blast(
                     f"(then Free-Dig Overburden before blasting bedrock)."
                 ),
             }
-        blasted_m3, explosives_kg = world.sim.blast_pit(pid, vol)
+        try:
+            blasted_m3, explosives_kg = world.sim.blast_pit(pid, vol)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
         blasted_t = blasted_m3 * world.sim.density
         blasted_in_place = pit.blasted_in_place_m3
         in_situ = pit.in_situ_m3
@@ -2387,7 +2409,10 @@ def blast_strip(
                     f"(then Free-Dig OB before blasting bedrock)."
                 ),
             }
-        blasted_m3, explosives_kg = world.sim.blast_strip(pid, x0, y0, w, l)
+        try:
+            blasted_m3, explosives_kg = world.sim.blast_strip(pid, x0, y0, w, l)
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
         blasted_t = blasted_m3 * world.sim.density
         blasted_in_place = pit.blasted_in_place_m3
         in_situ = pit.in_situ_m3
@@ -2686,11 +2711,16 @@ def describe_mine(world: World) -> dict:
             ]
             lines.append("Slurry Pipelines: " + "; ".join(pp_parts))
         if layout.water_ponds:
-            wp_parts = [
-                f"{wp.label} {wpid} ({wp.kind}): {wp.rect[2]:g}x{wp.rect[3]:g}x{wp.depth_m:g} m "
-                f"at ({wp.rect[0]:g}, {wp.rect[1]:g}) ({wp.volume_m3:,.0f}/{wp.usable_capacity_m3:,.0f} m3)"
-                for wpid, wp in sorted(layout.water_ponds.items())
-            ]
+            wp_parts = []
+            for wpid, wp in sorted(layout.water_ponds.items()):
+                ov_tag = (
+                    f", OVERFLOW {wp.overflow_m3:,.0f} m3 (+{wp.last_overflow_m3_day:,.0f} m3/d)"
+                    if wp.overflow_m3 > 1.0 or wp.last_overflow_m3_day > 0.5 else ""
+                )
+                wp_parts.append(
+                    f"{wp.label} {wpid} ({wp.kind}): {wp.rect[2]:g}x{wp.rect[3]:g}x{wp.depth_m:g} m "
+                    f"at ({wp.rect[0]:g}, {wp.rect[1]:g}) ({wp.volume_m3:,.0f}/{wp.usable_capacity_m3:,.0f} m3{ov_tag})"
+                )
             lines.append("Water Ponds: " + "; ".join(wp_parts))
         if layout.channels:
             ch_parts = [
@@ -2751,6 +2781,28 @@ def describe_mine(world: World) -> dict:
             )
         else:
             lines.append("Excavator: unassigned (0 trucks)")
+
+        bp_snap = sim.blueprint.snapshot()
+        if bp_snap["mode"] or bp_snap["total_tasks"] > 0:
+            act = bp_snap.get("active_task")
+            act_str = (
+                f", building {act['label']} ({act['progress'] * 100:.0f}%)"
+                if act else ""
+            )
+            lines.append(
+                f"Blueprint: mode={'ON' if bp_snap['mode'] else 'OFF'}, "
+                f"{bp_snap['built_tasks']}/{bp_snap['total_tasks']} built, "
+                f"{bp_snap['unapproved_tasks']} unapproved{act_str} "
+                f"(est. CAPEX ${bp_snap['total_capex_usd']:,.0f}, {bp_snap['remaining_hours']:.1f} h left)"
+            )
+
+        ms = s.get("mission_status")
+        if ms:
+            lines.append(
+                f"Campaign Mission: M{ms['number']} ({ms['title']}) — "
+                f"{'PASSED' if ms['completed'] else 'IN PROGRESS'} "
+                f"({ms['stars']}/3 stars, {ms['passed_count']}/{ms['total_criteria']} criteria)"
+            )
 
         if s.get("feedback_alerts"):
             fb_parts = [
@@ -3171,6 +3223,7 @@ def preview_modification(
     expand_m: float = 20.0,
     extra_lifts: int = 1,
     raise_m: float = 3.0,
+    add_tpd: float = 2000.0,
 ) -> dict:
     """Phase 11b Read-only pre-confirm engineering delta preview (CAPEX, FoS, ore/volume, new fill %)."""
     k = str(kind or "").strip().lower()
@@ -3192,7 +3245,7 @@ def preview_modification(
                 oxide_depth_m=world.sim.block_model.oxide_depth_m,
                 transition_depth_m=world.sim.block_model.transition_depth_m,
                 dewatering_on=world.sim.dewatering_on,
-                pit_water_m3=getattr(world.sim.water, "pit_water_m3", 0.0),
+                pit_water_m3=world.sim._pit_water_share_m3(pit),
                 pit_area_m2=float(pit.rect[2] * pit.rect[3]),
                 min_safe_fos=float(pd_cfg.get("min_safe_fos", 1.30)),
                 critical_fos=float(pd_cfg.get("critical_fos", 1.10)),
@@ -3346,6 +3399,29 @@ def preview_modification(
                 "kind": k,
                 "new_freeboard_m": round(new_fb, 2),
                 "days": round(days, 1),
+                "capex_usd": capex,
+                "summary": summary,
+                "message": summary,
+            }
+
+        if k in ("plant_expansion", "plant_expand"):
+            if not world.layout.plants:
+                return {"ok": False, "message": "No processing plant built yet. Build a processing plant first."}
+            plant = world.layout.plants.get(int(target_id))
+            if plant is None:
+                return {"ok": False, "message": f"Unknown plant {target_id}."}
+            delta = float(add_tpd)
+            if not math.isfinite(delta) or delta <= 0.0 or delta > 20000.0:
+                return {"ok": False, "message": "Plant expansion must be between 1 and 20,000 t/day."}
+            from .plant import estimate_plant_capex_usd
+            capex = round(estimate_plant_capex_usd(world.cfg, plant.route, delta), 0)
+            new_tpd = plant.throughput_tpd + delta
+            summary = f"+{delta:,.0f} t/d ({plant.throughput_tpd:,.0f} → {new_tpd:,.0f} t/d) · CAPEX ${capex:,.0f}"
+            return {
+                "ok": True,
+                "kind": "plant_expansion",
+                "add_tpd": round(delta, 1),
+                "new_throughput_tpd": round(new_tpd, 1),
                 "capex_usd": capex,
                 "summary": summary,
                 "message": summary,
@@ -3703,6 +3779,118 @@ def approve_blueprint(world: World, start_sim: bool = True) -> dict:
     }
 
 
+def remove_blueprint_task(
+    world: World,
+    task_id: int | None = None,
+    facility_ref: str | None = None,
+) -> dict:
+    """Undo/remove an unapproved 'planned' Blueprint item or expansion draft (never deletes built works)."""
+    with world.lock:
+        bp = world.sim.blueprint
+        removed = bp.remove_unapproved_task(task_id=task_id, facility_ref=facility_ref)
+        if removed is None:
+            return {
+                "ok": False,
+                "message": "No matching unapproved planned Blueprint task to remove (built or approved works cannot be undone).",
+            }
+
+        layout = world.layout
+        sim = world.sim
+        tid = removed.target_id
+        if removed.stage != STAGE_EXPANSION and tid is not None:
+            k = str(removed.kind).lower()
+            if k == "pit":
+                layout.pits.pop(tid, None)
+                layout.loading_points.pop(tid, None)
+                if sim.active_pit_id == tid:
+                    sim.active_pit_id = None
+                    sim.pit = None
+                    sim.route = None
+                    sim.route_ore = None
+                    sim.route_paf = None
+            elif k in ("dump", "stockpile", "paf_dump", "topsoil", "waste", "ore"):
+                layout.dumps.pop(tid, None)
+                layout.tip_points.pop(tid, None)
+                if sim.active_dump_id == tid:
+                    sim.active_dump_id = None
+                    sim.dump = None
+                    sim.route = None
+                if sim.active_stockpile_id == tid:
+                    sim.active_stockpile_id = None
+                    sim.stockpile = None
+                    sim.route_ore = None
+                if sim.active_paf_dump_id == tid:
+                    sim.active_paf_dump_id = None
+                    sim.paf_dump = None
+                    sim.route_paf = None
+            elif k == "plant":
+                layout.plants.pop(tid, None)
+            elif k == "tsf":
+                layout.tsfs.pop(tid, None)
+            elif k == "road":
+                layout.roads.remove_road(tid)
+                bounds = _map_bounds(world)
+                max_dist = _access_m(world)
+                offset = _loading_offset_m(world)
+                for pid, pit in layout.pits.items():
+                    lp = _access_point_for_rect(layout.roads, pit.rect, max_dist, offset, bounds)
+                    if lp is None:
+                        layout.loading_points.pop(pid, None)
+                    else:
+                        layout.loading_points[pid] = lp
+                for did, dmp in layout.dumps.items():
+                    tp = _access_point_for_rect(layout.roads, dmp.rect, max_dist, offset, bounds)
+                    if tp is None:
+                        layout.tip_points.pop(did, None)
+                    else:
+                        layout.tip_points[did] = tp
+            elif k == "conveyor":
+                layout.conveyors.pop(tid, None)
+            elif k == "pipeline":
+                layout.pipelines.pop(tid, None)
+            elif k in ("water_pond", "contact_pond", "sediment_pond", "evap_pond"):
+                layout.water_ponds.pop(tid, None)
+            elif k == "channel":
+                layout.channels.pop(tid, None)
+            elif k == "water_pipe":
+                layout.water_pipes.pop(tid, None)
+            elif k == "pump":
+                layout.pumps.pop(tid, None)
+
+            # Cascade-remove any unapproved Stage 5 expansion drafts targeting this removed facility
+            exp_kinds_by_parent = {
+                "pit": {"pit_pushback", "pit_redesign"},
+                "dump": {"dump_extension", "dump_lift"},
+                "stockpile": {"dump_extension", "dump_lift"},
+                "paf_dump": {"dump_extension", "dump_lift"},
+                "topsoil": {"dump_extension", "dump_lift"},
+                "waste": {"dump_extension", "dump_lift"},
+                "ore": {"dump_extension", "dump_lift"},
+                "tsf": {"tsf_raise"},
+                "plant": {"plant_expansion"},
+                "road": {"road_reroute"},
+                "water_pipe": {"pipe_reroute"},
+            }.get(k, set())
+            if exp_kinds_by_parent:
+                orphan_ids = [
+                    t.id for t in bp.tasks
+                    if t.stage == STAGE_EXPANSION and not t.approved and t.status == "planned"
+                    and t.target_id == tid and str(t.kind).lower() in exp_kinds_by_parent
+                ]
+                for oid in orphan_ids:
+                    bp.remove_unapproved_task(task_id=oid)
+
+        sim.record_cashflow_point(force=True)
+        snap = bp.snapshot()
+
+    return {
+        "ok": True,
+        "removed_task": removed.to_dict(),
+        "blueprint": snap,
+        "message": f"Removed planned Blueprint item: {removed.label}. {snap['unapproved_tasks']} planned item(s) remaining.",
+    }
+
+
 def draft_blueprint_expansion(
     world: World,
     kind: str,
@@ -3714,13 +3902,14 @@ def draft_blueprint_expansion(
     expand_m: float = 20.0,
     extra_lifts: int = 1,
     raise_m: float = 3.0,
+    add_tpd: float = 2000.0,
     approve_now: bool = False,
 ) -> dict:
     """Phase 14: Draft a mid-run mine expansion into the Blueprint queue (with cost/schedule preview)."""
     k_in = str(kind or "").strip().lower()
     prev_kind = (
         "dump_footprint" if k_in == "dump_extension"
-        else ("dump_capacity" if k_in == "dump_lift" else k_in)
+        else ("dump_capacity" if k_in == "dump_lift" else ("plant_expansion" if k_in == "plant_expand" else k_in))
     )
     prev = preview_modification(
         world,
@@ -3733,6 +3922,7 @@ def draft_blueprint_expansion(
         expand_m=expand_m,
         extra_lifts=extra_lifts,
         raise_m=raise_m,
+        add_tpd=add_tpd,
     )
     if not prev.get("ok"):
         return prev
@@ -3763,8 +3953,12 @@ def draft_blueprint_expansion(
                 geom["rect"] = list(pit.rect)
             label = f"Pit {target_id} Slope/Depth Redesign"
         elif task_kind == "dump_extension":
-            payload = {"direction": str(direction).lower(), "expand_m": float(expand_m)}
             d = world.layout.dumps.get(int(target_id))
+            payload = {
+                "direction": str(direction).lower(),
+                "expand_m": float(expand_m),
+                "repriced_in_layout": bool(d is not None and d.waste_class == "paf"),
+            }
             if d is not None:
                 _, strip = Pit.compute_lateral_rect(d.rect, direction, expand_m)
                 geom["rect"] = [round(v, 2) for v in strip]
@@ -3781,6 +3975,13 @@ def draft_blueprint_expansion(
             if tsf is not None:
                 geom["rect"] = list(tsf.rect)
             label = f"TSF {target_id} +{float(raise_m):g} m Embankment Raise"
+        elif task_kind == "plant_expansion":
+            delta = float(add_tpd)
+            payload = {"add_tpd": delta, "repriced_in_layout": True}
+            pl_obj = world.layout.plants.get(int(target_id))
+            if pl_obj is not None:
+                geom["rect"] = list(pl_obj.rect)
+            label = f"Plant {target_id} Mill Expansion (+{delta:,.0f} t/d)"
         else:
             return {"ok": False, "message": f"Unsupported blueprint expansion kind: {kind!r}."}
 
@@ -3820,7 +4021,17 @@ def reroute_haul_road(
     """Phase 13D + Phase 14: Reroute an existing haul road (staged through Blueprint flow by default)."""
     if not isinstance(points, list) or len(points) < 2:
         return {"ok": False, "message": "Provide at least 2 [x, y] waypoints."}
-    pts = [(float(p[0]), float(p[1])) for p in points]
+    pts: list[tuple[float, float]] = []
+    for p in points:
+        if not isinstance(p, (list, tuple)) or len(p) < 2:
+            return {"ok": False, "message": "Each waypoint must be a [x, y] pair."}
+        try:
+            x, y = float(p[0]), float(p[1])
+        except (TypeError, ValueError):
+            return {"ok": False, "message": "Waypoints must be numeric [x, y] pairs."}
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return {"ok": False, "message": "Waypoints must be finite numbers."}
+        pts.append((x, y))
     with world.lock:
         layout = world.layout
         rn = layout.roads
@@ -3885,9 +4096,10 @@ def reroute_haul_road(
         new_rid = new_rn.add_road(pts)
         layout.roads = new_rn
         _refresh_access_points(world)
-        if capex_delta > 0.0:
-            world.sim.earthworks_capex_usd += capex_delta
-            world.sim.record_cashflow_point(force=True)
+        new_route = world.sim._resolve_route()
+        if new_route is not None:
+            world.sim.route = new_route
+        world.sim.record_cashflow_point(force=True)
         gm = world.sim.route_grade_metrics()
     return {
         "ok": True,
@@ -3912,8 +4124,22 @@ def reroute_water_pipe(
     """Phase 13D + Phase 14: Reroute an existing water transfer pipe (staged through Blueprint flow by default)."""
     if not isinstance(points, list) or len(points) < 2:
         return {"ok": False, "message": "Provide at least 2 [x, y] waypoints."}
-    pts = [[round(float(p[0]), 2), round(float(p[1]), 2)] for p in points]
+    pts: list[list[float]] = []
+    for p in points:
+        if not isinstance(p, (list, tuple)) or len(p) < 2:
+            return {"ok": False, "message": "Each waypoint must be a [x, y] pair."}
+        try:
+            x, y = float(p[0]), float(p[1])
+        except (TypeError, ValueError):
+            return {"ok": False, "message": "Waypoints must be numeric [x, y] pairs."}
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return {"ok": False, "message": "Waypoints must be finite numbers."}
+        pts.append([round(x, 2), round(y, 2)])
     with world.lock:
+        bounds = _map_bounds(world)
+        for x, y in pts:
+            if not (0.0 <= x <= bounds[0] and 0.0 <= y <= bounds[1]):
+                return {"ok": False, "message": f"Waypoint ({x:.1f}, {y:.1f}) is outside map bounds."}
         wp = world.layout.water_pipes.get(int(pipe_id))
         if wp is None:
             return {"ok": False, "message": f"Unknown water pipe {pipe_id}."}
@@ -3949,9 +4175,7 @@ def reroute_water_pipe(
 
         wp["points"] = pts
         wp["length_m"] = round(new_len, 1)
-        if capex_delta > 0.0:
-            world.sim.earthworks_capex_usd += capex_delta
-            world.sim.record_cashflow_point(force=True)
+        world.sim.record_cashflow_point(force=True)
     return {
         "ok": True,
         "staged": False,
@@ -4122,9 +4346,14 @@ def optimize_pit_and_cutoff(
 
     with world.lock:
         bm = world.sim.block_model
-        pit_res = optimize_pit_shell(world.sim.block_model, world.cfg, cutoff_gt=world.sim.cutoff_grade_gt, max_depth_m=float(max_depth_m))
+        terr = world.sim.terrain
+        pit_res = optimize_pit_shell(
+            bm, world.cfg, cutoff_gt=world.sim.cutoff_grade_gt, max_depth_m=float(max_depth_m), terrain=terr
+        )
         ult = pit_res["ultimate_shell"]
-        co_res = optimize_cutoff_grade(bm, world.cfg, pit_rect=tuple(ult["rect"]), depth_m=float(ult["depth_m"]))
+        co_res = optimize_cutoff_grade(
+            bm, world.cfg, pit_rect=tuple(ult["rect"]), depth_m=float(ult["depth_m"]), terrain=terr
+        )
         world.sim.optimal_pit_shell = {
             "starter": pit_res["starter_shell"],
             "ultimate": ult,
@@ -4241,19 +4470,89 @@ def engineering_tutor(world: World, topic: str = "bottlenecks") -> dict:
                 )
             lines.append("Iterative Expansion Plan (Simulated Work — Zero Instant Teleports):")
             lines.extend(f"- {r}" for r in (recs or ["Build a Pit, Waste Dump, Ore Stockpile, Plant & TSF first, then click any built facility to modify it mid-run."]))
-        elif t in ("water", "dewatering", "balance"):
+        elif t in ("water", "dewatering", "balance", "overflow", "pond", "storm", "tsf"):
+            wb = world.sim.water_balance()
+            eff_r, eff_e, storm_r = world.sim.effective_climate_rates()
+            discharge = float(wb.get("river_discharge_m3", 0.0))
+            rain_in = float(wb.get("rainfall_m3", 0.0))
+            runoff_in = float(wb.get("runoff_in_m3", 0.0))
+            gw_in = float(wb.get("groundwater_m3", 0.0))
+            evap_out = float(wb.get("evaporation_m3", 0.0))
+            reclaim_m3 = float(wb.get("reclaim_m3", 0.0))
+            full_ponds = [
+                (wpid, wp) for wpid, wp in sorted(layout.water_ponds.items())
+                if wp.fill_pct >= 85.0 or wp.overflow_m3 > 1.0
+            ]
+            has_diversion = any(str(ch.get("kind", "")) == "diversion" for ch in layout.channels.values())
+
+            if discharge > 0.1 or full_ponds:
+                if full_ponds:
+                    def _fmt_pond_diag(wpid, wp):
+                        ov = (
+                            f", overflowed {wp.overflow_m3:,.0f} m³ (+{wp.last_overflow_m3_day:,.0f} m³/d)"
+                            if wp.overflow_m3 > 1.0 else ""
+                        )
+                        return (
+                            f"{wp.label} {wpid} ({wp.fill_pct:.0f}% full, "
+                            f"{wp.volume_m3:,.0f}/{wp.usable_capacity_m3:,.0f} m³, FB {wp.freeboard_m:.2f} m{ov})"
+                        )
+                    p_str = ", ".join(_fmt_pond_diag(wpid, wp) for wpid, wp in full_ponds)
+                    lines.append(f"Pond Overflow / High-Level Diagnosis: {p_str}.")
+                else:
+                    lines.append(
+                        f"Site Overflow / Discharge Diagnosis: {discharge:,.0f} m³ exceeded site pond/TSF storage."
+                    )
+                storm_note = f" (active storm +{storm_r:.0f} mm/d)" if storm_r > 0.1 else ""
+                lines.append(
+                    f"Why it happened: Rainfall ({rain_in:,.0f} m³) + contact runoff ({runoff_in:,.0f} m³) + "
+                    f"pit groundwater ({gw_in:,.0f} m³) outpaced evaporation ({evap_out:,.0f} m³) and pond storage "
+                    f"under {world.sim.climate_profile} climate ({eff_r:.1f} mm/d rain vs {eff_e:.1f} mm/d evap{storm_note})."
+                )
+                fix_bits = [
+                    "add an Evaporation Pond (1.35x enhanced evap) connected by a Water Pipe + Pump",
+                ]
+                if not has_diversion:
+                    fix_bits.append("draw a Diversion Channel uphill of disturbed pads (cuts contact runoff by 50%)")
+                fix_bits.append("or click the pond to lower its target water-depth setpoint")
+                lines.append("Engineering Fix: " + "; ".join(fix_bits) + ".")
+            else:
+                lines.append(
+                    f"Zero-Discharge Water Balance ({'ON' if s['zero_discharge'] else 'OFF'}, {world.sim.climate_profile}): "
+                    f"Pit sump {s['pit_water_m3']:,.0f} m³ ({s['pit_water_depth_m']:.2f} m), "
+                    f"Water Ponds {s['water_ponds_m3']:,.0f} m³, TSF pond {s['tsf_pond_m3']:,.0f} m³ "
+                    f"(freeboard {s['tsf_freeboard_m'] if s['tsf_freeboard_m'] is not None else 'n/a'} m)."
+                )
+
+            if float(s.get("pit_water_depth_m", 0.0)) >= 0.5:
+                lines.append(
+                    f"Pit Sump Watch: Sump depth is {s['pit_water_depth_m']:.2f} m (excavators flood-halt at 1.00 m); "
+                    f"pit dewatering is {'ON' if s['dewatering_on'] else 'OFF — turn ON dewatering immediately'}."
+                )
+            low_tsfs = [
+                (tid, tsf) for tid, tsf in sorted(layout.tsfs.items())
+                if tsf.freeboard_m < tsf.min_freeboard_m + 1.0
+            ]
+            if low_tsfs:
+                t_str = ", ".join(
+                    f"TSF {tid} (FB {tsf.freeboard_m:.2f} m vs {tsf.min_freeboard_m:.1f} m min)"
+                    for tid, tsf in low_tsfs
+                )
+                lines.append(
+                    f"TSF Freeboard Watch: {t_str} — click TSF to draft a +3 m Dam Raise or pump excess decant water to an Evap Pond."
+                )
             lines.append(
-                f"Zero-Discharge Water Balance ({'ON' if s['zero_discharge'] else 'OFF'}): "
-                f"Pit sump {s['pit_water_m3']:,.0f} m3 ({s['pit_water_depth_m']:.2f} m), "
-                f"Water Ponds {s['water_ponds_m3']:,.0f} m3, TSF pond {s['tsf_pond_m3']:,.0f} m3 "
-                f"(freeboard {s['tsf_freeboard_m'] if s['tsf_freeboard_m'] is not None else 'n/a'} m)."
+                f"Inflows {wb.get('inflows_m3', 0.0):,.0f} m³ | Outflows {wb.get('outflows_m3', 0.0):,.0f} m³ | "
+                f"Reclaim {reclaim_m3:,.0f} m³ | Discharge {discharge:,.0f} m³ | "
+                f"Water balance error: {s['water_balance_error_m3']:.3f} m³."
             )
-            lines.append(
-                f"Reclaim to plant: {s['reclaim_water_m3']:,.0f} m3 | Make-up: {s['makeup_water_m3']:,.0f} m3 | "
-                f"Water balance error: {s['water_balance_error_m3']:.3f} m3. "
-                f"Click any Water Pond or TSF to set an active pumping drawdown setpoint!"
-            )
-            focus_target = "pond" if layout.water_ponds else ("tsf:1" if layout.tsfs else "pit:1")
+            if full_ponds:
+                focus_target = f"pond:{full_ponds[0][0]}"
+            elif float(s.get("pit_water_depth_m", 0.0)) >= 0.5 and layout.pits:
+                focus_target = "pit:1"
+            elif low_tsfs:
+                focus_target = f"tsf:{low_tsfs[0][0]}"
+            else:
+                focus_target = "pond" if layout.water_ponds else ("tsf:1" if layout.tsfs else "pit:1")
         else:  # geotech / safety
             fos = s.get("pit_wall_fos")
             slope = s.get("pit_overall_slope_deg")
@@ -4390,6 +4689,7 @@ TOOLS: dict[str, Callable] = {
     "set_blueprint_mode": set_blueprint_mode,
     "blueprint_summary": blueprint_summary,
     "approve_blueprint": approve_blueprint,
+    "remove_blueprint_task": remove_blueprint_task,
     "draft_blueprint_expansion": draft_blueprint_expansion,
     "reroute_haul_road": reroute_haul_road,
     "reroute_water_pipe": reroute_water_pipe,
@@ -5383,12 +5683,24 @@ TOOL_SPECS: list[dict] = [
         },
     },
     {
-        "name": "draft_blueprint_expansion",
-        "description": "Draft a mid-run mine expansion (pit pushback, pit redesign, dump extension, dump lift, or TSF raise) into the Blueprint queue with cost/schedule preview.",
+        "name": "remove_blueprint_task",
+        "description": "Undo or remove an unapproved planned Blueprint item or expansion draft before approval (by task_id, facility_ref like 'dump:1', or omitting both to undo the last planned item).",
         "input_schema": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["pit_pushback", "pit_redesign", "dump_footprint", "dump_extension", "dump_lift", "tsf_raise"]},
+                "task_id": {"type": "integer"},
+                "facility_ref": {"type": "string"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "draft_blueprint_expansion",
+        "description": "Draft a mid-run mine expansion (pit pushback, pit redesign, dump extension, dump lift, TSF raise, or plant mill expansion) into the Blueprint queue with cost/schedule preview.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["pit_pushback", "pit_redesign", "dump_footprint", "dump_extension", "dump_lift", "tsf_raise", "plant_expansion"]},
                 "target_id": {"type": "integer"},
                 "depth_m": {"type": "number"},
                 "batter_angle_deg": {"type": "number"},
@@ -5397,6 +5709,7 @@ TOOL_SPECS: list[dict] = [
                 "expand_m": {"type": "number"},
                 "extra_lifts": {"type": "integer"},
                 "raise_m": {"type": "number"},
+                "add_tpd": {"type": "number"},
                 "approve_now": {"type": "boolean"},
             },
             "required": ["kind"],

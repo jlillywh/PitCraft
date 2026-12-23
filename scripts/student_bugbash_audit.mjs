@@ -12,24 +12,25 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  defaultPreviewDir,
+  findChrome,
+  findFfmpeg,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'scratch', 'vis_audit', 'bugbash');
-const PREV_DIR = '/home/jason/MissionControl/previews/pitcraft';
+const PREV_DIR = defaultPreviewDir();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`BUG-BASH FAILED: ${msg}`);
-}
-function findBin(prefix, rels) {
-  const pwDir = path.join(process.env.HOME || '', '.cache', 'ms-playwright');
-  for (const d of fs.readdirSync(pwDir).filter((x) => x.startsWith(prefix)).sort().reverse()) {
-    for (const rel of rels) {
-      const p = path.join(pwDir, d, rel);
-      if (fs.existsSync(p)) return p;
-    }
-  }
-  throw new Error(`${prefix} binary not found`);
 }
 function getPort() {
   return new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
@@ -75,20 +76,19 @@ async function main() {
   const prevProg = fs.existsSync(progPath) ? fs.readFileSync(progPath, 'utf-8') : null;
   try { fs.unlinkSync(progPath); } catch {}
 
-  const chromeBin = findBin('chromium-', ['chrome-linux64/chrome', 'chrome-linux/chrome']);
-  const ffBin = findBin('ffmpeg-', ['ffmpeg-linux']);
+  const chromeBin = findChrome();
+  const ffBin = findFfmpeg({ optional: true });
   const port = await getPort();
-  const srv = spawn(path.join(ROOT, '.venv/bin/python'), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
+  const srv = spawn(findPython(ROOT), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
     cwd: ROOT, stdio: 'ignore', env: { ...process.env, PITCRAFT_RL_TOOL_PER_MIN: '600', PITCRAFT_RL_CMD_PER_MIN: '600' },
   });
   const baseUrl = `http://127.0.0.1:${port}`;
   await waitHttp(`${baseUrl}/api/state`);
   const cPort = await getPort();
-  const chrome = spawn(chromeBin, [
-    '--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-    `--remote-debugging-port=${cPort}`, '--window-size=1280,800', 'about:blank',
-  ], { stdio: 'ignore' });
+  const userDataDir = createChromeProfile('pitcraft-bugbash-');
+  const chrome = spawn(chromeBin, headlessChromeArgs({ port: cPort, width: 1280, height: 800, userDataDir }), {
+    stdio: 'ignore',
+  });
   await waitHttp(`http://127.0.0.1:${cPort}/json/list`);
   const targets = await (await fetch(`http://127.0.0.1:${cPort}/json/list`)).json();
   const cdp = new CDP((targets.find((t) => t.type === 'page') || targets[0]).webSocketDebuggerUrl);
@@ -289,20 +289,23 @@ async function main() {
 
     assert(cdp.errors.length === 0, `Console/CSP errors captured: ${cdp.errors.join(' | ')}`);
 
-    // Encode Student Loop demo.webm
-    const mjpeg = path.join(OUT_DIR, 'student_loop.tmp.mjpeg');
-    const out = fs.createWriteStream(mjpeg);
-    for (const jb of demoJpegs) {
-      for (let k = 0; k < 5; k++) out.write(jb);
+    // Encode Student Loop demo.webm when ffmpeg is available
+    if (ffBin) {
+      const mjpeg = path.join(OUT_DIR, 'student_loop.tmp.mjpeg');
+      const out = fs.createWriteStream(mjpeg);
+      for (const jb of demoJpegs) {
+        for (let k = 0; k < 5; k++) out.write(jb);
+      }
+      await new Promise((r) => out.end(r));
+      execFileSync(ffBin, ['-y', '-threads', '2', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-r', '2', '-i', mjpeg, '-c:v', 'libvpx-vp9', '-threads', '2', '-b:v', '1200k', path.join(PREV_DIR, 'demo.webm')], { stdio: 'ignore' });
+      fs.unlinkSync(mjpeg);
     }
-    await new Promise((r) => out.end(r));
-    execFileSync(ffBin, ['-y', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-r', '2', '-i', mjpeg, '-c:v', 'libvpx-vp9', '-b:v', '1200k', path.join(PREV_DIR, 'demo.webm')], { stdio: 'ignore' });
-    fs.unlinkSync(mjpeg);
     console.log(`\n✅ STUDENT BUG-BASH PASSED ALL 4 CAMPAIGN MISSIONS + 6 VIEWPORT/THEMES (0 errors)!`);
   } finally {
     cdp.close();
-    try { chrome.kill('SIGTERM'); } catch {}
-    try { srv.kill('SIGTERM'); } catch {}
+    killChild(chrome);
+    cleanupChromeProfile(userDataDir);
+    killChild(srv);
     if (prevProg !== null) fs.writeFileSync(progPath, prevProg, 'utf-8');
     else try { fs.unlinkSync(progPath); } catch {}
   }

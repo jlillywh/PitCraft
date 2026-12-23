@@ -6,38 +6,26 @@ import { spawn, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  defaultPreviewDir,
+  findChrome,
+  findFfmpeg,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'scratch', 'vis_audit', 'phase18a');
-const PREVIEW_DIR = '/home/jason/MissionControl/previews/pitcraft';
+const PREVIEW_DIR = defaultPreviewDir();
 fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.mkdirSync(PREVIEW_DIR, { recursive: true });
 
 const assert = (c, m) => { if (!c) throw new Error(`PHASE 18A AUDIT FAILED: ${m}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function findChrome() {
-  for (const r of ['/home/jason/.cache/ms-playwright', '/root/.cache/ms-playwright']) {
-    if (!fs.existsSync(r)) continue;
-    for (const d of fs.readdirSync(r).filter((x) => x.startsWith('chromium-')).sort().reverse()) {
-      for (const sub of ['chrome-linux/chrome', 'chrome-linux64/chrome']) {
-        const p = path.join(r, d, sub);
-        if (fs.existsSync(p)) return p;
-      }
-    }
-  }
-  return 'chromium';
-}
-function findFfmpeg() {
-  const r = '/home/jason/.cache/ms-playwright';
-  if (fs.existsSync(r)) {
-    for (const d of fs.readdirSync(r).filter((x) => x.startsWith('ffmpeg-')).sort().reverse()) {
-      const p = path.join(r, d, 'ffmpeg-linux');
-      if (fs.existsSync(p)) return p;
-    }
-  }
-  return 'ffmpeg';
-}
 const getFreePort = () => new Promise((res, rej) => {
   const s = net.createServer();
   s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); });
@@ -77,12 +65,13 @@ async function main() {
   const port = await getFreePort();
   const cdpPort = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const srv = spawn(path.join(ROOT, '.venv/bin/python'), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
+  const srv = spawn(findPython(ROOT), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
     cwd: ROOT,
     env: { ...process.env, PITCRAFT_RL_TOOL_PER_MIN: '600', PITCRAFT_RL_CMD_PER_MIN: '600' },
     stdio: 'ignore',
   });
   let chrome = null;
+  let userDataDir = null;
   let cdp = null;
   const errors = [];
   const frames = [];
@@ -95,10 +84,10 @@ async function main() {
     }
     assert(up, 'Django server failed to start');
 
-    chrome = spawn(findChrome(), [
-      `--remote-debugging-port=${cdpPort}`, '--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
-      '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--window-size=1280,800', 'about:blank',
-    ], { stdio: 'ignore' });
+    userDataDir = createChromeProfile('pitcraft-p18a-');
+    chrome = spawn(findChrome(), headlessChromeArgs({ port: cdpPort, width: 1280, height: 800, userDataDir }), {
+      stdio: 'ignore',
+    });
 
     let target = null;
     for (let i = 0; i < 60; i++) {
@@ -195,18 +184,24 @@ async function main() {
     assert(errors.length === 0, `Browser errors: ${errors.join(' | ')}`);
     await snap('04_cloudburst_rain_active.png', 4);
 
-    // Copy Rally Popup / Active hero to latest.png & encode phase18a_events.webm
+    // Copy Rally Popup / Active hero to latest.png & encode phase18a_events.webm when ffmpeg is available
     fs.copyFileSync(path.join(OUT_DIR, '01_gold_rally_popup.png'), path.join(PREVIEW_DIR, 'latest.png'));
     const mjpeg = path.join(OUT_DIR, 'frames.mjpeg');
     fs.writeFileSync(mjpeg, Buffer.concat(frames));
-    const clipOut = path.join(ROOT, 'scratch', 'vis_audit', 'phase18a_events.webm');
-    execSync(`"${findFfmpeg()}" -y -f image2pipe -vcodec mjpeg -r 2 -i "${mjpeg}" -c:v libvpx-vp9 -b:v 1200k -pix_fmt yuv420p "${clipOut}"`, { stdio: 'ignore' });
-    const sz = fs.statSync(clipOut).size;
-    console.log(`\n✅ PHASE 18A VISUAL AUDIT PASSED! (${frames.length} frames -> ${clipOut} ${(sz / 1024).toFixed(0)} KB, 0 errors)`);
+    const ffBin = findFfmpeg({ optional: true });
+    if (ffBin) {
+      const clipOut = path.join(ROOT, 'scratch', 'vis_audit', 'phase18a_events.webm');
+      execSync(`"${ffBin}" -y -f image2pipe -vcodec mjpeg -r 2 -i "${mjpeg}" -c:v libvpx-vp9 -b:v 1200k -pix_fmt yuv420p "${clipOut}"`, { stdio: 'ignore' });
+      const sz = fs.statSync(clipOut).size;
+      console.log(`\n✅ PHASE 18A VISUAL AUDIT PASSED! (${frames.length} frames -> ${clipOut} ${(sz / 1024).toFixed(0)} KB, 0 errors)`);
+    } else {
+      console.log(`\n✅ PHASE 18A VISUAL AUDIT PASSED! (${frames.length} frames captured; ffmpeg not installed, 0 errors)`);
+    }
   } finally {
     try { if (cdp?.ws) cdp.ws.close(); } catch {}
-    try { if (chrome) chrome.kill('SIGTERM'); } catch {}
-    try { srv.kill('SIGTERM'); } catch {}
+    killChild(chrome);
+    cleanupChromeProfile(userDataDir);
+    killChild(srv);
   }
 }
 

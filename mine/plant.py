@@ -656,3 +656,64 @@ def compute_lifecycle_economics(
         "irr_pct": irr_pct,
         "payback_days": round(payback_days, 1) if payback_days is not None else None,
     }
+
+
+def export_economics_csv(sim) -> str:
+    """Export closed mass balance, metal production, CAPEX/OPEX, NPV/IRR & Scope 1/2 carbon as CSV."""
+    import csv
+    import io
+
+    ec = sim.economics()
+    mb = sim.mass_balance()
+    st = sim.stats()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["section", "item", "value", "unit", "notes"])
+    sim_days = float(sim.env.now) / 86400.0
+    w.writerow(["metadata", "sim_days", f"{sim_days:.4f}", "days", ""])
+    w.writerow(["metadata", "deposit", str(getattr(sim.block_model, "deposit", "gold")), "", ""])
+    w.writerow(["metadata", "seed_code", str(getattr(sim.block_model, "seed_code", "")), "", ""])
+
+    rows = [
+        ("production", "tonnes_dug", st.get("tonnes_dug", 0.0), "t", "Total rock excavated from pits"),
+        ("production", "ore_dug_t", st.get("ore_dug_t", 0.0), "t", "Payable ore mined"),
+        ("production", "waste_dug_t", st.get("waste_dug_t", 0.0), "t", "Waste rock mined"),
+        ("production", "topsoil_stripped_t", st.get("topsoil_stripped_t", 0.0), "t", "Organic topsoil salvaged"),
+        ("production", "ore_processed_t", st.get("ore_processed_t", 0.0), "t", "Ore fed through processing plants"),
+        ("production", "mass_balance_error_t", mb.get("error_t", 0.0), "t", "dug - on_trucks - delivered"),
+        ("metal", "gold_recovered_oz", ec.get("gold_recovered_oz", 0.0), "oz_Au", "Gold poured"),
+        ("metal", "cu_recovered_t", ec.get("cu_recovered_t", 0.0), "t_Cu", "Copper recovered"),
+        ("metal", "fe_recovered_t", ec.get("fe_recovered_t", 0.0), "t_Fe", "Iron product recovered"),
+        ("revenue", "au_revenue_usd", ec.get("au_revenue_usd", 0.0), "USD", ""),
+        ("revenue", "cu_revenue_usd", ec.get("cu_revenue_usd", 0.0), "USD", ""),
+        ("revenue", "fe_revenue_usd", ec.get("fe_revenue_usd", 0.0), "USD", ""),
+        ("revenue", "revenue_usd", ec.get("revenue_usd", 0.0), "USD", "Total realized metal revenue"),
+        ("opex", "mining_cost_usd", ec.get("mining_cost_usd", 0.0), "USD", ""),
+        ("opex", "haul_cost_usd", ec.get("haul_cost_usd", 0.0), "USD", ""),
+        ("opex", "blasting_cost_usd", ec.get("blasting_cost_usd", 0.0), "USD", ""),
+        ("opex", "processing_cost_usd", ec.get("processing_cost_usd", 0.0), "USD", ""),
+        ("opex", "drilling_cost_usd", ec.get("drilling_cost_usd", 0.0), "USD", ""),
+        ("opex", "ard_treatment_cost_usd", ec.get("ard_treatment_cost_usd", 0.0), "USD", ""),
+        ("opex", "ga_cost_usd", ec.get("ga_cost_usd", 0.0), "USD", ""),
+        ("opex", "total_cost_usd", ec.get("total_cost_usd", 0.0), "USD", "Total operating cost"),
+        ("capex", "plant_capex_usd", ec.get("plant_capex_usd", 0.0), "USD", ""),
+        ("capex", "tsf_capex_usd", ec.get("tsf_capex_usd", 0.0), "USD", ""),
+        ("capex", "road_capex_usd", ec.get("road_capex_usd", 0.0), "USD", ""),
+        ("capex", "water_infra_capex_usd", ec.get("water_infra_capex_usd", 0.0), "USD", ""),
+        ("capex", "equipment_capex_usd", ec.get("equipment_capex_usd", 0.0), "USD", ""),
+        ("capex", "capex_usd", ec.get("capex_usd", 0.0), "USD", "Total capital expenditure"),
+        ("cashflow", "investor_budget_usd", ec.get("investor_budget_usd", 0.0), "USD", "Initial equity seed"),
+        ("cashflow", "net_cashflow_usd", ec.get("net_cashflow_usd", 0.0), "USD", "revenue - total_cost"),
+        ("cashflow", "cash_balance_usd", ec.get("cash_balance_usd", 0.0), "USD", "budget + revenue - opex - capex"),
+        ("lifecycle", "npv_usd", st.get("npv_usd", 0.0), "USD", "Discounted mine-life NPV"),
+        ("lifecycle", "closure_bond_usd", st.get("closure_bond_usd", 0.0), "USD", "Unrehabilitated bond liability"),
+        ("lifecycle", "waste_rehab_pct", st.get("waste_rehab_pct", 0.0), "%", "Waste dumps rehabilitated"),
+        ("carbon", "diesel_total_l", st.get("diesel_total_l", 0.0), "L", "Scope 1 diesel fuel burned"),
+        ("carbon", "plant_kwh", st.get("plant_kwh", 0.0), "kWh", "Scope 2 plant electricity"),
+        ("carbon", "scope1_co2_t", st.get("scope1_co2_t", 0.0), "t_CO2e", "Scope 1 diesel + ANFO emissions"),
+        ("carbon", "scope2_co2_t", st.get("scope2_co2_t", 0.0), "t_CO2e", "Scope 2 grid electricity emissions"),
+        ("carbon", "total_co2_t", st.get("total_co2_t", 0.0), "t_CO2e", "Combined Scope 1 + Scope 2 emissions"),
+    ]
+    for sec, key, val, unit, note in rows:
+        w.writerow([sec, key, f"{float(val or 0.0):.4f}", unit, note])
+    return buf.getvalue()

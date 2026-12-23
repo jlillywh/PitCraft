@@ -37,6 +37,7 @@ class RoadNetwork:
         self.roads: dict[int, list[int]] = {}
         self._next_node_id = 0
         self._next_road_id = 1
+        self._path_cache: dict[tuple[int, int], Route | None] = {}
 
     @classmethod
     def from_config(cls, cfg: dict) -> "RoadNetwork":
@@ -47,6 +48,7 @@ class RoadNetwork:
         self._next_node_id += 1
         self.nodes[nid] = (float(x), float(y))
         self.adj[nid] = {}
+        self._path_cache.clear()
         return nid
 
     def _add_edge(self, u: int, v: int) -> None:
@@ -57,6 +59,7 @@ class RoadNetwork:
         w = math.hypot(vx - ux, vy - uy)
         self.adj[u][v] = w
         self.adj[v][u] = w
+        self._path_cache.clear()
 
     def nearest_node(self, x: float, y: float, max_dist: float | None = None) -> int | None:
         """Return the id of the closest node within max_dist (or any distance if None)."""
@@ -160,6 +163,52 @@ class RoadNetwork:
         self.roads[road_id] = road_nodes
         return road_id
 
+    def remove_road(self, road_id: int) -> bool:
+        """Remove a road by id and rebuild the remaining graph cleanly."""
+        rid = int(road_id)
+        if rid not in self.roads:
+            return False
+        kept = [
+            (k, [self.nodes[nid] for nid in rnodes])
+            for k, rnodes in sorted(self.roads.items())
+            if k != rid
+        ]
+        saved_next_id = self._next_road_id
+        self.nodes.clear()
+        self.adj.clear()
+        self.roads.clear()
+        self._path_cache.clear()
+        self._next_node_id = 0
+        for k, pts in kept:
+            self._next_road_id = k
+            self.add_road(pts)
+        self._next_road_id = saved_next_id
+        return True
+
+    def replace_road(self, road_id: int, points: Sequence[Sequence[float]]) -> bool:
+        """Replace a road's waypoints in-place, preserving every existing road_id."""
+        rid = int(road_id)
+        if rid not in self.roads:
+            return False
+        new_pts = [(float(x), float(y)) for x, y in points]
+        if len(new_pts) < 2:
+            raise ValueError("a road needs at least two (x, y) points")
+        kept = [
+            (k, new_pts if k == rid else [self.nodes[nid] for nid in rnodes])
+            for k, rnodes in sorted(self.roads.items())
+        ]
+        saved_next_id = self._next_road_id
+        self.nodes.clear()
+        self.adj.clear()
+        self.roads.clear()
+        self._path_cache.clear()
+        self._next_node_id = 0
+        for k, pts in kept:
+            self._next_road_id = k
+            self.add_road(pts)
+        self._next_road_id = saved_next_id
+        return True
+
     def _resolve_node(self, target: int | Sequence[float], max_dist: float | None) -> int | None:
         if isinstance(target, Integral) and not isinstance(target, bool):
             nid = int(target)
@@ -180,6 +229,10 @@ class RoadNetwork:
         if start is None or goal is None:
             return None
 
+        cache_key = (start, goal)
+        if cache_key in self._path_cache:
+            return self._path_cache[cache_key]
+
         dist: dict[int, float] = {start: 0.0}
         prev: dict[int, int] = {}
         heap: list[tuple[float, int]] = [(0.0, start)]
@@ -193,7 +246,9 @@ class RoadNetwork:
                 coords = [self.nodes[n] for n in path]
                 if len(coords) == 1:
                     coords.append(coords[0])
-                return Route(coords)
+                route = Route(coords)
+                self._path_cache[cache_key] = route
+                return route
             if d > dist[u]:
                 continue
             for v, w in self.adj[u].items():
@@ -202,6 +257,7 @@ class RoadNetwork:
                     dist[v] = nd
                     prev[v] = u
                     heapq.heappush(heap, (nd, v))
+        self._path_cache[cache_key] = None
         return None
 
     def to_list(self) -> list[list[list[float]]]:

@@ -16,7 +16,7 @@
   </script>
 </head>
 <body class="hide-labels hide-dh-labels">
-  <div id="view"></div>
+  <main id="view" aria-label="3D Mine Simulation Viewport"></main>
 
   <header id="topbar">
     <nav class="menubar" role="menubar" aria-label="Application menu">
@@ -29,6 +29,11 @@
           <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-restart-sim" title="Rewind to Day 1 00:00 keeping all built mine components, roads, ponds &amp; fleet (pit unexcavated)">Restart Simulation (Keep Mine)</button>
           <button id="btn-reset" class="menu-action" type="button" role="menuitem" title="Clear all built components and start from bare ground at Day 1 00:00">Blank Slate (Reset All)</button>
           <button id="menu-campaign-missions" class="menu-action" type="button" role="menuitem" title="Open Student Campaign Missions with 3-star scoring and seeded geology">Campaign Missions &amp; Seeds…</button>
+          <a id="menu-export-econ-csv" class="menu-action" href="/api/export/economics.csv" download="pitcraft_economics_production.csv" role="menuitem" title="Download closed mass, production, CAPEX, OPEX, NPV/IRR &amp; carbon ledger as CSV">Export Production &amp; Cost CSV…</a>
+          <a id="menu-export-water-csv" class="menu-action" href="/api/export/water.csv" download="pitcraft_water_balance.csv" role="menuitem" title="Download closed site water balance &amp; seasonal hydrograph as CSV">Export Water Balance CSV…</a>
+          <a id="menu-export-report-md" class="menu-action" href="/api/export/report.md" download="pitcraft_engineering_report.md" role="menuitem" title="Download self-contained 3-pillar Mine Engineering Report (Markdown)">Export Engineering Report (MD)…</a>
+          <a id="menu-export-timeseries-csv" class="menu-action" href="/api/export/timeseries.csv" download="pitcraft_timeseries.csv" role="menuitem" title="Download chronological cashflow, production &amp; TSF freeboard time-series as CSV">Export Time-Series CSV…</a>
+          <a id="menu-export-bundle-zip" class="menu-action" href="/api/export/bundle.zip" download="pitcraft_engineering_bundle.zip" role="menuitem" title="Download complete lab bundle (Markdown report + Water, Economics &amp; Time-Series CSVs) as one ZIP">Export Full Lab Bundle (ZIP)…</a>
           <div class="menu-sep"></div>
           <div class="menu-group-lbl">Starter Scenarios</div>
           <button class="menu-action scenario-btn" data-scenario="gold_heap_leach" type="button" role="menuitem" title="Arid Gold Oxide Heap Leach mine (zero slurry, sulfide refractory lesson)">Gold Oxide Heap Leach</button>
@@ -188,19 +193,32 @@
   </header>
 
   <aside id="feedback-strip" class="feedback-strip" aria-live="polite" hidden></aside>
-  <aside id="blueprint-bar" class="blueprint-bar" aria-live="polite" hidden>
+  <aside id="blueprint-bar" class="blueprint-bar" aria-label="Blueprint Mode Controls" aria-live="polite" hidden>
     <span id="bp-stage-badge" class="bp-badge">2D BLUEPRINT</span>
     <span id="bp-summary-text" class="bp-text">Click Draw tools to lay out planned footprints (zero upfront CAPEX).</span>
     <div id="bp-prog-wrap" class="bp-prog-wrap" hidden><div id="bp-prog-fill"></div></div>
+    <button id="btn-bp-schedule" type="button" class="bp-exit-btn" title="View full Stage 1-5 Blueprint and Construction Schedule">Schedule</button>
     <button id="btn-bp-mentor" type="button" class="bp-exit-btn" title="Run the Friendly AI Blueprint Mentor engineering checks">Mentor Review</button>
+    <button id="btn-bp-undo" type="button" class="bp-exit-btn" title="Undo the last unapproved planned Blueprint item or expansion draft" hidden>Undo Plan</button>
     <button id="btn-bp-approve" type="button" class="bp-approve-btn" hidden>Approve &amp; Build</button>
     <button id="btn-bp-exit" type="button" class="bp-exit-btn" hidden>Exit 2D</button>
   </aside>
 
-  <section id="mentor-panel" class="panel mentor-panel" hidden>
-    <div class="panel-hdr">
+  <section id="bp-schedule-panel" class="panel bp-schedule-panel" hidden role="dialog" aria-modal="false" aria-label="Blueprint and Construction Schedule">
+    <div class="panel-head">
+      <h2>Blueprint &amp; Construction Schedule <span id="bp-sched-badge" class="wb-badge">0/0 built</span></h2>
+      <div class="head-btns">
+        <button id="btn-bp-sched-close" type="button" aria-label="Close Blueprint Schedule" title="Close Blueprint Schedule">×</button>
+      </div>
+    </div>
+    <div id="bp-sched-summary" class="mentor-summary">Stage facilities in 2D Blueprint Mode to plan construction stages and CAPEX.</div>
+    <div id="bp-sched-list" class="bp-sched-list"></div>
+  </section>
+
+  <section id="mentor-panel" class="panel mentor-panel" hidden role="dialog" aria-modal="false" aria-label="AI Blueprint Mentor">
+    <div class="panel-head sub-header">
       <h2>AI Blueprint Mentor <span id="mentor-grade" class="wb-badge">Grade A+</span></h2>
-      <div class="panel-hdr-btns">
+      <div class="head-btns">
         <button id="btn-mentor-refresh" type="button" class="sm-btn" title="Re-run engineering checks">Re-check</button>
         <button id="btn-mentor-close" type="button" aria-label="Close Blueprint Mentor" title="Close Blueprint Mentor">×</button>
       </div>
@@ -209,7 +227,7 @@
     <div id="mentor-findings" class="mentor-findings"></div>
   </section>
 
-  <section id="save-panel" class="panel" hidden>
+  <section id="save-panel" class="panel" hidden role="dialog" aria-modal="false" aria-label="Save or Load Project">
     <div class="save-row">
       <label for="inp-save-name">Save as</label>
       <input id="inp-save-name" type="text" value="my-mine" placeholder="project name">
@@ -281,24 +299,24 @@
       </div>
       <div class="sub-slider">
         <div class="sub-slider-head"><span>Cutoff</span><span id="val-sub-cutoff">0.80 g/t</span></div>
-        <input id="rng-sub-cutoff" type="range" min="0" max="4" step="0.05" value="0.8">
+        <input id="rng-sub-cutoff" type="range" min="0" max="4" step="0.05" value="0.8" aria-label="Subsurface cutoff grade">
       </div>
       <div class="sub-slider">
         <div class="sub-slider-head"><span>Ground opacity</span><span id="val-sub-opacity">30%</span></div>
-        <input id="rng-sub-opacity" type="range" min="0.08" max="1" step="0.02" value="0.30">
+        <input id="rng-sub-opacity" type="range" min="0.08" max="1" step="0.02" value="0.30" aria-label="Subsurface ground opacity">
       </div>
       <hr class="opt-sep">
       <div class="sub-slider">
         <div class="sub-slider-head"><span>E–W Slice (X)</span><span id="val-sub-sx">500 m</span></div>
-        <input id="rng-sub-slice-x" type="range" min="10" max="500" step="5" value="500">
+        <input id="rng-sub-slice-x" type="range" min="10" max="500" step="5" value="500" aria-label="East-West cross-section slice">
       </div>
       <div class="sub-slider">
         <div class="sub-slider-head"><span>N–S Slice (Y)</span><span id="val-sub-sy">400 m</span></div>
-        <input id="rng-sub-slice-y" type="range" min="10" max="400" step="5" value="400">
+        <input id="rng-sub-slice-y" type="range" min="10" max="400" step="5" value="400" aria-label="North-South cross-section slice">
       </div>
       <div class="sub-slider">
         <div class="sub-slider-head"><span>Depth Cut (Z)</span><span id="val-sub-sz">0 m</span></div>
-        <input id="rng-sub-slice-z" type="range" min="0" max="95" step="5" value="0">
+        <input id="rng-sub-slice-z" type="range" min="0" max="95" step="5" value="0" aria-label="Depth slice elevation">
       </div>
       <div class="sub-checks">
         <label class="toggle"><input id="chk-sub-traces" type="checkbox" checked> Downhole traces</label>
@@ -488,11 +506,11 @@
         <dl>
           <dt>Investor budget</dt><dd id="s-budget">$25,000,000</dd>
           <dt>Drilling spend</dt><dd id="s-drill-cost">$0</dd>
-          <dt>CAPEX (builds)</dt><dd id="s-capex">$0</dd>
-          <dt>Project cashflow</dt><dd id="s-project-cf">$0</dd>
-          <dt>NPV (@8%) / IRR</dt><dd id="s-npv-irr">–</dd>
-          <dt>Closure bond</dt><dd id="s-closure-bond">$0</dd>
-          <dt>Rehab progress</dt><dd id="s-rehab-pct">0%</dd>
+          <dt title="Capital spent building roads, pads, plant, TSF, ponds, and fleet; $0 spent on unapproved Blueprint plans">CAPEX (builds)</dt><dd id="s-capex">$0</dd>
+          <dt title="Cumulative metal revenue minus operating, drilling, and capital costs">Project cashflow</dt><dd id="s-project-cf">$0</dd>
+          <dt title="Net Present Value discounted at 8%/yr and Internal Rate of Return — measures whether the mine beats an 8% hurdle rate">NPV (@8%) / IRR</dt><dd id="s-npv-irr">–</dd>
+          <dt title="Environmental reclamation security deposit; shrinks as you re-spread salvaged topsoil over waste dumps">Closure bond</dt><dd id="s-closure-bond">$0</dd>
+          <dt title="Share of waste dumps (and whole site) revegetated with salvaged topsoil">Rehab progress</dt><dd id="s-rehab-pct">0%</dd>
         </dl>
       </details>
       <details open class="stats-sec">
@@ -548,7 +566,7 @@
           <dt>Progress</dt><dd id="s-pit">0%</dd>
           <dt>Bench</dt><dd id="s-bench">1 / 1</dd>
           <dt>Overall slope</dt><dd id="s-pit-slope">–</dd>
-          <dt>Wall stability</dt><dd id="s-pit-fos">–</dd>
+          <dt title="Slope Factor of Safety (Culmann + pore pressure): >= 1.30 safe, < 1.10 halts excavation for worker safety">Wall stability</dt><dd id="s-pit-fos">–</dd>
           <dt>Removed (bank)</dt><dd id="s-bank">0 m³</dd>
           <dt>Topsoil saved</dt><dd id="s-topsoil-t">0 t</dd>
           <dt>Free-dig OB</dt><dd id="s-freedig-m3">0 m³</dd>
@@ -556,7 +574,7 @@
           <dt>Blasted (loose)</dt><dd id="s-blasted-loose">0 m³</dd>
           <dt>Explosives</dt><dd id="s-explosives">0 kg</dd>
           <dt>Dump (loose)</dt><dd id="s-dump">0 m³</dd>
-          <dt>Mass balance error</dt><dd id="s-mb">0 t</dd>
+          <dt title="Accounting conservation check: dug - (on trucks + dumped) must stay 0.0 t">Mass balance error</dt><dd id="s-mb">0 t</dd>
         </dl>
       </details>
       <details open class="stats-sec">
@@ -565,7 +583,7 @@
           <dt>Cutoff</dt><dd id="s-cutoff">0.8 g/t</dd>
           <dt>Ore mined</dt><dd id="s-ore-dumped">0 t</dd>
           <dt>Waste mined</dt><dd id="s-waste-dumped">0 t</dd>
-          <dt>Strip ratio</dt><dd id="s-strip">–</dd>
+          <dt title="Waste tonnes moved per tonne of payable ore — lower strip ratio means lower mining cost per ounce">Strip ratio</dt><dd id="s-strip">–</dd>
           <dt>Ore grade</dt><dd id="s-ore-grade">0.00 g/t</dd>
           <dt>Contained gold</dt><dd id="s-gold-oz">0.0 oz</dd>
           <dt>Gold balance error</dt><dd id="s-gold-err">0 g</dd>
@@ -723,7 +741,7 @@
         <button type="button" class="tutor-chip" data-tutor="geotech" title="Evaluate pit wall Factor of Safety and pore pressure">Wall FoS check</button>
       </div>
       <form id="cmd-form" autocomplete="off">
-        <input id="cmd" type="text" placeholder="Chat with the AI agent in plain English (e.g. 'propose a 60x40 evap pond here') or type a command">
+        <input id="cmd" type="text" aria-label="Chat with the AI mining engineer or type a command" placeholder="Chat with the AI agent in plain English (e.g. 'propose a 60x40 evap pond here') or type a command">
         <button id="btn-voice" type="button" title="Speak a command or plain-English request (Web Speech API)">Voice</button>
         <button type="submit">Send</button>
         <button id="btn-clear-clicks" type="button" title="Clear clicked P1–P10 map waypoint markers (use the Drillholes checkbox in the top bar to hide drillholes)">Clear points</button>
@@ -731,7 +749,7 @@
     </div>
   </section>
 
-  <section id="water-diagram-panel" class="panel" hidden aria-label="GoldSim-Style Site Water Balance Flow Diagram">
+  <section id="water-diagram-panel" class="panel" hidden role="dialog" aria-modal="false" aria-label="GoldSim-Style Site Water Balance Flow Diagram">
     <div class="panel-head sub-header">
       <h2>Site Water Balance &amp; Seasonal Hydrology</h2>
       <div class="head-btns">
@@ -749,6 +767,7 @@
           </select>
         </label>
         <button id="btn-wb-storm" type="button" class="wb-storm-btn" title="Simulate a 1-in-100-year 24-hr design storm (120 mm triangular hyetograph)">⛈ Trigger 100-yr Storm</button>
+        <a id="btn-wb-export-csv" class="wb-storm-btn" href="/api/export/water.csv" download="pitcraft_water_balance.csv" title="Download closed site water balance and 12-month climate regime as CSV">⬇ Export CSV</a>
         <span id="wb-clim-badge" class="wb-badge">Rain 2.5 · Evap 4.5 mm/d</span>
         <span id="wb-err-badge" class="wb-badge ok">Closure Δ = 0.0 m³</span>
       </div>
@@ -765,7 +784,7 @@
     </div>
   </section>
 
-  <section id="campaign-panel" class="panel" hidden aria-label="Student Campaign Missions and Seeded Geology">
+  <section id="campaign-panel" class="panel" hidden role="dialog" aria-modal="false" aria-label="Student Campaign Missions and Seeded Geology">
     <div class="panel-head sub-header">
       <h2>Campaign Missions &amp; Seeded Geology</h2>
       <div class="head-btns">

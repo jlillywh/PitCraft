@@ -19,6 +19,15 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import {
+  cleanupChromeProfile,
+  createChromeProfile,
+  findChrome,
+  findPython,
+  headlessChromeArgs,
+  killChild,
+} from './_platform.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'scratch', 'vis_audit');
@@ -26,16 +35,6 @@ const PROG_PATH = path.join(ROOT, 'saves', 'campaign_progress.json');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (c, m) => { if (!c) throw new Error(`ONBOARDING E2E FAILED: ${m}`); };
 
-function findChrome() {
-  const pwDir = path.join(process.env.HOME || '', '.cache', 'ms-playwright');
-  for (const d of fs.readdirSync(pwDir).filter((x) => x.startsWith('chromium-')).sort().reverse()) {
-    for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-      const p = path.join(pwDir, d, rel);
-      if (fs.existsSync(p)) return p;
-    }
-  }
-  throw new Error('Chrome not found');
-}
 const getPort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 async function waitHttp(u) { for (let i = 0; i < 120; i++) { try { if ((await fetch(u)).ok) return; } catch {} await sleep(150); } throw new Error('timeout ' + u); }
 
@@ -46,15 +45,14 @@ async function main() {
 
   const chromeBin = findChrome();
   const port = await getPort();
-  const srv = spawn(path.join(ROOT, '.venv/bin/python'), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], { cwd: ROOT, stdio: 'ignore' });
+  const srv = spawn(findPython(ROOT), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], { cwd: ROOT, stdio: 'ignore' });
   const baseUrl = `http://127.0.0.1:${port}`;
   await waitHttp(`${baseUrl}/api/state`);
   const cPort = await getPort();
-  const chrome = spawn(chromeBin, [
-    '--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-    `--remote-debugging-port=${cPort}`, '--window-size=1280,800', 'about:blank',
-  ], { stdio: 'ignore' });
+  const userDataDir = createChromeProfile('pitcraft-p15-');
+  const chrome = spawn(chromeBin, headlessChromeArgs({ port: cPort, width: 1280, height: 800, userDataDir }), {
+    stdio: 'ignore',
+  });
   await waitHttp(`http://127.0.0.1:${cPort}/json/list`);
   const t = (await (await fetch(`http://127.0.0.1:${cPort}/json/list`)).json())[0];
   const ws = new WebSocket(t.webSocketDebuggerUrl);
@@ -84,11 +82,11 @@ async function main() {
     await waitFor('window.__PITCRAFT_AUDIT__?.snapshot?.()?.zRef > 0', 'PitCraft loaded');
     await evalJS("document.getElementById('btn-campaign-open')?.click()");
     await waitFor("document.querySelectorAll('#campaign-list .camp-card').length === 4", '4 campaign mission cards rendered');
-    const m2Locked = await evalJS("document.querySelector('[data-start-mission=\"wet_season_zero_discharge\"]')?.disabled === true");
+    const m2Locked = await evalJS("document.querySelector('[data-start-mission=\"m2_zero_discharge_monsoon\"]')?.disabled === true");
     assert(m2Locked, 'Mission 2 should be locked before Mission 1 completion');
 
     console.log('[2/4] Student clicks Start Mission 1 (First Gold Pour Under Budget)...');
-    await evalJS("document.querySelector('[data-start-mission=\"first_gold_pour\"]')?.click()");
+    await evalJS("document.querySelector('[data-start-mission=\"m1_first_gold\"]')?.click()");
     await waitFor("document.getElementById('campaign-panel')?.hidden === true", 'Campaign panel closed after start');
     await waitFor("document.getElementById('btn-blueprint-mode')?.classList.contains('active')", '2D Blueprint Mode active');
 
@@ -119,15 +117,19 @@ async function main() {
 
     console.log('[4/4] Student opens Campaign -> Check Score -> verifies 3-star Results & Mission 2 unlocked...');
     await evalJS("document.getElementById('btn-campaign-open')?.click()");
+    await waitFor("document.getElementById('btn-campaign-eval') != null", 'Check Score button visible');
+    const cardsTxt = await evalJS("document.getElementById('campaign-list')?.textContent || ''");
+    assert(!cardsTxt.includes('undefined'), `Campaign mission cards contained 'undefined': ${cardsTxt}`);
+    await evalJS("document.getElementById('btn-campaign-eval')?.click()");
     await waitFor("!document.getElementById('campaign-results')?.hidden", 'Campaign Results breakdown visible');
     const resTxt = await evalJS("document.getElementById('campaign-results')?.textContent || ''");
-    assert(resTxt.includes('COMPLETE!'), `Expected COMPLETE in results, got: ${resTxt}`);
-    assert(resTxt.includes('Cost:') && resTxt.includes('Time:') && resTxt.includes('Safety & Env:'), 'Missing 3-star explanations');
+    assert(!resTxt.includes('undefined'), `Campaign results contained 'undefined': ${resTxt}`);
+    assert(resTxt.includes('COMPLETE!'), `Expected COMPLETE! in results, got: ${resTxt}`);
+    assert(resTxt.includes('First Gold Pour') && resTxt.includes('Capital Discipline') && resTxt.includes('Safety'), `Missing 3-star breakdown criteria: ${resTxt}`);
 
-    // Re-open or verify Mission 2 button is now unlocked
-    await evalJS("document.getElementById('btn-campaign-eval')?.click()");
-    await sleep(300);
-    const m2Unlocked = await evalJS("document.querySelector('[data-start-mission=\"wet_season_zero_discharge\"]')?.disabled === false");
+    // Verify Mission 2 button is now unlocked
+    await waitFor("document.querySelector('[data-start-mission=\"m2_zero_discharge_monsoon\"]')?.disabled === false", 'Mission 2 unlocked');
+    const m2Unlocked = await evalJS("document.querySelector('[data-start-mission=\"m2_zero_discharge_monsoon\"]')?.disabled === false");
     assert(m2Unlocked, 'Mission 2 should now be UNLOCKED!');
 
     const png = await send('Page.captureScreenshot', { format: 'png' });
@@ -138,8 +140,9 @@ async function main() {
     console.log('✅ PHASE 15 FIRST-10-MINUTES STUDENT ONBOARDING PLAYTEST PASSED (0 errors)!');
   } finally {
     ws.close();
-    try { chrome.kill('SIGTERM'); } catch {}
-    try { srv.kill('SIGTERM'); } catch {}
+    killChild(chrome);
+    cleanupChromeProfile(userDataDir);
+    killChild(srv);
     if (prevProg !== null) fs.writeFileSync(PROG_PATH, prevProg);
     else if (fs.existsSync(PROG_PATH)) fs.unlinkSync(PROG_PATH);
   }

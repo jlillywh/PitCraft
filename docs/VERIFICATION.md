@@ -25,6 +25,21 @@ Every mine-building stage is verified against strict conservation invariants, in
 | **V17** | Campaign Missions (M1–M4), Starter Scenarios & Live Star-Scoring Integrity: live `wall_fos` enforcement fix, 0–3★ rubrics, M1→M4 unlock chain & all 3 starters 48 h conservation | `tests/verify/test_v17_campaign_missions_robustness.py` | ✅ PASS (9/9) |
 | **V18** | Typed Command Parser, AI Agent Tool-Use Harness & Web API Security: malformed-command fuzzing, zero spoiler leakage, `max_turns` guard, non-dict JSON & NaN/Inf HTTP 400 guards, CSP & CSRF | `tests/verify/test_v18_commands_agent_security_robustness.py` | ✅ PASS (3/3) |
 | **V19** | Full-Suite Release Security, 6-Stage Modeler Visual Audit & 3D Laptop-GPU Perf Gate: fixed WebGL geometry leak (`393 → 38`, 10.3× cut), 0 errors, refreshed `latest.png` + `demo.webm` | `scripts/release_security_audit.py` + `modeler_audit.mjs` + `test_3d_experience_perf.mjs` | ✅ PASS |
+| **V20** | WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene: `<main>` viewport landmark, 100% labeled controls (`6` subsurface/chat controls fixed), unique IDs, zero inline handlers, `:focus-visible` & `modeler_audit.mjs` | `tests/verify/test_v20_a11y_and_contracts.py` + `scripts/modeler_audit.mjs` | ✅ PASS (3/3) |
+| **V21** | 3-Pillar Mine Engineering Report & Bit-for-Bit Export Determinism: `/api/export/report.md`, `/api/export/water.csv`, `/api/export/economics.csv` live telemetry parity & byte-identical replay determinism | `tests/verify/test_v21_report_and_determinism.py` | ✅ PASS (2/2) |
+| **V22** | Kuz-Ram Blasting, Scope 1/2 Energy & Carbon Ledger & Export Key Parity: PF clamping/monotonicity, all 4 route kWh/t hand calcs & live `diesel_total_l`/`plant_kwh` export fix | `tests/verify/test_v22_energy_blast_and_export_parity.py` | ✅ PASS (6/6) |
+| **V23** | Road/Pipe Rerouting CAPEX & Active-Route Sync, Route Profile & Dev Inbox Robustness: fixed stale `sim.route` on reroute, eliminated 2× reroute CAPEX double-counting & hardened waypoint bounds/NaN checks | `tests/verify/test_v23_reroute_capex_and_inbox_robustness.py` | ✅ PASS (4/4) |
+| **V24** | Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`): all 403 pytest tests across Phases 1–18 & V1–V22 + Pillar-4 6-viewport/theme + 6-stage `modeler_audit.mjs` | `pytest --durations=10` + `pillar4_gui_audit.mjs` + `modeler_audit.mjs` | ✅ PASS (0 failures) |
+| **V25** | Multi-Pit, Multi-Plant & Multi-TSF Concurrent Operations Robustness: governing minimum `wall_fos` across all pits, route-weighted multi-plant Scope 2 kWh/t & independent 2-TSF freeboard interlock isolation | `tests/verify/test_v25_multi_facility_operations_robustness.py` | ✅ PASS (3/3) |
+| **V26** | Mine-Life Time-Series CSV Export & Per-Row Cashflow Closure: `/api/export/timeseries.csv` monotonicity, `project_cashflow == rev - opex - capex`, TSF freeboard & legacy save compatibility | `tests/verify/test_v26_timeseries_export.py` | ✅ PASS (2/2) |
+| **V27** | MineLayout Connectivity/Telemetry, Config Deep-Merge & SimTracer Integrity: throttled conveyor telemetry fix, recursive immutable `merged()`, sorted `to_dict`, `pitcraft.toml`↔`ASSUMPTIONS.md` parity & `SimTracer` round-trip | `tests/verify/test_v27_layout_config_trace_robustness.py` | ✅ PASS (4/4) |
+| **V28** | Blueprint `dt`-Invariance, Stage 5 Expansion CAPEX Honesty, Save Security & World Guards: leftover-time `step(dt_s)` carryover, progressive Stage 5 CAPEX burn, PAF `dump_extension` 2× CAPEX double-count fix, save sanitization & World tick/click guards | `tests/verify/test_v28_construction_save_world_robustness.py` | ✅ PASS (4/4) |
+| **V29** | Complete Engineering Lab Bundle ZIP & Export Link Integrity: deterministic `/api/export/bundle.zip` byte-identical to all 4 standalone exports + 100% HTTP 200 verification of all `/api/export/*` UI links | `tests/verify/test_v29_export_bundle_and_hygiene.py` | ✅ PASS (2/2) |
+| **V30** | DEM Drillhole & 3D IDW Elevation Alignment, Progressive Topsoil Stripping & Blasting Lifecycle: `collar_z` drillhole fix (no mid-air assays), 3D IDW `z_mid` elevation alignment & DEM infill convergence, zero double-strip topsoil sync & active-windrow flush, free-dig OB + ANFO/CO₂e closure | `tests/verify/test_v30_dem_subsurface_topsoil_blast_robustness.py` | ✅ PASS (4/4) |
+| **V31** | Full Post-Release Regression Gate (`feat/pitcraft-next-after-1221` after V25–V30): complete `422`-test `pytest -q` suite across Phases 1–18 & V1–V30 + Pillar-4 6-viewport/theme & 3-commodity GUI audit | `pytest -q` + `pillar4_gui_audit.mjs` | ✅ PASS (0 failures) |
+| **V32** | DEM-Aware Pit Shell Optimizer, Lane Cutoff & Blueprint Mentor In-Place Rock Integrity: `surface_k_grid` equivalence to `in_place_block_mask`, 0% air-block mining (down from 49.8% sky), precomputed RF revenue & natural-base `ore_sterilization` fix | `tests/verify/test_v32_dem_optimizer_mentor_in_place_robustness.py` | ✅ PASS (4/4) |
+| **V33** | Valley DEM Full-Mine Export Closure, Save/Load Export Parity & 3D Perf Preview Gate: all 5 exports closed on `sample_valley.asc`, byte-identical after save/load + `test_3d_experience_perf.mjs` (`0` errors, fresh `latest.png` + `demo.webm`) | `tests/verify/test_v33_dem_exports_and_perf_gate.py` + `test_3d_experience_perf.mjs` | ✅ PASS |
+| **V34** | Save/Load State Fidelity (Pit Redesign, Pushback, Active Topsoil, Dump Apex, Hysteresis) & Multi-Pit Sump/Geotech Parity: exact `bench_orders`/`bench_blasted` restore, mid-strip topsoil save/load & area-weighted multi-pit sump water apportionment | `tests/verify/test_v34_save_redesign_topsoil_multipit.py` | ✅ PASS (6/6) |
 
 ---
 
@@ -289,3 +304,191 @@ Every mine-building stage is verified against strict conservation invariants, in
 - **Real Three.js WebGL GPU geometry leak caught & fixed during V19 (`web/static/web/js/app.js`):**
   1. `box(w, h, d, m, x, y, z)` previously allocated a new `THREE.BoxGeometry(w, h, d)` on every call (~200+ static boxes across trucks, excavators, plants, and site props), AND `removeExcavator()`, `clearTopsoilCrew()`, `clearEquipment()`, `updateTopsoilCrewTargets()`, and `setTargets()` called `scene.remove(obj)` without disposing geometries — pushing WebGL `geometries` to **`393`** (failing the `<= 300` leak budget).
   2. Switched `box()` to share a single `UNIT_BOX_GEO` (`userData.shared = true`, scaled via `b.scale.set(w, h, d)`, keeping `load` on its own unscaled geometry), guarded `removeGroup()` against disposing shared geometries, and routed all equipment/topsoil-crew teardown through `removeGroup(obj, false)` — cutting WebGL geometries **10.3×** from **`393 → 38`** (`30` during construction, `38` during full operations) with zero visual regressions verified in rendered screenshots.
+
+---
+
+## Stage V20 — WCAG 2.1 AA Accessibility, Landmark/Label Parity & Static Asset Hygiene (`tests/verify/test_v20_a11y_and_contracts.py`)
+
+| Check | Scope | Expected | Observed | Result |
+|---|---|---|---|---|
+| HTML5 landmarks, `lang="en"`, unique DOM IDs & CSP importmap nonce | Rendered `/` response | `<main>`, `<header>`, `<nav>`, `role="dialog"`, `0` duplicate IDs, `0` inline `on*=` handlers | All pass cleanly | ✅ PASS |
+| 100% accessible names across all `<button>`, `<input>`, `<select>`, `<textarea>` controls | `web/templates/web/index.html` (`137` buttons, `55` form controls) | `0` unlabeled controls | `0` unlabeled (fixed `6` subsurface sliders + `#cmd` input) | ✅ PASS |
+| Keyboard `:focus-visible` & light/dark CSS theme tokens + 6-stage `modeler_audit.mjs` | `web/static/web/css/app.css` + headless Chromium | Visible focus ring, theme parity, `0` console/layout errors | Passed (`7/7` pytest + `6/6` modeler audit) | ✅ PASS |
+
+- **Real WCAG 2.1 AA accessibility & Phase 13E additions during V20 (`web/templates/web/index.html`, `web/static/web/js/app.js`, `mine/water.py`, `web/views.py`):** Upgraded `#view` from `<div>` to `<main id="view" aria-label="3D Mine Simulation Viewport">`, added `aria-label` attributes to the 5 subsurface 3D sliders and `#cmd` input (100% coverage across 192 controls), wired `Escape`-key dismissal for all 7 modals/dialogs + pinned inspector, and added `GET /api/export/water.csv` exporting the closed site water balance (`< 1e-3 m³` error), TSF/pond states, and 12-month climate curves (`8/8` V20 + CSP + owner checks + `6/6` `modeler_audit.mjs` green).
+
+---
+
+## Stage V21 — 3-Pillar Mine Engineering Report & Export Determinism (`tests/verify/test_v21_report_and_determinism.py`)
+
+| Check | Scope | Expected | Observed | Result |
+|---|---|---|---|---|
+| `GET /api/export/report.md` 3-pillar & Geotech/Mentor telemetry parity | `copper_flotation` (24 h) | HTTP 200 `text/markdown`, all 5 sections, exact `tonnes_dug`, `cash_balance_usd`, `wall_fos`, `0.000000 t` mass & `0.000000 m³` water residuals | Exact match | ✅ PASS |
+| Bit-for-bit export determinism across independent runs | `gold_heap_leach` (18 h) | Byte-identical `report.md`, `water.csv`, and `economics.csv` across two fresh `World` instances | `rep1 == rep2`, `wat1 == wat2`, `eco1 == eco2` | ✅ PASS |
+
+---
+
+## Stage V22 — Kuz-Ram Blasting, Scope 1/2 Energy & Carbon Ledger & Export Key Parity (`tests/verify/test_v22_energy_blast_and_export_parity.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Kuz-Ram PF clamping (`0.12..0.60 kg/t`) & monotonicity | `0.05 → 0.95 kg/t` sweep | Higher PF → finer P80/X50, higher mill mult, lower kWh/t mult | Strictly monotonic across all 6 steps | `0` | ✅ PASS |
+| Scope 1 (diesel + ANFO) & Scope 2 (grid kWh) ledger vs. hand calc | All 4 routes (`cil`, `flotation`, `beneficiation`, `heap_leach`) + `8%` grade | Exact diesel, kWh, Scope 1, Scope 2, total CO₂e & zero-tonnes safety | Exact match across all 4 routes | `< 0.2 L` / `< 0.05 t CO₂e` | ✅ PASS |
+| Live non-zero `diesel_total_l`, `plant_kwh` & CO₂e export parity | `copper_flotation` (24 h) → `economics.csv` & `report.md` | Exact match to live `sim.stats()` | Exact non-zero parity | `< 0.2 L` | ✅ PASS |
+
+- **Real export key-mismatch bug caught & fixed during V22 (`mine/plant.py`, `mine/report.py`):** `export_economics_csv()` and `build_engineering_report_md()` previously looked up `diesel_litres` and `electricity_kwh` instead of `sim.stats()`'s actual keys `diesel_total_l` and `plant_kwh`, silently exporting `0` L diesel and `0` kWh electricity while reporting non-zero CO₂e. Fixed both exporters and verified exact non-zero parity (`14/14` V22 + V21 + V20 + owner checks green).
+
+---
+
+## Stage V24 — Full-Suite Regression & Timing Audit (`feat/pitcraft-next-after-1221`)
+
+- **Full pytest suite (`pytest --durations=10 -q`):** `100%` pass (`0` failures across all Phases 1–18, Stages V1–V22, and `tests/test_my_checks.py`; slowest test `test_v9_independent_reference_model` at `54.3 s`; V20–V22 all `< 3 s` each).
+- **Browser & Visual Gates:** `pillar4_gui_audit.mjs` (`6/6` Desktop/Tablet/Phone × Dark/Light + `3/3` commodity journeys, `0` errors) and `modeler_audit.mjs` (`6/6` stages, `0` errors) all green.
+
+---
+
+## Stage V23 — Road/Pipe Rerouting CAPEX & Route-Sync, Route Profile & Dev Inbox (`tests/verify/test_v23_reroute_capex_and_inbox_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Haul-road reroute (`staged_blueprint=True` & `False`) active `sim.route` update & single CAPEX delta | Pit + Dump dogleg reroutes (`+45 m` & `+93 m`) | `sim.route.length == new_len`; `ΔCAPEX == estimate_road_capex_usd(ΔL)` (no 2× double-count) | Exact match | `< $5.00` | ✅ PASS |
+| Water-pipe reroute bounds/NaN validation & single CAPEX delta | Pit + Pond pipe reroute + 4 invalid payloads | Out-of-bounds/NaN/malformed rejected (`ok=False`); `ΔCAPEX == estimate_water_pipe_capex_usd(ΔL)` | Exact match | `< $5.00` | ✅ PASS |
+| `Route.travel_profile()` degenerate zero-length & sloped reversal invariants | Zero-length polyline + `+8%` bent ramp | `0.0 s` on zero-length; `elev_gain(fwd)-elev_gain(rev) == z1-z0`; symmetric `max_grade`; `t_up > t_dn > t_flat` | Exact match | `< 0.1 m` | ✅ PASS |
+| `mine/inbox.py` persistence, partial `mark_all_read` & corrupt JSONL resilience | Isolated `tmp_path` inbox | Empty rejected, unknown category sanitized, corrupt/non-dict lines ignored, `up_to_id=1` marks only ID 1 | Exact match | `0` | ✅ PASS |
+
+- **Real rerouting & CAPEX accounting bugs caught & fixed during V23 (`mine/haulage.py`, `mine/tools.py`):**
+  1. `mine/haulage.py` & `mine/tools.py`: Completing a `road_reroute` (staged Blueprint or immediate) replaced `layout.roads` without updating `sim.route` (`self._resolve_route()`), leaving trucks and `route_grade_metrics()` on the old deleted polyline. Fixed both paths to refresh `sim.route` immediately.
+  2. `mine/haulage.py` & `mine/tools.py`: Both `road_reroute` and `pipe_reroute` added `capex_delta` to `earthworks_capex_usd` even though `compute_layout_capex()` already prices the updated `layout.roads` / `layout.water_pipes` length — double-counting every reroute extension 2×! Removed the duplicate `earthworks_capex_usd` addition.
+  3. `mine/tools.py`: Added map-bounds and finite-number (`math.isfinite`) waypoint validation to both `reroute_haul_road()` and `reroute_water_pipe()` (`9/9` V23 + Phase 13D + owner checks green).
+
+---
+
+## Stage V25 — Multi-Pit, Multi-Plant & Multi-TSF Concurrent Operations (`tests/verify/test_v25_multi_facility_operations_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Multi-pit governing minimum `wall_fos` | Pit 1 safe (`60°/5m`) + Pit 2 unsafe (`84°/0.5m`, `40 m`, un-dewatered) | `sim.stats()["wall_fos"]` equals Pit 2 (`< 1.30`) & fails M1 Star 3; flattening Pit 2 restores `>= 1.30` | Exact governing minimum | `0` | ✅ PASS |
+| Concurrent 2-Plant (`heap_leach` 6 kWh/t + `cil` 26 kWh/t) + 2-TSF milling, Scope 2 electricity & conservation | `AU-EASY-101` (24 h, `10 kt` per stockpile) | Both plants mill independently; only CIL discharges solids to TSF 1; `plant_kwh == (pl1*6 + pl2*26)*e_mult`; closed mass/water/solids/cash | Exact weighted `plant_kwh` & closure | `< 1.5 kWh` / `< $0.15` | ✅ PASS |
+| Independent 2-TSF freeboard interlock isolation | Plant 1 → TSF 1 (`0.25 m` FB) & Plant 2 → TSF 2 (`15 m` FB) | Plant 1 halts (`tsf_full_halt`, `0 t`), Plant 2 stays `running` (`> 800 t`), closed water balance | Complete isolation | `< 1e-3 m³` | ✅ PASS |
+
+- **Real multi-facility bugs caught & fixed during V25 (`mine/haulage.py`, `mine/energy_blast.py`):**
+  1. `mine/haulage.py:stats()`: Previously evaluated `wall_fos` only on `self.pit` (Pit 1), hiding an unsafe second pit (`FoS < 1.30`) behind a safe first pit. Now evaluates all pits and reports the governing site-wide minimum `wall_fos`.
+  2. `mine/energy_blast.py` & `mine/haulage.py:energy_and_blast_metrics()`: Previously multiplied total site `ore_processed_t` by Plant 1's route intensity (`6 kWh/t` heap leach) even when a 2nd CIL/Flotation plant (`26 kWh/t`) ran alongside it (underestimating Scope 2 electricity up to 3×). Added `plant_ore_by_route` weighting across all active plants.
+  3. `mine/haulage.py:_advance_plant()`: Aligned fallback `copper_price_usd_t` (`9120.0 → 9000.0`) with `mine/plant.py` and `pitcraft.toml` (`19/19` V25 + V22 + V11 + owner checks green).
+
+---
+
+## Stage V26 — Mine-Life Time-Series CSV Export (`tests/verify/test_v26_timeseries_export.py`)
+
+| Check | Scope | Expected | Observed | Result |
+|---|---|---|---|---|
+| `GET /api/export/timeseries.csv` monotonicity & per-row cashflow closure | `copper_flotation` (48 h, 8+ points) | HTTP 200 `text/csv`, monotonic `t_h`/`tonnes_dug`, `day == t_h/24`, `cf == rev - opex - capex`, positive `min_tsf_freeboard_m` for `t_h > 0` | Exact match across all rows (`<= $5` rounding) | ✅ PASS |
+| Bare-ground Day-1 & legacy `cashflow_history` backward compatibility | Fresh `World` + legacy 6-key dict | Clean 1-row CSV, `0.0` dug, blank TSF freeboard | Exact match | ✅ PASS |
+
+---
+
+## Stage V27 — MineLayout Connectivity/Telemetry, Config Deep-Merge & SimTracer Integrity (`tests/verify/test_v27_layout_config_trace_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| `conveyor_telemetry()` during `running`, `tsf_freeboard_throttle`, `low_feed`, combined & halted | `4,000 t/d` CIL conveyor | `100%` (`4k`), `50%` (`2k`), `75%` (`3k`), `37.5%` (`1.5k`), `0%` (`0`) + proportional belt speed | Exact match across all 7 states | `< 0.2 t/d` | ✅ PASS |
+| `MineLayout` rim-node route fallback, ore-only conveyor filter & sorted `to_dict()` IDs | Out-of-order IDs `(3, 1, 2)` | `[1, 2, 3]` sorted IDs, `70.0 m` rim route, waste conveyor filtered out | Exact match | `< 1e-6 m` | ✅ PASS |
+| `config.merged()` recursive deep-merge, immutability, `bucket_payload_t()` & `pitcraft.toml`↔`ASSUMPTIONS.md` parity | 2-level nested overrides + full TOML scan | Zero shared mutable refs, exact bucket payload, `0` undocumented TOML keys | `0` missing keys | `0.0` | ✅ PASS |
+| `SimTracer` JSON/CSV round-trip & monotonicity helpers | `gold_heap_leach` (4 × 3 h steps) | Finite JSON/CSV rows, monotonic `dug_t`/`sim_time_s`, `< 1e-4 t` mass / `< 1e-3 m³` water | Exact match | `< 1e-4` | ✅ PASS |
+
+- **Real bugs caught & fixed during V27 (`mine/layout.py`, `mine/config.py`):**
+  1. `mine/layout.py:conveyor_telemetry()`: Previously reported `0 t/d`, `0 m/s`, and `0 kW` whenever a plant was in `tsf_freeboard_throttle` (`50%` active rate), and ignored `low_feed` (`75%` slurry turndown). Fixed to compute the exact effective multiplier (`0.5` × `0.75`) for rate, belt speed, and power.
+  2. `mine/layout.py:to_dict()`: Sorted `pits` and `dumps` by ID to match all other layout collections for deterministic JSON output.
+  3. `mine/config.py:merged()`: Replaced 1-level shallow `.update()` with recursive `_deep_merge()` + `copy.deepcopy()` so multi-level overrides merge cleanly without sharing mutable lists/dicts (`20/20` V27 + roads + owner checks green).
+
+---
+
+## Stage V28 — Blueprint `dt`-Invariance, Stage 5 Expansion CAPEX Honesty, Save Security & World Guards (`tests/verify/test_v28_construction_save_world_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| `BlueprintPlan.step(dt_s)` leftover-time carryover invariance | `dt = 600 s` vs `3,600 s` vs `50,000 s` over 4-stage schedule | Identical completion status, exact `duration_s`, `capex_spent == capex_usd`, zero early unlocks | Identical across all 3 step sizes | `< $0.01` / `0 s` | ✅ PASS |
+| Stage 5 progressive & permanent `1×` CAPEX (TSF raise, dump lift, PAF `dump_extension`) | `copper_flotation` + PAF dump extension | Monotonic progressive CAPEX burn while building; exact `1×` total delta on completion (no 2× PAF double-count) | Exact `1×` CAPEX across all 3 expansions | `< $5.00` | ✅ PASS |
+| `mine/save.py` filename sanitization, path-traversal defense & missing-save guard | Traversal/XSS strings + missing save | Strictly safe slugs, empty rejected, missing load raises `FileNotFoundError` | Exact match | `0` | ✅ PASS |
+| `World` tick/pause/speed clamping & `add_click` finiteness/FIFO cap | Speed bounds `[0.25, 10000]`, paused tick, NaN/Inf & 12 clicks | Clamped speeds, paused `tick()` no-op, NaN/Inf rejected, 10-click FIFO cap | Exact match | `0` | ✅ PASS |
+
+- **Real construction & CAPEX accounting bugs caught & fixed during V28 (`mine/construction.py`, `mine/haulage.py`, `mine/tools.py`):**
+  1. `mine/construction.py:BlueprintPlan.step()`: Previously discarded leftover seconds whenever a task finished mid-step, making multi-stage construction schedules drift with step size `dt_s`. Added exact per-lane (`core` + `expansion`) leftover-time carryover so schedules are strictly `dt`-invariant.
+  2. `mine/construction.py:building_and_early_works_capex_spent_usd()`: Previously omitted `STAGE_EXPANSION` tasks while `status == "building"`, making Stage 5 expansion CAPEX jump abruptly at 100% instead of burning progressively during construction.
+  3. `mine/tools.py` & `mine/haulage.py:_advance_construction()`: Completing a PAF `dump_extension` previously added `task.capex_usd` to `earthworks_capex_usd` even though `compute_layout_capex()` automatically reprices PAF dump footprint area once `d.rect` expands — double-counting PAF extension CAPEX 2×! Tagged PAF `dump_extension` payloads with `repriced_in_layout=True` and skipped the duplicate `earthworks_capex_usd` charge (`15/15` V28 + V2 + V23 + Phase 14 + owner checks + `6/6` `modeler_audit.mjs` green).
+
+---
+
+## Stage V29 — Complete Engineering Lab Bundle ZIP & Export Link Integrity (`tests/verify/test_v29_export_bundle_and_hygiene.py`)
+
+| Check | Scope | Expected | Observed | Result |
+|---|---|---|---|---|
+| `GET /api/export/bundle.zip` deterministic ZIP & byte-for-byte parity | `copper_flotation` (18 h) vs. all 4 standalone endpoints | HTTP 200 `application/zip`, identical repeated ZIP bytes, all 4 files (`report.md`, `water.csv`, `economics.csv`, `timeseries.csv`) byte-identical | Exact match | ✅ PASS |
+| All `/api/export/*` links in rendered `/` HTML resolve HTTP 200 | Full `File` menu + Water Diagram links (`5` endpoints) | Every link returns HTTP 200 & non-empty body | `5/5` HTTP 200 | ✅ PASS |
+
+---
+
+## Stage V30 — DEM Drillhole & 3D IDW Elevation Alignment, Topsoil Stripping & Blasting Lifecycle (`tests/verify/test_v30_dem_subsurface_topsoil_blast_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| Valley & ridge DEM drillhole assay elevation alignment | `sample` Valley DEM (`89.5–129.8 m`, `bm.ground_elevation_m = 129.78 m`) | Every interval `z_mid == collar_z - d_mid < collar_z`, exact `grade_at`, `domain_at`, `is_paf_at` match | Exact match across valley, ridge & ore zones | `< 0.02 m` / `< 0.002 g/t` | ✅ PASS |
+| 3D IDW elevation alignment & DEM infill convergence (`4 → 9 → 25` holes) | `sample` Valley DEM mineralized ROI | Strict `RMSE(25) < RMSE(9) < RMSE(4)`; valley block 7.5 m below collar supported & `< 0.35 g/t` err | Strict convergence & accurate valley block | `< 0.35 g/t` | ✅ PASS |
+| Mixed `strip_topsoil_step` + `lane_band` + `strip_topsoil` & live crew windrow flush | Unit pit + full `AU-EASY-101` mine | Zero double-stripping (`v1+v2+v3 == area*h`), `0.000 t` progressive & post-flush mass/volume error | Exact closure | `< 0.01 t` / `< 1e-3 m³` | ✅ PASS |
+| Free-dig OB (0 ANFO) + `blast_strip` (`PF=0.22`) + `blast_pit` (`PF=0.38`) reconciliation | `AU-EASY-101` Bench 1 → Bench 2 | `0 kg` ANFO & `$0` on OB; exact `explosives_kg`, `blasting_cost_usd`, Scope 1 ANFO CO₂e delta & pit bank volume | Exact match | `< 0.015 t CO₂e` / `< $0.05` | ✅ PASS |
+
+- **Real geology, subsurface, and topsoil bugs caught & fixed during V30 (`mine/geology.py`, `mine/subsurface.py`, `mine/terrain.py`, `mine/haulage.py`):**
+  1. `mine/geology.py:BlockModel.sample_drillhole()` & `mine/haulage.py:drill_hole()`: Previously hardcoded `z_mid = self.ground_elevation_m - d_mid` with no `collar_z` argument. On sloped/valley DEMs (`sample_valley.asc`, `ground_elevation_m = 129.78 m`), valley drillholes (`collar_z = 110.4 m`) sampled **19.4 m up in mid-air above the valley floor** (reporting `0.968 g/t` instead of `4.213 g/t` at `[0–5 m]`)! Added `collar_z` support and passed `self.terrain.height_at(x, y)` from `MineSim.drill_hole()`.
+  2. `mine/subsurface.py:interpolate_drillholes_idw()`: Previously mapped drill samples using collar-relative depth `0.5*(from_m + to_m)` instead of elevation-relative `ground_elevation_m - iv["z_mid"]`, floating valley drill assays 15–35 m above terrain in 3D IDW. Fixed to use `z_mid` (bit-for-bit identical on flat ground; exact 3D elevation alignment on DEMs).
+  3. `mine/terrain.py:Pit.strip_topsoil_step()`: Previously failed to record stripped cells in `self.topsoil_cell_done`, allowing double-stripping if mixed with `strip_topsoil_lane_band()` or `strip_topsoil()`. Fixed to check and update `topsoil_cell_done`.
+  4. `mine/haulage.py:_resolve_topsoil_route()` & `strip_topsoil()`: Previously raised `ValueError("Topsoil has already been stripped")` if `strip_topsoil()` was called to flush an active progressive windrow/truck haul after dozers finished clearing the pit cells. Allowed `allow_active_flush=True` so `strip_topsoil()` cleanly flushes remaining windrow/truck mass to the Topsoil Pile with `0.0 t` loss (`50/50` V30 + V12 + V15 + geology + subsurface + terrain + owner checks + `6/6` `modeler_audit.mjs` green).
+
+---
+
+## Stage V31 — Full Post-Release Regression Gate (`feat/pitcraft-next-after-1221`)
+
+- **Complete pytest suite (`pytest -q`):** `100%` pass (`0` failures across all `422` tests spanning Phases 1–18, Stages V1–V30, and `tests/test_my_checks.py`).
+- **Pillar-4 Cross-Viewport & Commodity GUI Audit (`scripts/pillar4_gui_audit.mjs`):** `6/6` Desktop/Tablet/Phone × Dark/Light layouts (`0` overlaps, `0` horizontal overflow) and `3/3` commodity journeys (`gold_heap_leach`, `copper_flotation`, `iron_beneficiation`, HUD=API exact, `0` errors) passed.
+
+---
+
+## Stage V32 — DEM-Aware Pit Shell Optimizer, Lane Cutoff & Blueprint Mentor In-Place Rock Integrity (`tests/verify/test_v32_dem_optimizer_mentor_in_place_robustness.py`)
+
+| Check | Scope | Expected / Hand Calc | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| `surface_k_grid(bm, terrain)` equivalence to `in_place_block_mask` | Flat ground, `sample` Valley DEM (`89.5–129.8 m`), excavated `-15 m` pit | `kz >= k_surf` element-for-element identical to `in_place_block_mask` | Exact boolean array equality across all 3 cases | `0` | ✅ PASS |
+| Valley DEM pit shell optimizer in-place hand calc & sky invariance | `sample` Valley DEM (`max_depth_m = 40 m`) + `99 g/t` fake sky anomaly | `0` air blocks (down from `49.8%` empty sky); exact `< $1` hand calc; `$0` delta on sky corruption; flat-ground bit-for-bit parity | Exact match | `< $1.00` / `< 1.0 t` | ✅ PASS |
+| Valley DEM Lane NPV cutoff curve monotonicity & sky invariance | 8 cutoff multipliers (`0.4×–2.2×`) + `80 g/t` sky corruption | Monotonic non-increasing ore, non-decreasing grade, `optimal_npv == max`, bit-for-bit sky invariance | Exact match | `0` | ✅ PASS |
+| Mentor Rule 1 (`ore_sterilization`) on Valley DEM + stacked waste lift | Valley dump (`k_surf >= 6`) with `15,000 m³` waste lift, sky-only vs subsurface ore | `0.0 t` & no alert on `10 g/t` sky; exact subsurface tonnes & alert on real `0–30 m` rock below pad base | Exact match | `< 1.0 t` | ✅ PASS |
+
+- **Real DEM topography & in-place rock bugs caught & fixed during V32 (`mine/optimize.py`, `mine/tools.py`, `mine/mentor.py`):**
+  1. `mine/optimize.py:optimize_pit_shell()` / `_evaluate_pit_shell()` & `mine/tools.py:optimize_pit_and_cutoff()`: Previously evaluated `kz = 0..nz_d` from `ground_elevation_m` without terrain awareness — on `sample_valley.asc` (`mean = 109.9 m` vs `ground_elevation_m = 129.8 m`), **49.8% of the returned ultimate pit shell was empty sky above the valley floor**! Added `surface_k_grid(bm, terrain)` (mathematically equivalent to `in_place_block_mask`), anchored local benches `k_local` at `k_surf + k_local` (with precomputed RF revenue arrays), and passed `terrain=world.sim.terrain` from `tools.optimize_pit_and_cutoff()`.
+  2. `mine/mentor.py:_rect_ore_tonnes()`: Previously checked `grades_gt[:nz_30]` from `ground_elevation_m` regardless of DEM topography, causing Rule 1 (`ore_sterilization`) to inspect empty air above valley dumps and miss real `0–30 m` ore beneath them. Updated to use `surface_k_grid(bm, terrain, use_original=True)` so sterilization always checks the natural `0–30 m` bedrock horizon beneath the dump base (invariant to stacked waste lifts; `30/30` V32 + V14 + V15 + V30 + Phase 16a + Phase 17 + owner checks green).
+
+---
+
+## Stage V33 — Valley DEM Export Closure, Save/Load Parity & 3D Perf Gate (`tests/verify/test_v33_dem_exports_and_perf_gate.py` + `test_3d_experience_perf.mjs`)
+
+| Check | Scope | Expected | Observed | Result |
+|---|---|---|---|---|
+| Valley DEM (`sample_valley.asc`) all 5 exports closure & zero NaN | Drilled, auto-routed, 18 h Valley DEM mine | `< 1e-4 t` mass, `< 1e-3 m³` water, `< $0.15` cash, positive grade-adjusted diesel, `0` NaN | Exact closure across all 5 exports | ✅ PASS |
+| Valley DEM save/load round-trip export parity | `save_project` → `reset` → `load_project` | Byte-identical `report.md`, `water.csv`, `economics.csv` | Exact byte equality | ✅ PASS |
+| 3D Experience & Laptop-GPU Perf Audit + Preview Refresh | `scripts/test_3d_experience_perf.mjs` | `jsUpdateMsP95 <= 5.0 ms`, `geometries <= 300`, `0` errors | `jsUpdateMsP95 = 0.5 ms`, `geometries = 217`, `mass_err = -2.4e-8 t`, `water_err = -3.2e-10 m³`, `demo.webm` (674 KB) + `latest.png` refreshed | ✅ PASS |
+
+---
+
+## Stage V34 — Save/Load State Fidelity (Pit Redesign, Pushback, Topsoil Stripping, Dump Apex) & Multi-Pit Geotech Parity (`tests/verify/test_v34_save_redesign_topsoil_multipit.py`)
+
+| Check | Scope | Expected / Invariant | Observed | Max Error | Result |
+|---|---|---|---|---|---|
+| `Pit.redesign()` save/load when `pushback_count == 0` | Benched pit redesigned on Bench 1 (`70°/5 m → 55°/8 m`, depth `20 m`) | Zero `IndexError`, bit-for-bit `bench_orders`/`bench_blasted`/`bench_dug_done`, `0.0 m³` pit volume & `0.0 t` mass closure after load | Exact match & closure | `< 1e-6` | ✅ PASS |
+| Valley DEM lateral pushback → save/load → post-load redesign | `sample_valley.asc` (`+15 m` north pushback → save/load → redesign) | `pit.order == bench_orders[0]`, `pit.surface == bench_surfaces[0]`, exact terrain volume & mass closure | Exact match & closure | `< 1e-3 m³` | ✅ PASS |
+| Mid-progress & tail-windrow progressive topsoil stripping save/load | Active 2-dozer/loader/2-truck crew (both mid-doze & post-strip windrow tail) | `0.0 t` topsoil balance error immediately after load, zero double-stripping on resume or instant flush, pushback guarded while stripping | Exact closure across both paths | `< 1e-6 t` | ✅ PASS |
+| Narrow sloped dump apex scaling + setpoint & flood/pad hysteresis save/load | `20 × 20 m` `37°` dump past apex + blocked TSF/pond setpoints + hysteresis flags | Exact `max_height`, `setpoint_status`, `_pit_flooded`, `_pad_halted` round-trip | Exact match | `< 1e-6` | ✅ PASS |
+| Multi-pit sump water apportionment parity | Two `80 × 60 m` pits (`9,600 m²`), `6,000 m³` sump water (`0.625 m` avg depth) | `_pit_water_depth_m`, `_update_pit_flood_state`, `pit_geotech`, `_pit_wall_stability_hold`, `stats()`, `water_network_state()`, `preview_modification()`, and `review_mine_blueprint()` all agree (`0.625 m`, no false flood hold) | Exact parity across all 8 consumers | `< 1e-6` | ✅ PASS |
+
+- **Real simulation & serialization bugs caught & fixed during V34 (`mine/save.py`, `mine/terrain.py`, `mine/haulage.py`, `mine/tools.py`, `mine/mentor.py`):**
+  1. `mine/save.py`: Previously only serialized `pit.bench_orders` when `pushback_count > 0`, causing `IndexError` or silent `bench_dug_done`/`design_volume_m3` corruption when saving & loading a pit after `Pit.redesign()` (`pushback_count == 0`), and failed to sync `pit.order`/`pit.surface` with `bench_orders[0]` after pushback load. Added compact zlib `int32` packing (`_pack_i32`/`_unpack_i32`) for `bench_orders_b64` and `dump.order_b64` (backward-compatible with legacy JSON lists) and synced `pit.order`/`pit.surface`.
+  2. `mine/save.py`, `mine/terrain.py`, `mine/haulage.py`: Saving during active progressive topsoil stripping previously dropped all in-transit topsoil (`topsoil_on_trucks_t` → `0`, breaking topsoil mass balance) and wiped `pit.topsoil_cell_done` (causing double-stripping on reload). Added `topsoil_cell_done_b64`, `topsoil_in_progress`, `topsoil_thickness_m`, and `topsoil_ops` serialization plus `MineSim.resume_topsoil_stripping()` and a `Pit.pushback_lateral()` guard while stripping is active.
+  3. `mine/save.py`: Added persistence for dump `max_height_scale`, TSF/Pond `setpoint_status`, `_pit_flooded`, and `_pad_halted` hysteresis flags.
+  4. `mine/haulage.py`, `mine/tools.py`, `mine/mentor.py`: Added `MineSim._pit_water_share_m3(pit)` (area-weighted apportionment across all open pits, exact identity on single-pit mines) and wired it into `_pit_water_depth_m`, `pit_geotech`, `_pit_wall_stability_hold`, `stats()`, `water_network_state()`, `preview_modification()`, and `review_mine_blueprint()`, eliminating multi-pit false flood/FoS holds (`6/6` V34 + `431` full pytest `0` failures + `6/6` `modeler_audit.mjs` green).
