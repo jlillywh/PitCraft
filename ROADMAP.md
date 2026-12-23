@@ -34,7 +34,7 @@ Status key: ✅ done · 🔄 in progress · 🔜 next · ⏸️ parked
 ---
 
 ## 🔄 Active
-- **Branch:** `feat/pitcraft-next-after-1221` on **TRADMAN** (`C:\Users\jason\PitCraft`), local commits only (no push to `main`, no Heroku deploy).
+- **Branch:** `main` on **TRADMAN** (`C:\Users\jason\PitCraft`), merged `feat/pitcraft-next-after-1221` at `261de70` (tagged `pitcraft-2026-12-23`; Phase 12 & 18B/18C/18D remain parked).
 - **Live Dev Server:** `http://127.0.0.1:8001/` (LAN `http://10.0.0.39:8001/`, Tailscale `http://100.118.179.87:8001/`).
 
 ---
@@ -67,7 +67,7 @@ Status key: ✅ done · 🔄 in progress · 🔜 next · ⏸️ parked
 ## Open CEO Questions
 1. **One-time Windows Firewall Rule (TCP 8001 on TRADMAN):** Non-admin shell cannot add the inbound firewall rule; when convenient, run once in elevated PowerShell to allow LAN + Tailscale access to `:8001`:
    `New-NetFirewallRule -DisplayName "PitCraft Dev 8001 (LAN+Tailscale)" -Direction Inbound -Protocol TCP -LocalPort 8001 -RemoteAddress LocalSubnet,100.64.0.0/10 -Action Allow`
-2. **Merge / Staging Sign-Off:** `feat/pitcraft-next-after-1221` is now 40+ verified stages ahead of `main` (`7d818b3`) with all Python + browser suites green. Ready whenever you want to review `demo.webm` and approve merging to `main` (Phase 12 & 18B/18C/18D remain parked).
+2. **Merge / Staging Sign-Off:** Answered 2026-12-23: approved, merged at `261de70` (tagged `pitcraft-2026-12-23`; Phase 12 & 18B/18C/18D remain parked).
 
 ---
 
