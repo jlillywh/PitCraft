@@ -80,6 +80,8 @@ def _read_asc(path: Path) -> np.ndarray:
         raise ValueError(f"Invalid ASCII Grid header in {path}")
     ncols = int(round(header["ncols"]))
     nrows = int(round(header["nrows"]))
+    if ncols <= 0 or nrows <= 0:
+        raise ValueError(f"ASCII Grid dimensions must be positive in {path}, got {ncols}x{nrows}")
     nodata = header.get("nodata_value", -9999.0)
 
     values = np.fromstring(" ".join(data_lines), sep=" ", dtype=np.float64)

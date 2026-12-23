@@ -35,7 +35,7 @@ def append_message(
     path = INBOX_PATH if inbox_path is None else inbox_path
     path.parent.mkdir(parents=True, exist_ok=True)
     existing = list_messages(inbox_path=path)
-    next_id = (existing[-1]["id"] + 1) if existing else 1
+    next_id = max((int(it.get("id", 0)) for it in existing), default=0) + 1
     record = {
         "id": next_id,
         "timestamp": datetime.now(timezone.utc).isoformat(),
