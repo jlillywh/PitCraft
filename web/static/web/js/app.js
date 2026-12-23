@@ -847,8 +847,8 @@ function removeGroup(group, disposeMaterials = true) {
     if (o.element) o.element.remove();
     if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose();
     if (disposeMaterials && o.material) {
-      if (Array.isArray(o.material)) o.material.forEach((m) => mats.add(m));
-      else mats.add(o.material);
+      if (Array.isArray(o.material)) o.material.forEach((m) => { if (m && !m.userData?.shared) mats.add(m); });
+      else if (!o.material.userData?.shared) mats.add(o.material);
     }
   });
   for (const m of mats) m.dispose();
@@ -2512,8 +2512,10 @@ function buildSubsurfaceBoxAndTraces(data, colorBy, cutoff, planes) {
   const yTop = zTop - zRef;
   const yBot = yTop - D;
 
-  // Subsurface depth wireframe bounding box
-  const boxGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(W, D, L));
+  // Subsurface depth wireframe bounding box (dispose temp BoxGeometry immediately)
+  const subTmpBox = new THREE.BoxGeometry(W, D, L);
+  const boxGeo = new THREE.EdgesGeometry(subTmpBox);
+  subTmpBox.dispose();
   const boxMat = new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.45 });
   const box = new THREE.LineSegments(boxGeo, boxMat);
   box.position.set(W / 2, (yTop + yBot) / 2, -L / 2);
@@ -3242,10 +3244,13 @@ function updateBlueprintVisuals(bp) {
       g.add(fill);
       g.add(outline(geom.rect, col));
       if (isBld) {
-        // Rising amber construction wireframe scaled by build progress!
+        // Rising amber construction wireframe scaled by build progress (dispose temp BoxGeometry immediately!)
         const scH = Math.max(2.0, (2.0 + 10.0 * t.progress));
+        const scBoxGeo = new THREE.BoxGeometry(rw * 0.92, scH, rl * 0.92);
+        const scEdgesGeo = new THREE.EdgesGeometry(scBoxGeo);
+        scBoxGeo.dispose();
         const wire = new THREE.LineSegments(
-          new THREE.EdgesGeometry(new THREE.BoxGeometry(rw * 0.92, scH, rl * 0.92)),
+          scEdgesGeo,
           new THREE.LineBasicMaterial({ color: 0xfbbf24 }),
         );
         wire.position.copy(toV(rx + rw / 2, ry + rl / 2, rz + scH / 2 + 0.3));
@@ -3279,6 +3284,52 @@ function updateBlueprintVisuals(bp) {
       const line = new THREE.Line(lineGeo, lineMat);
       line.computeLineDistances();
       g.add(line);
+      // Stage V57: Progressive solid amber built segment + moving grader/pipelayer rig along linear builds
+      if (isBld) {
+        const cum = [0];
+        let totalLen = 0;
+        for (let i = 1; i < geom.points.length; i++) {
+          totalLen += Math.hypot(geom.points[i][0] - geom.points[i - 1][0], geom.points[i][1] - geom.points[i - 1][1]);
+          cum.push(totalLen);
+        }
+        const prog = Math.max(0.02, Math.min(1.0, Number(t.progress || 0)));
+        const targetDist = totalLen * prog;
+        const builtPts = [];
+        let headX = geom.points[0][0], headY = geom.points[0][1], headAng = 0;
+        if (totalLen > 1e-3) {
+          builtPts.push(toV(geom.points[0][0], geom.points[0][1], heightAt(geom.points[0][0], geom.points[0][1]) + 1.35));
+          for (let i = 1; i < geom.points.length; i++) {
+            const [ax, ay] = geom.points[i - 1];
+            const [bx, by] = geom.points[i];
+            if (cum[i] <= targetDist) {
+              builtPts.push(toV(bx, by, heightAt(bx, by) + 1.35));
+              headX = bx; headY = by; headAng = Math.atan2(by - ay, bx - ax);
+            } else {
+              const segL = Math.max(1e-6, cum[i] - cum[i - 1]);
+              const u = Math.max(0, Math.min(1, (targetDist - cum[i - 1]) / segL));
+              headX = ax + (bx - ax) * u;
+              headY = ay + (by - ay) * u;
+              headAng = Math.atan2(by - ay, bx - ax);
+              builtPts.push(toV(headX, headY, heightAt(headX, headY) + 1.35));
+              break;
+            }
+          }
+        }
+        if (builtPts.length >= 2) {
+          const solidGeo = new THREE.BufferGeometry().setFromPoints(builtPts);
+          const solidMat = new THREE.LineBasicMaterial({ color: 0xfbbf24 });
+          g.add(new THREE.Line(solidGeo, solidMat));
+        }
+        const hz = heightAt(headX, headY);
+        const rigMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.35 });
+        const rigBody = new THREE.Mesh(new THREE.BoxGeometry(6.5, 2.4, 3.2), rigMat);
+        rigBody.position.copy(toV(headX, headY, hz + 1.4));
+        rigBody.rotation.y = headAng;
+        g.add(rigBody);
+        const rigBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 8), BEACON_MAT);
+        rigBeacon.position.copy(toV(headX, headY, hz + 3.2));
+        g.add(rigBeacon);
+      }
       const mid = geom.points[Math.floor(geom.points.length / 2)];
       const tag = label(`[${statusTag}] ${t.label}`, 'label label-facility');
       tag.position.copy(toV(mid[0], mid[1], heightAt(mid[0], mid[1]) + 4.5));
@@ -3470,6 +3521,9 @@ const WASTE_LOAD = mat(0x8a6a4a, 0.95, 0.02), ORE_LOAD = mat(0xe8bd42, 0.78, 0.1
 const BEACON_MAT = new THREE.MeshStandardMaterial({ color: 0xffb300, emissive: 0xff8f00, emissiveIntensity: 1.4, roughness: 0.2, metalness: 0.1 });
 const HEADLIGHT_MAT = new THREE.MeshStandardMaterial({ color: 0xfffde7, emissive: 0xfff5c0, emissiveIntensity: 1.2, roughness: 0.15, metalness: 0.1 });
 const DUST_PUFF_MAT = new THREE.MeshBasicMaterial({ color: 0xc2b29a, transparent: true, opacity: 0.34, depthWrite: false });
+BEACON_MAT.userData.shared = true;
+HEADLIGHT_MAT.userData.shared = true;
+DUST_PUFF_MAT.userData.shared = true;
 
 function addSafetyBeacon(parent, x, y, z) {
   const b = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.42, 8), BEACON_MAT);
