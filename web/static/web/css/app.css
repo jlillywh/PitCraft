@@ -96,11 +96,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 }
 #btn-voice.listening { background: #8c2626; border-color: #f87171; color: #fff; }
 #save-panel { top: var(--top-offset); left: 50%; transform: translateX(-50%); padding: 10px 14px;
-  display: flex; flex-direction: column; gap: 8px; z-index: 20; min-width: 340px; }
+  display: flex; flex-direction: column; gap: 8px; z-index: 36; width: min(380px, calc(100vw - 16px)); }
 #save-panel[hidden] { display: none; }
-.save-row { display: flex; align-items: center; gap: 8px; }
+.save-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .save-row label { min-width: 52px; color: var(--muted); font-size: 12px; }
-.save-row input, .save-row select { flex: 1; }
+.save-row input, .save-row select { flex: 1 1 120px; min-width: 0; }
 #btn-play { min-width: 74px; background: #1f4d36; border-color: #34d399; color: #ecfdf5; font-weight: 600; }
 #btn-play:hover { background: #266043; }
 #btn-play.running { background: #785312; border-color: var(--accent); color: #fffbeb; }
@@ -122,7 +122,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .blueprint-bar {
   position: fixed;
   top: auto;
-  bottom: 224px;
+  bottom: calc(var(--bottom-offset) + 6px);
   left: 50%;
   transform: translateX(-50%);
   max-width: min(780px, calc(100vw - var(--left-offset) - var(--right-offset) - 16px));
@@ -876,6 +876,7 @@ body.hide-dh-labels .label-ore { display: none !important; }
     z-index: 24;
   }
   #feedback-strip {
+    top: calc(var(--top-offset) + 38px);
     left: 8px;
     right: 8px;
     transform: none;
@@ -885,6 +886,12 @@ body.hide-dh-labels .label-ore { display: none !important; }
     left: 8px;
     max-width: calc(100vw - 16px);
   }
+  .mg-row { overflow-x: auto; scrollbar-width: none; }
+  .mg-row::-webkit-scrollbar { display: none; }
+  .mg-text { min-width: 96px; }
+  #cmd-form { gap: 4px; }
+  #cmd-form button { padding: 4px 7px; font-size: 11px; white-space: nowrap; }
+  #btn-clear-clicks { display: none; }
   .mg-lbl, .mg-sep { display: none; }
 }
 
@@ -1035,7 +1042,7 @@ body.hide-dh-labels .label-ore { display: none !important; }
   left: 50%;
   transform: translateX(-50%);
   width: min(600px, calc(100vw - var(--left-offset) - var(--right-offset) - 20px));
-  max-height: calc(100vh - var(--top-offset) - 320px);
+  max-height: calc(100vh - var(--top-offset) - var(--bottom-offset) - 90px);
   overflow-y: auto;
   padding: 10px 12px;
   z-index: 35;
@@ -1187,4 +1194,46 @@ body.hide-dh-labels .label-ore { display: none !important; }
 }
 @media (max-width: 680px) {
   .event-choices { grid-template-columns: 1fr; }
+}
+
+/* Stage V54: Mobile-first (<= 700px) Blueprint Bar & Modal cascade overrides */
+@media (max-width: 700px) {
+  .blueprint-bar {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    width: auto;
+    max-width: calc(100vw - 16px);
+    bottom: calc(var(--bottom-offset) + 6px);
+    z-index: 32;
+    padding: 6px 8px;
+    gap: 5px;
+  }
+  .blueprint-bar button { min-height: 28px; padding: 4px 8px; }
+  .mentor-panel,
+  .bp-schedule-panel,
+  #campaign-panel,
+  #water-diagram-panel,
+  .event-modal {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    width: auto;
+    max-width: calc(100vw - 16px);
+    top: calc(var(--top-offset) + 42px);
+    max-height: calc(100vh - var(--top-offset) - 56px);
+  }
+  .mentor-panel .panel-head h2,
+  .bp-schedule-panel .panel-head h2,
+  #campaign-panel .panel-head h2,
+  #water-diagram-panel .panel-head h2 {
+    white-space: normal;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .mentor-panel .sm-btn { white-space: nowrap; padding: 2px 6px; font-size: 10.5px; }
+  .head-btns { flex-shrink: 0; }
 }

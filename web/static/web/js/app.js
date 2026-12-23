@@ -5624,7 +5624,7 @@ function updateHud(state) {
       const extra = alerts.length > 2 ? `<div class="fb-more">+${alerts.length - 2} more active feedback loop${alerts.length - 2 > 1 ? 's' : ''}</div>` : '';
       fbStrip.innerHTML = html + extra;
     }
-    for (const pid of ['event-modal', 'mentor-panel', 'bp-schedule-panel', 'campaign-panel', 'water-panel']) {
+    for (const pid of ['event-modal', 'mentor-panel', 'bp-schedule-panel', 'campaign-panel', 'water-diagram-panel']) {
       positionPanelBelowFeedback($(pid));
     }
   }
@@ -6631,10 +6631,7 @@ function openWaterDiagram(show = true) {
   if (!panel) return;
   panel.hidden = !show;
   if (show) {
-    // Position cleanly below #feedback-strip when active so banner never peeks out behind the header
-    const fb = $('feedback-strip');
-    const fbH = (fb && !fb.hidden) ? Math.min(115, Math.ceil(fb.getBoundingClientRect().height) + 10) : 0;
-    panel.style.top = fbH > 0 ? `calc(var(--top-offset) + ${fbH}px)` : '';
+    positionPanelBelowFeedback(panel);
     if (S.lastWaterNetwork) renderWaterBalanceDiagram(S.lastWaterNetwork);
   }
 }
@@ -6938,7 +6935,10 @@ $('btn-bp-schedule')?.addEventListener('click', () => {
   const p = $('bp-schedule-panel');
   if (!p) return;
   p.hidden = !p.hidden;
-  if (!p.hidden) renderBlueprintSchedule(S.lastBlueprint);
+  if (!p.hidden) {
+    positionPanelBelowFeedback(p);
+    renderBlueprintSchedule(S.lastBlueprint);
+  }
 });
 $('btn-bp-sched-close')?.addEventListener('click', () => {
   if ($('bp-schedule-panel')) $('bp-schedule-panel').hidden = true;
@@ -6995,8 +6995,19 @@ let _lastNewsState = null;
 function positionPanelBelowFeedback(panel) {
   if (!panel || panel.hidden) return;
   const fb = $('feedback-strip');
-  const fbH = (fb && !fb.hidden) ? Math.min(130, Math.ceil(fb.getBoundingClientRect().height) + 10) : 0;
-  panel.style.top = fbH > 0 ? `calc(var(--top-offset) + ${fbH}px)` : '';
+  if (fb && !fb.hidden) {
+    const fbRect = fb.getBoundingClientRect();
+    const topPx = Math.min(Math.ceil(fbRect.bottom + 8), Math.round(window.innerHeight * 0.42));
+    panel.style.top = `${topPx}px`;
+    if (window.innerWidth <= 700) {
+      panel.style.maxHeight = `${Math.max(220, window.innerHeight - topPx - 12)}px`;
+    } else {
+      panel.style.maxHeight = '';
+    }
+  } else {
+    panel.style.top = '';
+    panel.style.maxHeight = '';
+  }
 }
 
 function openNewsEventModal(ev) {
@@ -7103,6 +7114,7 @@ async function openBlueprintMentor() {
   const gradeEl = $('mentor-grade');
   if (!panel || !listEl) return;
   panel.hidden = false;
+  positionPanelBelowFeedback(panel);
   if (sumEl) sumEl.textContent = 'Running deterministic engineering checks on your blueprint…';
   listEl.replaceChildren();
   const res = await callTool('review_blueprint', {});
@@ -7500,13 +7512,14 @@ function syncLayoutOffsets() {
   if (bar) {
     root.setProperty('--top-offset', `${Math.ceil(bar.getBoundingClientRect().bottom + 8)}px`);
   }
+  const isPhone = window.innerWidth <= 700;
   const tb = $('toolbar');
   if (tb) {
-    root.setProperty('--left-offset', `${Math.ceil(tb.getBoundingClientRect().right + 8)}px`);
+    root.setProperty('--left-offset', isPhone ? '8px' : `${Math.ceil(tb.getBoundingClientRect().right + 8)}px`);
   }
   const st = $('stats');
   if (st) {
-    root.setProperty('--right-offset', `${Math.ceil(st.getBoundingClientRect().width + 18)}px`);
+    root.setProperty('--right-offset', isPhone ? '8px' : `${Math.ceil(st.getBoundingClientRect().width + 18)}px`);
   }
   const con = $('console');
   if (con) {
@@ -7820,7 +7833,7 @@ window.addEventListener('keydown', (ev) => {
       ['mentor-panel', 'btn-mentor-close'],
       ['bp-schedule-panel', 'btn-bp-sched-close'],
       ['campaign-panel', 'btn-campaign-close'],
-      ['save-modal', 'btn-save-close'],
+      ['save-panel', 'btn-save-close'],
       ['water-diagram-panel', 'btn-wb-close'],
       ['corelog-panel', 'btn-corelog-close'],
       ['subsurface-panel', 'btn-sub-close'],
