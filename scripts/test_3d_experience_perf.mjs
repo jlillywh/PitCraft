@@ -283,7 +283,7 @@ async function main() {
     const ffmpeg = findFfmpeg({ optional: true });
     if (ffmpeg) {
       const outWebm = path.join(PREVIEW_DIR, 'demo.webm');
-      execSync(`"${ffmpeg}" -y -f image2pipe -vcodec mjpeg -r 3 -i "${mjpegPath}" -c:v libvpx-vp9 -b:v 1400k -pix_fmt yuv420p "${outWebm}"`, { stdio: 'ignore' });
+      execSync(`"${ffmpeg}" -y -threads 2 -f image2pipe -vcodec mjpeg -r 3 -i "${mjpegPath}" -c:v libvpx-vp9 -threads 2 -b:v 1400k -pix_fmt yuv420p "${outWebm}"`, { stdio: 'ignore' });
       const sz = fs.statSync(outWebm).size;
       assert(sz > 50000, `demo.webm suspiciously small: ${sz} bytes`);
       console.log(`\n✅ 3D EXPERIENCE & LAPTOP-GPU PERF AUDIT PASSED! (${frames.length} frames -> demo.webm ${(sz / 1024).toFixed(0)} KB, 0 errors)`);

@@ -136,7 +136,7 @@ def test_v20_escape_key_modal_dismissal_and_water_balance_csv_export():
         "event-modal",
         "mentor-panel",
         "campaign-panel",
-        "save-modal",
+        "save-panel",
         "water-diagram-panel",
         "corelog-panel",
         "subsurface-panel",

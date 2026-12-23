@@ -297,7 +297,7 @@ async function main() {
         for (let k = 0; k < 5; k++) out.write(jb);
       }
       await new Promise((r) => out.end(r));
-      execFileSync(ffBin, ['-y', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-r', '2', '-i', mjpeg, '-c:v', 'libvpx-vp9', '-b:v', '1200k', path.join(PREV_DIR, 'demo.webm')], { stdio: 'ignore' });
+      execFileSync(ffBin, ['-y', '-threads', '2', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-r', '2', '-i', mjpeg, '-c:v', 'libvpx-vp9', '-threads', '2', '-b:v', '1200k', path.join(PREV_DIR, 'demo.webm')], { stdio: 'ignore' });
       fs.unlinkSync(mjpeg);
     }
     console.log(`\n✅ STUDENT BUG-BASH PASSED ALL 4 CAMPAIGN MISSIONS + 6 VIEWPORT/THEMES (0 errors)!`);
