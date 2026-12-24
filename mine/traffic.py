@@ -453,6 +453,22 @@ def resolve_fleet_poses(
             f"Ore Stockpile {dest_id}" if t.material == "ore"
             else (f"PAF Dump {dest_id}" if t.material == "paf" else f"Waste Dump {dest_id}")
         )
+        # V85: Live per-truck diesel burn (L/h) & Scope 1 CO2e rate (kg/h @ 2.68 kg CO2e/L)
+        _fuel_mult = {
+            "ramp_up": 1.60,
+            "haul": 1.00,
+            "return": 0.55,
+            "ramp_down": 0.45,
+            "dump": 0.38,
+            "load": 0.30,
+            "spot": 0.35,
+            "queue": 0.22,
+            "dump_queue": 0.22,
+            "parked": 0.0,
+        }
+        base_l_h = float(sim.cfg.get("energy", {}).get("truck_base_diesel_l_h", 75.0))
+        fuel_l_h = round(base_l_h * _fuel_mult.get(t.state, 0.30), 1)
+        co2_kg_h = round(fuel_l_h * 2.68, 1)
         pose = {
             "id": t.id,
             "state": t.state,
@@ -466,6 +482,8 @@ def resolve_fleet_poses(
             "loads": t.loads,
             "queue_time_s": round(float(t.queue_time_s), 1),
             "dump_queue_time_s": round(float(t.dump_queue_time_s), 1),
+            "fuel_l_h": fuel_l_h,
+            "co2_kg_h": co2_kg_h,
             "dest_id": dest_id,
             "dest_label": dest_label,
             "retiring": t.retire,

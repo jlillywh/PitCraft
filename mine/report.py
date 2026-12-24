@@ -208,3 +208,59 @@ def export_engineering_bundle_zip(world) -> bytes:
             zi.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(zi, content.encode("utf-8"))
     return buf.getvalue()
+
+
+def build_student_lab_worksheet_md(world) -> str:
+    """V89: Export a 1-page classroom lab worksheet summarizing 3-pillar KPIs, Mentor grade & reflection prompts."""
+    from .mentor import review_mine_blueprint
+
+    mentor = review_mine_blueprint(world)
+    with world.lock:
+        sim = world.sim
+        st = sim.stats()
+        mb = sim.mass_balance()
+        wb = sim.water_balance()
+        days = sim.now / 86400.0
+        dep = str(sim.block_model.deposit)
+        seed_code = str(sim.block_model.seed_code)
+
+    mass_ok = "PASS" if abs(float(mb["error_t"])) < 1e-3 else "CHECK"
+    water_ok = "PASS" if abs(float(wb["water_balance_error_m3"])) < 1e-2 else "CHECK"
+    sr = st.get("strip_ratio")
+    sr_txt = f"{float(sr):.2f} : 1" if sr is not None else "N/A"
+    npv = float(st.get("npv_usd", 0.0))
+    irr = st.get("irr_pct")
+    irr_txt = f"{float(irr):.1f}%" if irr is not None else "N/A"
+    fos_val = st.get("wall_fos")
+    fos_txt = f"{float(fos_val):.2f}" if fos_val is not None else "N/A"
+    co2_int = float(st.get("co2_kg_per_t") or 0.0)
+    tsf_fb = st.get("tsf_freeboard_m")
+    tsf_fb_txt = f"{float(tsf_fb):.2f} m" if tsf_fb is not None else "No TSF"
+
+    lines = [
+        "# PitCraft Mining Engineering Student Lab Worksheet",
+        "",
+        f"- **Deposit / Geology Seed:** `{dep}` (`{seed_code}`) · **Simulated Time:** {days:.2f} days",
+        f"- **AI Blueprint Mentor Grade:** **{mentor.get('grade', 'A')}** ({mentor.get('score', 100)}/100)",
+        f"- **Conservation Audits:** Mass Balance `{mb['error_t']:.4f} t` ({mass_ok}) · Water Balance `{wb['water_balance_error_m3']:.4f} m³` ({water_ok})",
+        "",
+        "## 3-Pillar Mine Performance Summary",
+        "",
+        "| Engineering Pillar | Key Metric | Measured Value |",
+        "| :--- | :--- | ---: |",
+        f"| **1. Material** | Total Rock Dug / Strip Ratio | {mb['dug_t']:,.0f} t · {sr_txt} |",
+        f"| **1. Material** | Ore Milled / Gold Poured | {mb['ore_processed_t']:,.0f} t · {float(st.get('gold_recovered_oz') or 0.0):,.1f} oz Au |",
+        f"| **1. Material** | Pit Wall Factor of Safety (FoS) | {fos_txt} |",
+        f"| **2. Water** | River Discharge / TSF Freeboard | {wb['river_discharge_m3']:,.1f} m³ · {tsf_fb_txt} |",
+        f"| **2. Water** | TSF Reclaim / Evaporation | {wb['reclaim_m3']:,.0f} m³ · {wb['evaporation_m3']:,.0f} m³ |",
+        f"| **3. Cost & Carbon** | Build CAPEX / Net Cashflow | ${st.get('capex_usd', 0.0):,.0f} · ${st.get('project_cashflow_usd', 0.0):,.0f} |",
+        f"| **3. Cost & Carbon** | Mine-Life NPV (@8%) / IRR | ${npv:,.0f} · {irr_txt} |",
+        f"| **3. Cost & Carbon** | Scope 1+2 Carbon Intensity | {co2_int:.2f} kg CO₂e/t |",
+        "",
+        "## Lab Reflection Prompts",
+        "1. **Strip Ratio & Cutoff Grade:** How did your chosen pit footprint and cutoff grade affect strip ratio and NPV?",
+        "2. **Zero-Discharge Water Balance:** Which inflows (groundwater, rainfall, runoff) dominated your water ledger, and how did pond/TSF sizing keep discharge at 0 m³?",
+        "3. **Fleet & Bottlenecks:** What bottleneck appeared first (excavator queue, dump bays, stockpile fill, or plant throughput), and what engineering change resolved it?",
+        "",
+    ]
+    return "\n".join(lines)

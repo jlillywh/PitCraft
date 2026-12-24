@@ -5003,6 +5003,9 @@ function describeComponent(hit) {
     rows.push(['Destination', String(it.dest_label || 'Active Dump')]);
     rows.push(['Loads Hauled', `${fmt(it.loads ?? 0)} loads`]);
     rows.push(['Queue Wait', `Pit ${qMin} min · Dump ${dqMin} min`]);
+    if (it.fuel_l_h != null) {
+      rows.push(['Fuel / CO₂e', `${Number(it.fuel_l_h).toFixed(1)} L/h · ${Number(it.co2_kg_h ?? 0).toFixed(0)} kg CO₂e/h`]);
+    }
   } else if (hit.type === 'excavator') {
     title = `Excavator EX${it.id}`;
     rows.push(['Status', stateLabel(it.state || 'idle')]);
@@ -5219,6 +5222,9 @@ function computeConnectedNetwork(hit) {
     rows.push(['Destination', String(it.dest_label || 'Active Dump')]);
     rows.push(['Loads Hauled', `${fmt(it.loads ?? 0)} loads`]);
     rows.push(['Queue Wait', `Pit ${qMin} min · Dump ${dqMin} min`]);
+    if (it.fuel_l_h != null) {
+      rows.push(['Fuel / CO₂e', `${Number(it.fuel_l_h).toFixed(1)} L/h · ${Number(it.co2_kg_h ?? 0).toFixed(0)} kg CO₂e/h`]);
+    }
   } else if (hit.type === 'excavator') {
     title = `Excavator EX${it.id}`;
     rows.push(['Status', stateLabel(it.state || 'idle')]);
@@ -5458,6 +5464,9 @@ function renderInspectorActions(hit, pinned) {
     rows.push(['Destination', String(it.dest_label || 'Active Dump')]);
     rows.push(['Loads Hauled', `${fmt(it.loads ?? 0)} loads`]);
     rows.push(['Queue Wait', `Pit ${qMin} min · Dump ${dqMin} min`]);
+    if (it.fuel_l_h != null) {
+      rows.push(['Fuel / CO₂e', `${Number(it.fuel_l_h).toFixed(1)} L/h · ${Number(it.co2_kg_h ?? 0).toFixed(0)} kg CO₂e/h`]);
+    }
   } else if (hit.type === 'excavator') {
     title = `Excavator EX${it.id}`;
     rows.push(['Status', stateLabel(it.state || 'idle')]);
@@ -6002,7 +6011,7 @@ function updateHud(state) {
       const extra = alerts.length > 2 ? `<div class="fb-more">+${alerts.length - 2} more active feedback loop${alerts.length - 2 > 1 ? 's' : ''}</div>` : '';
       fbStrip.innerHTML = html + extra;
     }
-    for (const pid of ['event-modal', 'mentor-panel', 'bp-schedule-panel', 'bp-compare-panel', 'campaign-panel', 'water-diagram-panel']) {
+    for (const pid of ['event-modal', 'mentor-panel', 'bp-schedule-panel', 'bp-compare-panel', 'scorecard-panel', 'campaign-panel', 'water-diagram-panel']) {
       positionPanelBelowFeedback($(pid));
     }
   }
@@ -7612,6 +7621,60 @@ $('btn-bp-cmp-close')?.addEventListener('click', () => {
   if ($('bp-compare-panel')) $('bp-compare-panel').hidden = true;
 });
 
+// Stage V83: 3-Commodity Scenario Comparison Scorecard Modal
+function renderScenarioScorecard(data) {
+  const panel = $('scorecard-panel');
+  const bodyEl = $('scorecard-body');
+  const sumEl = $('scorecard-summary');
+  if (!panel || !bodyEl) return;
+  const rows = Array.isArray(data?.scenarios) ? data.scenarios : [];
+  if (sumEl) sumEl.textContent = data?.message || 'Benchmarked starter scenarios.';
+  const fmtMoney = (v) => `${v < 0 ? '-' : ''}$${fmt(Math.round(Math.abs(v || 0)))}`;
+  bodyEl.innerHTML = `
+    <table class="bp-cmp-table">
+      <thead><tr><th>Scenario</th><th>Dug (t)</th><th>Milled (t)</th><th>CAPEX</th><th>Net CF</th><th>CO₂e (kg/t)</th><th>Action</th></tr></thead>
+      <tbody>
+        ${rows.map((r) => `
+          <tr>
+            <td>${escHtml(r.title)}</td>
+            <td>${fmt(r.dug_t)}</td>
+            <td>${fmt(r.ore_processed_t)}</td>
+            <td>${fmtMoney(r.capex_usd)}</td>
+            <td class="${r.net_cashflow_usd >= 0 ? 'delta-good' : 'delta-bad'}">${fmtMoney(r.net_cashflow_usd)}</td>
+            <td>${Number(r.co2_kg_per_t || 0).toFixed(2)}</td>
+            <td><button type="button" class="sm-btn sc-load-btn" data-sc="${escHtml(r.id)}">Load</button></td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+  bodyEl.querySelectorAll('.sc-load-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await callTool('load_starter_scenario', { scenario_id: btn.dataset.sc });
+      panel.hidden = true;
+    });
+  });
+  panel.hidden = false;
+  positionPanelBelowFeedback(panel);
+}
+
+async function openScenarioScorecard() {
+  const panel = $('scorecard-panel');
+  const bodyEl = $('scorecard-body');
+  if (panel && bodyEl) {
+    panel.hidden = false;
+    bodyEl.textContent = 'Running 24 h benchmark across Gold, Copper, and Iron scenarios…';
+    positionPanelBelowFeedback(panel);
+  }
+  const r = await callTool('compare_scenarios', { sim_hours: 24 });
+  if (r?.ok) renderScenarioScorecard(r);
+}
+$('menu-compare-scenarios')?.addEventListener('click', openScenarioScorecard);
+$('btn-scorecard-refresh')?.addEventListener('click', openScenarioScorecard);
+$('btn-scorecard-close')?.addEventListener('click', () => {
+  if ($('scorecard-panel')) $('scorecard-panel').hidden = true;
+});
+
 // Stage V62: Click-to-Focus Bottleneck Advisor Alerts
 function focusFeedbackAlert(alertObj) {
   if (!alertObj) return false;
@@ -8346,6 +8409,7 @@ window.addEventListener('keydown', (ev) => {
       ['mentor-panel', 'btn-mentor-close'],
       ['bp-schedule-panel', 'btn-bp-sched-close'],
       ['bp-compare-panel', 'btn-bp-cmp-close'],
+      ['scorecard-panel', 'btn-scorecard-close'],
       ['campaign-panel', 'btn-campaign-close'],
       ['save-panel', 'btn-save-close'],
       ['water-diagram-panel', 'btn-wb-close'],
