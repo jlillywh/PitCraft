@@ -4527,6 +4527,59 @@ function visualGoalForEntity(entity, isTruck) {
       return { goal, heading: Math.atan2(-uy, -ux) };
     }
 
+    // 00. Backend collision-prevention engine (mine/traffic.py): trust exact lane-offset,
+    // ramp-following, queued, zero-overlap coordinates directly (only lift onto elevated dump ramps).
+    if (t.traffic_resolved) {
+      if (t.material !== 'topsoil' && t.state === 'dump') {
+        const ramp = findNearestDumpRamp(t.x, t.y, 55.0);
+        if (ramp) {
+          const bayPattern = [0, -1, 1, -2, 2, -3, 3];
+          const step = Math.min(9.0, Math.max(7.2, ramp.maxLat));
+          const sameDump = [];
+          for (const [tid, trObj] of S.trucks) {
+            if (trObj.target && trObj.target.state === 'dump' &&
+                Math.hypot(trObj.target.x - t.x, trObj.target.y - t.y) < 35.0) {
+              sameDump.push(tid);
+            }
+          }
+          sameDump.sort((a, b) => a - b);
+          const rank = Math.max(0, sameDump.indexOf(t.id));
+          const bayLat = (bayPattern[rank % bayPattern.length] || 0) * step;
+          const bx = ramp.crestX - ramp.ux * 5.6 + ramp.lx * bayLat;
+          const by = ramp.crestY - ramp.uy * 5.6 + ramp.ly * bayLat;
+          goal.copy(toV(bx, by, ramp.topZ + 0.35));
+          clampAboveGround(goal, 0.22);
+          return { goal, heading: ramp.rampYaw + Math.PI };
+        }
+      }
+      if (t.material !== 'topsoil' && (t.state === 'haul' || t.state === 'return')) {
+        const ramp = findNearestDumpRamp(t.x, t.y, 22.0);
+        if (ramp) {
+          const dTip = Math.hypot(t.x - ramp.tipX, t.y - ramp.tipY);
+          if (dTip < 22.0) {
+            const frac = Math.max(0, Math.min(1, 1.0 - dTip / 22.0));
+            const laneShift = t.state === 'haul' ? -2.8 : 2.8;
+            const rx = ramp.startX + ramp.ux * (ramp.rampLen * frac) + ramp.lx * laneShift;
+            const ry = ramp.startY + ramp.uy * (ramp.rampLen * frac) + ramp.ly * laneShift;
+            let rz = ramp.roadZ + (ramp.topZ - ramp.roadZ) * frac;
+            if (Array.isArray(ramp.rampPts) && ramp.rampPts.length >= 2) {
+              const fIdx = frac * (ramp.rampPts.length - 1);
+              const i0 = Math.min(ramp.rampPts.length - 2, Math.floor(fIdx));
+              const tSeg = fIdx - i0;
+              rz = ramp.rampPts[i0].z + (ramp.rampPts[i0 + 1].z - ramp.rampPts[i0].z) * tSeg;
+            }
+            goal.copy(toV(rx, ry, rz + 0.35));
+            clampAboveGround(goal, 0.22);
+            return { goal, heading: t.state === 'haul' ? ramp.rampYaw : (ramp.rampYaw + Math.PI) };
+          }
+        }
+      }
+      const zPad = t.on_elevated_ramp ? 0.35 : 0.22;
+      goal.copy(toV(t.x, t.y, t.z + zPad));
+      clampAboveGround(goal, 0.22);
+      return { goal, heading: desiredHeading };
+    }
+
     // 0. In-pit wide wall-hugging spiral ramp (ramp_down, ramp_up, and in-pit queue — never cut through solid walls!)
     const pitRamp = getActivePitWallRamp();
     if (pitRamp && (t.state === 'ramp_down' || t.state === 'ramp_up' || (t.state === 'queue' && t.in_pit))) {
@@ -4714,7 +4767,7 @@ function moveToward(entity, f, isTruck = false) {
   // pushback bench relocations, haulage turns, or blast-hold returns while preserving elevated ramp decks).
   const onElevatedRamp = Boolean(
     isTruck && (
-      t.state === 'ramp_down' || t.state === 'ramp_up' || t.state === 'dump'
+      t.on_elevated_ramp || t.state === 'ramp_down' || t.state === 'ramp_up' || t.state === 'dump'
       || (t.state === 'queue' && t.in_pit)
       || ((t.state === 'haul' || t.state === 'return') && t.material !== 'topsoil'
           && findNearestDumpRamp(o.position.x, -o.position.z, 24.0))

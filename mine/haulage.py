@@ -29,6 +29,7 @@ from .plant import (
 )
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
+from .traffic import resolve_fleet_poses
 from .water import (
     CLIMATE_PROFILES,
     TailingsFacility,
@@ -4832,19 +4833,38 @@ class MineSim:
             "trucks": trucks_out,
         }
 
+    def truck_poses(
+        self,
+        excavator_poses: list[dict] | None = None,
+        layout_data: dict | None = None,
+    ) -> list[dict]:
+        """Return collision-free, lane-aligned, ramp-following poses for the full truck fleet."""
+        ex_poses = self.excavator_poses() if excavator_poses is None else excavator_poses
+        wall_ramp = None
+        if layout_data is not None:
+            for p in layout_data.get("pits", []):
+                if p.get("id") == self.active_pit_id and p.get("wall_ramp"):
+                    wall_ramp = p["wall_ramp"]
+                    break
+        elif self.pit is not None and self.active_pit_id is not None:
+            wall_ramp = self.build_pit_wall_ramp(self.pit, self.active_pit_id)
+        return resolve_fleet_poses(self, ex_poses, wall_ramp=wall_ramp)
+
     def snapshot(self) -> dict:
         idx, z = self.terrain.pop_dirty()
         blasted, unblasted = self.terrain.pop_blasted_dirty()
+        layout_data = self.layout()
+        ex_poses = self.excavator_poses()
         return {
             "time": round(self.env.now, 2),
-            "trucks": [self.truck_pose(t) for t in self.trucks],
-            "excavator": self.excavator_pose(),
-            "excavators": self.excavator_poses(),
+            "trucks": self.truck_poses(excavator_poses=ex_poses, layout_data=layout_data),
+            "excavator": ex_poses[0] if ex_poses else None,
+            "excavators": ex_poses,
             "topsoil_ops": self.topsoil_ops_snapshot(),
             "stats": self.stats(),
             "water_network": self.water_network_state(),
             "blueprint": self.blueprint.snapshot(),
-            "layout": self.layout(),
+            "layout": layout_data,
             "terrain_diff": {
                 "idx": idx,
                 "z": z,
