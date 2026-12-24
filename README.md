@@ -11,6 +11,26 @@ topsoil, water, and energy/carbon balances.
 - **New to PitCraft?** Read the student quick-start guide: [`HOW_TO_PLAY.md`](HOW_TO_PLAY.md)
 - **Engineering numbers & roadmap:** See [`ASSUMPTIONS.md`](ASSUMPTIONS.md), [`ROADMAP.md`](ROADMAP.md), and [`CHANGELOG.md`](CHANGELOG.md)
 
+![PitCraft active 3D Gold CIL mine with stepped pit, haul fleet, conveyor, processing plant, TSF decant pond, water pipes, and live 3-pillar dashboard](docs/media/hero-3d-mine.webp)
+
+## Quick Tour (Blueprint → Staged 3D Build → Live Operations)
+
+![PitCraft animated tour: 2D Blueprint planning, AI Mentor review, 3D staged construction crane, and orbiting live haulage operations](docs/media/pitcraft-tour.gif)
+
+[▶ Watch the full-resolution 1200×750 screen-capture video (`pitcraft-demo.mp4`, 1.0 MB)](docs/media/pitcraft-demo.mp4)
+
+### Screenshots
+
+| 2D Blueprint Mode & AI Mentor | 3D Subsurface Orebody & Drillholes |
+| :---: | :---: |
+| ![2D Blueprint Mode with AI Blueprint Mentor review and one-tap fixes](docs/media/blueprint-mentor.webp) | ![3D Subsurface Orebody interpolated from exploration drillholes under translucent terrain](docs/media/subsurface-3d.webp) |
+| Plan facilities, roads, conveyors & pipes at `$0` upfront CAPEX and get instant engineering grades + one-tap fixes. | Drill exploration grids to uncover the hidden deposit (`Inferred → Indicated → Measured`) and slice grade shells in 3D. |
+
+| Site Water Balance & Seasonal Hydrology | Real Rolling Valley DEM Terrain |
+| :---: | :---: |
+| ![GoldSim-style Site Water Balance Flow Diagram with 0.0 m3 closure error](docs/media/water-balance.webp) | ![Open-pit mining on rolling Valley DEM topography with graded haul roads](docs/media/valley-dem.webp) |
+| Closed `0.0 m³` site water ledger linking pit dewatering, contact ponds, TSF decant reclaim, and 100-yr design storms. | Load real elevation grids (`sample_valley.asc`, Esri ASCII, GeoTIFF) for hillside pits and grade-limited haulage. |
+
 ## Run
 ```bash
 # Linux / macOS
