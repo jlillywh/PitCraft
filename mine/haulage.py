@@ -3010,6 +3010,14 @@ class MineSim:
         return rx, ry, self.terrain.height_at(rx, ry)
 
     def _excavator_xyz(self, pit: Pit, route: Route, slot_idx: int = 0) -> tuple[float, float, float]:
+        cache = getattr(self, "_ex_xyz_cache", None)
+        if cache is None:
+            cache = {}
+            self._ex_xyz_cache = cache
+        ckey = (id(pit), pit.bench, pit.ptr, pit.complete, route.start, slot_idx)
+        hit = cache.get(ckey)
+        if hit is not None:
+            return hit
         cell = pit.current_cell()
         lx, ly = route.start
         if cell is None:
@@ -3017,7 +3025,11 @@ class MineSim:
         else:
             bx, by = self.terrain.cell_center(cell)
         if slot_idx <= 0:
-            return bx, by, pit.floor_elevation()
+            res = (bx, by, pit.floor_elevation())
+            if len(cache) > 64:
+                cache.clear()
+            cache[ckey] = res
+            return res
 
         # Place additional excavators (EX2, EX3...) on real remaining cells of the active bench
         # ~18-26 m away from EX1 so they never stack on EX1 or overhang a deeper Phase 1 hole.
@@ -3026,17 +3038,36 @@ class MineSim:
             b_done = pit.bench_dug_done[pit.bench]
             if b_ord.size > 1:
                 stride = max(1, b_ord.size // 180)
-                sub_ord = b_ord[::stride]
-                sub_done = b_done[::stride]
-                sample = sub_ord[~sub_done]
-                if sample.size == 0:
-                    sample = b_ord[~b_done][:180]
-                if sample.size > 0:
+                bcache = getattr(self, "_bench_stride_cache", None)
+                if bcache is None:
+                    bcache = {}
+                    self._bench_stride_cache = bcache
+                bkey = (id(pit), pit.bench, b_ord.size)
+                bentry = bcache.get(bkey)
+                if bentry is None:
+                    sub_ord = b_ord[::stride]
                     nx = self.terrain.nx
                     cs = self.terrain.cell
-                    sj, si = np.divmod(sample, nx)
-                    sx = (si + 0.5) * cs
-                    sy = (sj + 0.5) * cs
+                    sj, si = np.divmod(sub_ord, nx)
+                    bentry = ((si + 0.5) * cs, (sj + 0.5) * cs, stride)
+                    if len(bcache) > 16:
+                        bcache.clear()
+                    bcache[bkey] = bentry
+                all_sx, all_sy, stride = bentry
+                alive = ~b_done[::stride]
+                if np.any(alive):
+                    sx = all_sx[alive]
+                    sy = all_sy[alive]
+                else:
+                    sample = b_ord[~b_done][:180]
+                    if sample.size > 0:
+                        sj, si = np.divmod(sample, self.terrain.nx)
+                        sx = (si + 0.5) * self.terrain.cell
+                        sy = (sj + 0.5) * self.terrain.cell
+                    else:
+                        sx = np.empty(0, dtype=np.float64)
+                        sy = sx
+                if sx.size > 0:
                     dists = np.hypot(sx - bx, sy - by)
                     target_d = 22.0 * ((slot_idx + 1) // 2)
                     dx, dy = lx - bx, ly - by
@@ -3049,7 +3080,11 @@ class MineSim:
                         score = np.abs(dists - target_d) - np.where(side_proj >= 0.0, 3.0, 0.0)
                         score = np.where(valid, score, 1e9)
                         best_i = int(np.argmin(score))
-                        return float(sx[best_i]), float(sy[best_i]), pit.floor_elevation()
+                        res = (float(sx[best_i]), float(sy[best_i]), pit.floor_elevation())
+                        if len(cache) > 64:
+                            cache.clear()
+                        cache[ckey] = res
+                        return res
 
         # Fallback: space laterally along the bench (~20 m bay spacing) inside the pit
         dx, dy = lx - bx, ly - by
@@ -3061,7 +3096,11 @@ class MineSim:
         margin = 4.0
         x = min(max(bx + sign * rank * 20.0 * ux, px0 + margin), px0 + pw - margin)
         y = min(max(by + sign * rank * 20.0 * uy, py0 + margin), py0 + pl - margin)
-        return x, y, pit.floor_elevation()
+        res = (x, y, pit.floor_elevation())
+        if len(cache) > 64:
+            cache.clear()
+        cache[ckey] = res
+        return res
 
     def ramp_leg_length(
         self,
@@ -3521,8 +3560,20 @@ class MineSim:
     def pit_geotech(self, pit: Pit | None) -> dict | None:
         if pit is None:
             return None
+        w_share = self._pit_water_share_m3(pit)
+        g_cache = getattr(self, "_geotech_cache", None)
+        if g_cache is None:
+            g_cache = {}
+            self._geotech_cache = g_cache
+        gkey = (
+            id(pit), pit.depth, pit.bench_height, pit.batter_angle_deg, pit.berm_width_m,
+            pit.rect, self.dewatering_on, round(w_share, 2),
+        )
+        hit = g_cache.get(gkey)
+        if hit is not None:
+            return hit
         pd = self.cfg.get("pit_design", {})
-        return evaluate_pit_stability(
+        res = evaluate_pit_stability(
             depth_m=pit.depth,
             bench_height_m=pit.bench_height,
             batter_angle_deg=pit.batter_angle_deg,
@@ -3532,11 +3583,15 @@ class MineSim:
             oxide_depth_m=self.block_model.oxide_depth_m,
             transition_depth_m=self.block_model.transition_depth_m,
             dewatering_on=self.dewatering_on,
-            pit_water_m3=self._pit_water_share_m3(pit),
+            pit_water_m3=w_share,
             pit_area_m2=float(pit.rect[2] * pit.rect[3]),
             min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
             critical_fos=float(pd.get("critical_fos", 1.10)),
         )
+        if len(g_cache) > 32:
+            g_cache.clear()
+        g_cache[gkey] = res
+        return res
 
     def _pit_wall_stability_hold(self, pit: Pit | None) -> dict | None:
         """Return geotechnical dict if an engineered benched pit's wall FoS drops below critical_fos."""

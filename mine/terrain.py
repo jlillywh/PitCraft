@@ -1221,6 +1221,9 @@ class Pit:
         """Remove up to volume_m3 of bank material; return (bank_m3, metals, domains, paf_t)."""
         area = self.terrain.cell_area
         flat = self.terrain.flat
+        dirty_mask = self.terrain._dirty_mask
+        t_nx = self.terrain.nx
+        t_cell = self.terrain.cell
         want = float(volume_m3)
         got = 0.0
         metals = {"Au_g": 0.0, "Cu_t": 0.0, "Fe_t": 0.0}
@@ -1233,7 +1236,9 @@ class Pit:
             nonlocal paf_t
             if block_model is None or slice_vol <= 0.0:
                 return
-            cx, cy = self.terrain.cell_center(idx)
+            j_c, i_c = divmod(idx, t_nx)
+            cx = (i_c + 0.5) * t_cell
+            cy = (j_c + 0.5) * t_cell
             mass_t = slice_vol * density
             if _fast_geo is not None:
                 au, cu, fe, dom, is_paf = _fast_geo(cx, cy, z_mid)
@@ -1283,7 +1288,7 @@ class Pit:
                     self.ptr = k
 
             idx = int(b_order[k])
-            floor = b_surface[k] - self.bench_floor_offset(b)
+            floor = float(b_surface[k]) - self.bench_floor_offset(b)
             z_before = float(flat[idx])
             avail = (z_before - floor) * area
             blasted_avail = float(b_blasted[k])
@@ -1291,9 +1296,12 @@ class Pit:
             take = min(limit, want - got)
             if take > 0:
                 z_after = z_before - take / area
-                self.terrain.set_flat(idx, z_after)
+                flat[idx] = z_after
+                dirty_mask[idx] = True
+                self.terrain._has_dirty = True
                 got += take
-                _accum_geology(idx, take, 0.5 * (z_before + z_after))
+                if block_model is not None:
+                    _accum_geology(idx, take, 0.5 * (z_before + z_after))
                 if blasted_avail > EPS:
                     used_b = min(blasted_avail, take)
                     b_blasted[k] = max(0.0, blasted_avail - used_b)
@@ -1302,8 +1310,11 @@ class Pit:
                     z_cur = float(flat[idx])
                     snap_vol = (z_cur - floor) * area
                     got += snap_vol
-                    self.terrain.set_flat(idx, floor)
-                    _accum_geology(idx, snap_vol, 0.5 * (z_cur + floor))
+                    flat[idx] = floor
+                    dirty_mask[idx] = True
+                    self.terrain._has_dirty = True
+                    if block_model is not None:
+                        _accum_geology(idx, snap_vol, 0.5 * (z_cur + floor))
                 if blasted_avail > EPS:
                     b_blasted[k] = 0.0
                     self._mark_cell_unblasted(idx)
@@ -1536,10 +1547,17 @@ class Dump:
     @property
     def design_capacity_m3(self) -> float:
         """Geometric design loose-volume capacity (m3) bounded by max_lifts & angle of repose."""
+        ckey = (self.max_lifts, self.cells.size, self.repose_deg, self.lift_height, self.lift_berm_m)
+        if getattr(self, "_design_cap_key", None) == ckey:
+            return self._design_cap_val
         if self.repose_deg >= 89.5:
-            return float(self.cells.size * self.terrain.cell_area * self.lift_height * self.max_lifts)
-        h_cap = np.minimum(self.max_lifts * self.lift_height, self._design_max_height)
-        return float(np.sum(np.maximum(0.0, h_cap)) * self.terrain.cell_area)
+            val = float(self.cells.size * self.terrain.cell_area * self.lift_height * self.max_lifts)
+        else:
+            h_cap = np.minimum(self.max_lifts * self.lift_height, self._design_max_height)
+            val = float(np.sum(np.maximum(0.0, h_cap)) * self.terrain.cell_area)
+        self._design_cap_key = ckey
+        self._design_cap_val = val
+        return val
 
     @property
     def fill_pct(self) -> float:

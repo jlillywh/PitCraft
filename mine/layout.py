@@ -353,12 +353,32 @@ class MineLayout:
         """Shortest road route from pit to dump (tries primary access points, then any rim-touching road)."""
         lp = self.loading_points.get(pit_id)
         tp = self.tip_points.get(dump_id)
+        pit = self.pits.get(pit_id)
+        dump = self.dumps.get(dump_id)
+        rcache = getattr(self, "_route_between_cache", None)
+        if rcache is None:
+            rcache = {}
+            self._route_between_cache = rcache
+        rkey = (
+            getattr(self.roads, "_version", 0),
+            id(self.roads),
+            pit_id,
+            dump_id,
+            max_dist,
+            lp,
+            tp,
+            pit.rect if pit is not None else None,
+            dump.rect if dump is not None else None,
+        )
+        if rkey in rcache:
+            return rcache[rkey]
         if lp is not None and tp is not None:
             r = self.roads.shortest_path(lp, tp, max_dist=max_dist)
             if r is not None:
+                if len(rcache) > 64:
+                    rcache.clear()
+                rcache[rkey] = r
                 return r
-        pit = self.pits.get(pit_id)
-        dump = self.dumps.get(dump_id)
         if pit is None or dump is None:
             return None
         limit = self.access_m if max_dist is None else float(max_dist)
@@ -370,6 +390,9 @@ class MineLayout:
                 cand = self.roads.shortest_path(pn, dn)
                 if cand is not None and (best is None or cand.length < best.length):
                     best = cand
+        if len(rcache) > 64:
+            rcache.clear()
+        rcache[rkey] = best
         return best
 
     def conveyor_telemetry(self, cid: int, sim_time_s: float = 0.0) -> dict:

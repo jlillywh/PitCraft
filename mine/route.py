@@ -15,6 +15,7 @@ class Route:
         seg = np.diff(pts, axis=0)
         self.seg_len = np.hypot(seg[:, 0], seg[:, 1])
         self.cum = np.concatenate([[0.0], np.cumsum(self.seg_len)])
+        self._sample_cache: dict[tuple, tuple[np.ndarray, float, int]] = {}
 
     @property
     def length(self) -> float:
@@ -70,20 +71,43 @@ class Route:
         step = max(2.0, float(sample_step_m))
         n_steps = max(1, int(math.ceil(total_len / step)))
         ds = total_len / n_steps
-        # Vectorized elevation sampling along route (or reversed for return leg)
-        s_vals = np.linspace(total_len, 0.0, n_steps + 1) if reverse else np.linspace(0.0, total_len, n_steps + 1)
-        k = np.clip(np.searchsorted(self.cum, s_vals, side="right") - 1, 0, len(self.seg_len) - 1)
-        L = self.seg_len[k]
-        safe_L = np.where(L == 0.0, 1.0, L)
-        f = np.where(L == 0.0, 0.0, (s_vals - self.cum[k]) / safe_L)
-        xy = self.points[k] + f[:, None] * (self.points[k + 1] - self.points[k])
-
         if hasattr(terrain, "heights") and hasattr(terrain, "cell"):
-            ii = np.clip(np.floor(xy[:, 0] / terrain.cell).astype(np.int64), 0, terrain.nx - 1)
-            jj = np.clip(np.floor(xy[:, 1] / terrain.cell).astype(np.int64), 0, terrain.ny - 1)
-            zs = terrain.heights[jj, ii]
+            ckey = (step, terrain.nx, terrain.ny, terrain.cell)
+            cached = self._sample_cache.get(ckey)
+            if cached is None:
+                s_vals = np.linspace(0.0, total_len, n_steps + 1)
+                k = np.clip(np.searchsorted(self.cum, s_vals, side="right") - 1, 0, len(self.seg_len) - 1)
+                L = self.seg_len[k]
+                safe_L = np.where(L == 0.0, 1.0, L)
+                f = np.where(L == 0.0, 0.0, (s_vals - self.cum[k]) / safe_L)
+                xy = self.points[k] + f[:, None] * (self.points[k + 1] - self.points[k])
+                ii = np.clip(np.floor(xy[:, 0] / terrain.cell).astype(np.int64), 0, terrain.nx - 1)
+                jj = np.clip(np.floor(xy[:, 1] / terrain.cell).astype(np.int64), 0, terrain.ny - 1)
+                flat_idx = jj * terrain.nx + ii
+                self._sample_cache[ckey] = (flat_idx, ds, n_steps)
+            else:
+                flat_idx, ds, n_steps = cached
+            zs = terrain.flat[flat_idx]
+            if reverse:
+                zs = zs[::-1]
         else:
+            s_vals = np.linspace(total_len, 0.0, n_steps + 1) if reverse else np.linspace(0.0, total_len, n_steps + 1)
+            k = np.clip(np.searchsorted(self.cum, s_vals, side="right") - 1, 0, len(self.seg_len) - 1)
+            L = self.seg_len[k]
+            safe_L = np.where(L == 0.0, 1.0, L)
+            f = np.where(L == 0.0, 0.0, (s_vals - self.cum[k]) / safe_L)
+            xy = self.points[k] + f[:, None] * (self.points[k + 1] - self.points[k])
             zs = np.array([float(terrain.height_at(float(px), float(py))) for px, py in xy], dtype=np.float64)
+
+        if float(zs.min()) == float(zs.max()):
+            return {
+                "travel_time_s": float(flat_time_s),
+                "flat_time_s": float(flat_time_s),
+                "grade_penalty_pct": 0.0,
+                "max_grade_pct": 0.0,
+                "avg_grade_pct": 0.0,
+                "elev_gain_m": 0.0,
+            }
 
         dz = np.diff(zs)
         ku = max(0.0, float(k_up))
