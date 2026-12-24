@@ -6,6 +6,16 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
+import {
+  decodeFloat32,
+  decodeUint8,
+  angleLerp,
+  fmt,
+  clock,
+  stateLabel,
+  ptToSegmentDist,
+  ptToPolylineDist,
+} from './geometry_utils.js';
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 100;
@@ -328,20 +338,6 @@ const ORE_PILE = [0.78, 0.65, 0.28];
 const PAF_PILE = [0.46, 0.36, 0.52];
 const TOPSOIL_PILE = [0.30, 0.23, 0.15];
 const TAILINGS = [0.73, 0.71, 0.65];
-
-function decodeFloat32(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Float32Array(bytes.buffer);
-}
-
-function decodeUint8(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
 
 function isInRects(k, rects) {
   if (!rects.length) return false;
@@ -1763,20 +1759,30 @@ function buildLayout(layout) {
       g.add(barge);
       S.tsfPonds.push({ mesh: barge, baseY: pondZ + 0.55 - S.zRef });
     }
-    // Perimeter tailings slurry spigot nozzle + grounded discharge stream on East embankment inner slope
-    const spigX = tx + tw - 2.0, spigY = ty + tl * 0.5;
+    // V86: 4-station rotating perimeter tailings slurry spigot manifold along East crest
+    const spigFracs = [0.22, 0.41, 0.59, 0.78];
+    const activeSpig = Number(tsf.active_spigot_index ?? 0) % spigFracs.length;
+    const spigX = tx + tw - 2.0;
     const spigZ = baseZ + h - 0.8;
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 5.0, 10), stackMat);
-    nozzle.rotation.z = Math.PI / 2;
-    nozzle.position.copy(toV(spigX, spigY, spigZ));
-    g.add(nozzle);
     const streamH = Math.max(2.0, spigZ - beachZ);
-    const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 2.2, streamH, 10, 1, true), slurryFoamMat.clone());
-    fan.rotation.z = -0.28;
-    fan.position.copy(toV(spigX - 3.0, spigY, beachZ + streamH * 0.5));
-    fan.visible = false;
-    g.add(fan);
-    S.tsfSpigots.push({ mesh: fan, phase: 0 });
+    for (let si = 0; si < spigFracs.length; si++) {
+      const sy = ty + tl * spigFracs[si];
+      const nozzle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.38, 0.44, 4.6, 8),
+        si === activeSpig ? agitatorMat : stackMat
+      );
+      nozzle.rotation.z = Math.PI / 2;
+      nozzle.position.copy(toV(spigX, sy, spigZ));
+      g.add(nozzle);
+      if (si === activeSpig) {
+        const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 2.2, streamH, 10, 1, true), slurryFoamMat.clone());
+        fan.rotation.z = -0.28;
+        fan.position.copy(toV(spigX - 3.0, sy, beachZ + streamH * 0.5));
+        fan.visible = false;
+        g.add(fan);
+        S.tsfSpigots.push({ mesh: fan, phase: si * 1.1 });
+      }
+    }
     const tsfLabel = label(
       `TSF ${tsf.id} (${fmt(tsf.solids_t)} t · pond ${fmt(tsf.pond_volume_m3)} m³ · FB ${Number(tsf.freeboard_m).toFixed(1)} m)`,
       'label label-facility'
@@ -3060,7 +3066,7 @@ function layoutStructuralKey(layout, bpStat) {
       pl.id, pl.rect, pl.route, pl.state, pl.throughput_tpd,
     ]),
     tsfs: (layout.tsfs || []).map((t) => [
-      t.id, t.rect, t.dam_height_m, t.min_freeboard_m, t.raises_count,
+      t.id, t.rect, t.dam_height_m, t.min_freeboard_m, t.raises_count, t.active_spigot_index,
       q(t.beach_height_m, 0.25), q(t.pond_depth_m, 0.20), q(t.freeboard_m, 0.25),
     ]),
     water_ponds: (layout.water_ponds || []).map((w) => [
@@ -4436,11 +4442,6 @@ function setTargets(state) {
   updateTopsoilCrewTargets(state.topsoil_ops);
 }
 
-function angleLerp(a, b, f) {
-  const d = Math.atan2(Math.sin(b - a), Math.cos(b - a));
-  return a + d * f;
-}
-
 function findNearestDumpRamp(x, y, maxDist = 45.0) {
   let best = null;
   let bestD = maxDist;
@@ -4788,17 +4789,6 @@ function moveToward(entity, f, isTruck = false) {
 }
 
 // ---------------------------------------------------------------- HUD
-const fmt = (v, d = 0) => Number(v).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
-
-function clock(t) {
-  const day = Math.floor(t / 86400) + 1;
-  const s = Math.floor(t % 86400);
-  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-  const ss = String(s % 60).padStart(2, '0');
-  return `Day ${day} ${hh}:${mm}:${ss}`;
-}
-
 let autoBlastPending = false;
 let dewaterPending = false;
 let ardTreatPending = false;
@@ -4851,8 +4841,9 @@ function updatePitLakeVisual(s) {
   const depth = Number(s?.pit_water_depth_m ?? 0);
   const elev = s?.pit_water_elevation_m;
   const pit = pits[0];
+  const dewaterOn = s?.dewatering_on !== false;
   const key = pit && depth > 0.05 && elev != null
-    ? `${pit.id}:${pit.rect.join(',')}:${Number(elev).toFixed(2)}:${depth.toFixed(2)}`
+    ? `${pit.id}:${pit.rect.join(',')}:${Number(elev).toFixed(2)}:${depth.toFixed(2)}:${dewaterOn ? 1 : 0}`
     : 'none';
   if (key === lastPitLakeKey) return;
   lastPitLakeKey = key;
@@ -4871,28 +4862,44 @@ function updatePitLakeVisual(s) {
   lake.rotation.x = -Math.PI / 2;
   lake.position.copy(toV(x + w / 2, y + l / 2, Number(elev)));
   g.add(lake);
+
+  // V87: Floating Pit Dewatering Sump Pump Pontoon & Blue Rising Main Hose toward rim portal
+  if (dewaterOn) {
+    const px = x + w * 0.5, py = y + l * 0.5, pz = Number(elev);
+    const pontoon = new THREE.Mesh(
+      new THREE.BoxGeometry(4.6, 1.1, 3.2),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.35 })
+    );
+    pontoon.position.copy(toV(px, py, pz + 0.55));
+    g.add(pontoon);
+    const pumpHouse = new THREE.Mesh(
+      new THREE.BoxGeometry(2.4, 1.4, 1.8),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.5 })
+    );
+    pumpHouse.position.copy(toV(px, py, pz + 1.55));
+    g.add(pumpHouse);
+    const rimPt = Array.isArray(pit.loading_point) ? pit.loading_point : [x + w, y + l * 0.5];
+    const rimZ = S.heights ? heightAt(rimPt[0], rimPt[1]) + 0.4 : pz + 10.0;
+    const pStart = toV(px, py, pz + 1.4);
+    const pEnd = toV(rimPt[0], rimPt[1], rimZ);
+    const pipeVec = pEnd.clone().sub(pStart);
+    const pipeLen = pipeVec.length();
+    if (pipeLen > 1.0) {
+      const pipeMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, pipeLen, 8),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.4 })
+      );
+      pipeMesh.position.copy(pStart.clone().add(pEnd).multiplyScalar(0.5));
+      pipeMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), pipeVec.normalize());
+      g.add(pipeMesh);
+    }
+  }
+
   const tag = label(`Pit Lake (${depth.toFixed(1)} m · ${fmt(s.pit_water_m3 ?? 0)} m³)`, 'label label-facility');
   tag.position.copy(toV(x + w / 2, y + l / 2, Number(elev) + 2.5));
   g.add(tag);
   scene.add(g);
   S.pitLakeGroup = g;
-}
-
-function ptToSegmentDist(px, py, ax, ay, bx, by) {
-  const dx = bx - ax, dy = by - ay;
-  const len2 = dx * dx + dy * dy;
-  if (len2 < 1e-9) return Math.hypot(px - ax, py - ay);
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-}
-
-function ptToPolylineDist(px, py, pts) {
-  let best = Infinity;
-  for (let i = 0; i < (pts || []).length - 1; i++) {
-    const d = ptToSegmentDist(px, py, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
-    if (d < best) best = d;
-  }
-  return best;
 }
 
 function hitTestComponent(x, y) {
@@ -5829,10 +5836,6 @@ $('btn-insp-close')?.addEventListener('click', () => {
   S.pinnedInspect = null;
   renderInspector(null, false);
 });
-
-function stateLabel(st) {
-  return String(st || '').replace(/_/g, ' ');
-}
 
 let lastCfChartKey = '';
 function renderCashflowChart(history, budget, cashBal, fmtUsdM) {

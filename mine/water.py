@@ -402,6 +402,11 @@ class TailingsFacility:
         self.beach_volume_m3 += vol
         return vol
 
+    @property
+    def active_spigot_index(self) -> int:
+        """V86: Rotating perimeter slurry discharge spigot station (0..3) cycling every 5,000 t solids."""
+        return int(self.solids_t // 5000.0) % 4
+
     def to_dict(self, tsf_id: int) -> dict:
         return {
             "id": tsf_id,
@@ -411,6 +416,7 @@ class TailingsFacility:
             "base_elevation_m": round(self.base_elevation_m, 2),
             "crest_elevation_m": round(self.crest_elevation_m, 2),
             "solids_t": round(self.solids_t, 1),
+            "active_spigot_index": self.active_spigot_index,
             "beach_volume_m3": round(self.beach_volume_m3, 1),
             "beach_elevation_m": round(self.beach_elevation_m, 2),
             "pond_volume_m3": round(self.pond_volume_m3, 1),
