@@ -4189,12 +4189,12 @@ class MineSim:
         base_width = float(ramp_cfg.get("width_m", 12.0))
         width_m = min(base_width, max(6.0, min(pw, pl) * 0.26))
         half_w = width_m * 0.5
-        max_inset = max(half_w + 0.5, min(pw, pl) * 0.34)
+        max_inset = max(half_w + 0.5, min(pw, pl) * 0.40)
         setback_per_m = (pit.setback / pit.bench_height) if pit.bench_height > EPS else 0.0
 
         def _inset_at(z_drop: float) -> float:
-            # Hug the stepped pit wall inward as depth increases while leaving an open bench floor
-            return min(max_inset, half_w + z_drop * setback_per_m * 0.48)
+            # Hug the real stepped pit wall bench setbacks inward as the spiral descends
+            return min(max_inset, half_w + z_drop * setback_per_m * 0.85)
 
         # Determine which pit wall (0=East, 1=South, 2=West, 3=North) the rim portal enters
         side_dists = [

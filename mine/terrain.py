@@ -1356,6 +1356,30 @@ class Pit:
             density=float(density),
         )
 
+    def bench_progress(self) -> list[dict]:
+        """Per-bench excavation progress metadata for 3D stepped-wall rendering & tests."""
+        out: list[dict] = []
+        batter_run = (
+            0.0
+            if abs(self.batter_angle_deg - 90.0) <= EPS
+            else self.bench_height / math.tan(math.radians(self.batter_angle_deg))
+        )
+        for k, b_order in enumerate(self.bench_orders):
+            total = int(b_order.size)
+            rem = int(self.bench_remaining_cells[k]) if k < len(self.bench_remaining_cells) else 0
+            dug = max(0, total - rem)
+            frac = float(dug / total) if total > 0 else 1.0
+            out.append({
+                "bench": k + 1,
+                "depth_m": round(float(self.bench_floor_offset(k)), 2),
+                "inset_m": round(float(k * self.setback), 2),
+                "batter_run_m": round(float(batter_run), 2),
+                "berm_width_m": round(float(self.berm_width_m), 2),
+                "dug_frac": round(frac, 4),
+                "complete": rem == 0,
+            })
+        return out
+
     def _advance(self) -> None:
         if self.bench_remaining_cells[self.bench] <= 0:
             self.bench += 1
@@ -1374,7 +1398,7 @@ class Dump:
     def __init__(self, terrain: Terrain, x: float, y: float, width: float, length: float,
                  lift_height: float, tip_xy: tuple[float, float], kind: str = "waste",
                  waste_class: str | None = None, repose_deg: float = 90.0,
-                 max_lifts: int = 3):
+                 max_lifts: int = 3, lift_berm_m: float | None = None):
         if kind not in ("waste", "ore", "topsoil"):
             raise ValueError(f"Unknown dump kind {kind!r}; expected 'waste', 'ore', or 'topsoil'")
         if waste_class is None:
@@ -1390,6 +1414,12 @@ class Dump:
         self.max_lifts = max(1, int(max_lifts))
         self.kind = kind
         self.waste_class = wc
+        if lift_berm_m is None:
+            # Engineered waste dumps step inward with a 3.5 m catch bench between lifts;
+            # ore surge stockpiles remain continuous 37-deg repose cones; topsoil uses flat rows.
+            self.lift_berm_m = 3.5 if (kind == "waste" and self.repose_deg < 89.5) else 0.0
+        else:
+            self.lift_berm_m = max(0.0, float(lift_berm_m))
         cells = terrain.cells_in_rect(x, y, width, length)
         if cells.size == 0:
             raise ValueError("dump footprint is outside the terrain")
@@ -1450,7 +1480,8 @@ class Dump:
         return self.cells[np.lexsort((col, row))].copy()
 
     def _compute_max_heights(self, order: np.ndarray) -> np.ndarray:
-        """Per-cell maximum stable fill height above original ground for 37° angle-of-repose slopes."""
+        """Per-cell maximum stable fill height above original ground for 37° angle-of-repose slopes,
+        with horizontal inter-lift catch berms on engineered waste dumps so each lift forms a distinct bench."""
         if self.repose_deg >= 89.5:
             return np.full(order.size, np.inf, dtype=np.float64)
         tan_r = math.tan(math.radians(max(15.0, min(85.0, self.repose_deg))))
@@ -1463,6 +1494,13 @@ class Dump:
             np.minimum(cx - x0, (x0 + w) - cx),
             np.minimum(cy - y0, (y0 + l) - cy),
         )
+        if self.lift_berm_m > EPS and self.lift_height > EPS:
+            run_per_lift = self.lift_height / tan_r
+            cycle = run_per_lift + self.lift_berm_m
+            n_done = np.floor(d_edge / cycle)
+            rem = d_edge - n_done * cycle
+            h_in_lift = np.minimum(self.lift_height, rem * tan_r)
+            return np.maximum(0.4, n_done * self.lift_height + h_in_lift)
         # Ensure perimeter cells hold a gentle toe slope (>= 0.4 m) and rise cleanly at tan(repose_deg)
         return np.maximum(0.4, d_edge * tan_r)
 

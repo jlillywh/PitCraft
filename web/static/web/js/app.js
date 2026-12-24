@@ -352,6 +352,22 @@ function isInRects(k, rects) {
   return false;
 }
 
+function terrainSlopeAt(k) {
+  const h = S.heights;
+  const nx = S.nx;
+  const ny = S.ny;
+  if (!h || nx < 2 || ny < 2) return 0;
+  const i = k % nx;
+  const j = (k - i) / nx;
+  const hL = i > 0 ? h[k - 1] : h[k];
+  const hR = i < nx - 1 ? h[k + 1] : h[k];
+  const hD = j > 0 ? h[k - nx] : h[k];
+  const hU = j < ny - 1 ? h[k + nx] : h[k];
+  const dxSpan = (i > 0 && i < nx - 1) ? (2.0 * S.cell) : S.cell;
+  const dySpan = (j > 0 && j < ny - 1) ? (2.0 * S.cell) : S.cell;
+  return Math.hypot((hR - hL) / dxSpan, (hU - hD) / dySpan);
+}
+
 function colourVertex(k, colours) {
   const isBlasted = Boolean(S.blasted && S.blasted[k]);
   let c;
@@ -363,19 +379,56 @@ function colourVertex(k, colours) {
       if (dz > -0.75) {
         c = SUBSOIL;
       } else {
-        const f = Math.min((-dz - 0.75) / 29, 1);
-        c = [0, 1, 2].map((n) => ROCK_TOP[n] + (ROCK_DEEP[n] - ROCK_TOP[n]) * f);
+        const depth = -dz;
+        const slope = terrainSlopeAt(k);
+        const f = Math.min((depth - 0.75) / 29, 1);
+        const benchIdx = Math.floor((depth + 0.25) / 5.0);
+        const strataTone = (benchIdx % 2 === 0) ? 1.0 : 0.90;
+        if (slope >= 0.55) {
+          // Steep cut bench batter face: darker exposed stratified rock wall
+          const wallFade = Math.min(1.0, (slope - 0.55) / 1.4);
+          const shade = (0.76 - 0.14 * wallFade) * strataTone;
+          c = [
+            (ROCK_TOP[0] + (ROCK_DEEP[0] - ROCK_TOP[0]) * f) * shade * 1.03,
+            (ROCK_TOP[1] + (ROCK_DEEP[1] - ROCK_TOP[1]) * f) * shade * 0.96,
+            (ROCK_TOP[2] + (ROCK_DEEP[2] - ROCK_TOP[2]) * f) * shade * 0.90,
+          ];
+        } else {
+          // Flat catch berm / working bench floor: lighter compacted dusty terrace
+          const liftLight = 1.12 * (0.96 + 0.04 * (benchIdx % 2));
+          c = [
+            (ROCK_TOP[0] + (ROCK_DEEP[0] - ROCK_TOP[0]) * f) * liftLight,
+            (ROCK_TOP[1] + (ROCK_DEEP[1] - ROCK_TOP[1]) * f) * liftLight,
+            (ROCK_TOP[2] + (ROCK_DEEP[2] - ROCK_TOP[2]) * f) * liftLight * 0.98,
+          ];
+        }
       }
     } else if (dz > 0.05) {
-      const f = Math.min(dz / 20, 1) * 0.12;
-      const base = isInRects(k, S.orePadRects)
+      const slope = terrainSlopeAt(k);
+      const isTsf = isInRects(k, S.tsfRects);
+      const isOre = isInRects(k, S.orePadRects);
+      const isPaf = isInRects(k, S.pafPadRects);
+      const isTopsoil = isInRects(k, S.topsoilPadRects);
+      const base = isOre
         ? ORE_PILE
-        : (isInRects(k, S.pafPadRects)
+        : (isPaf
           ? PAF_PILE
-          : (isInRects(k, S.topsoilPadRects)
+          : (isTopsoil
             ? TOPSOIL_PILE
-            : (isInRects(k, S.tsfRects) ? TAILINGS : WASTE)));
-      c = base.map((v) => v + f);
+            : (isTsf ? TAILINGS : WASTE)));
+      const liftStep = Math.floor(dz / 6.0);
+      const liftTint = Math.min(liftStep * 0.035, 0.14);
+      if (!isTsf && !isTopsoil && slope >= 0.42) {
+        // Steep 37-deg dump/stockpile repose batter face: darker rilled rock talus
+        const talusShade = 0.78 - Math.min(0.10, (slope - 0.42) * 0.12);
+        c = base.map((v) => (v + liftTint * 0.4) * talusShade);
+      } else if (!isTsf && !isTopsoil) {
+        // Flat compacted lift top & inter-lift catch berm terrace: crisp light deck
+        c = base.map((v) => (v + liftTint) * 1.10);
+      } else {
+        const f = Math.min(dz / 20, 1) * 0.12;
+        c = base.map((v) => v + f);
+      }
     } else {
       const span = S.zMaxOrig - S.zRef;
       if (span > 1.0) {
@@ -386,7 +439,7 @@ function colourVertex(k, colours) {
       }
     }
   }
-  const n = isBlasted ? (0.85 + 0.30 * S.noise[k]) : (0.9 + 0.2 * S.noise[k]);
+  const n = isBlasted ? (0.85 + 0.30 * S.noise[k]) : (0.92 + 0.16 * S.noise[k]);
   colours[3 * k] = Math.min(1, c[0] * n);
   colours[3 * k + 1] = Math.min(1, c[1] * n);
   colours[3 * k + 2] = Math.min(1, c[2] * n);
@@ -653,11 +706,28 @@ function applyTerrainDiff(diff) {
     const k = idx[n];
     S.heights[k] = diff.z[n];
     pos[3 * k + 1] = diff.z[n] - S.zRef;
-    colourVertex(k, col);
     if (k < minPos) minPos = k;
     if (k > maxPos) maxPos = k;
-    if (k < minCol) minCol = k;
-    if (k > maxCol) maxCol = k;
+  }
+  // Re-colour updated cells plus their 4-connected neighbours so batter/berm slope shading stays crisp
+  if (idx.length) {
+    const colTouched = new Set();
+    for (let n = 0; n < idx.length; n++) {
+      const k = idx[n];
+      if (k < 0 || k >= nCells) continue;
+      const i = k % S.nx;
+      const j = (k - i) / S.nx;
+      colTouched.add(k);
+      if (i > 0) colTouched.add(k - 1);
+      if (i < S.nx - 1) colTouched.add(k + 1);
+      if (j > 0) colTouched.add(k - S.nx);
+      if (j < S.ny - 1) colTouched.add(k + S.nx);
+    }
+    for (const k of colTouched) {
+      colourVertex(k, col);
+      if (k < minCol) minCol = k;
+      if (k > maxCol) maxCol = k;
+    }
   }
   for (const k of blasted) {
     if (k >= 0 && k < nCells) {
@@ -898,6 +968,7 @@ function buildLayout(layout) {
   });
   const width = 12;
   const roads = layout.roads || (layout.route && layout.route.length ? [layout.route] : []);
+  const laneDashMat = new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 3.5, gapSize: 3.0, transparent: true, opacity: 0.78 });
   for (const pts of roads) {
     if (!pts || pts.length < 2) continue;
     for (let k = 0; k < pts.length - 1; k++) {
@@ -914,6 +985,14 @@ function buildLayout(layout) {
       seg.position.copy(toV((x0 + x1) / 2, (y0 + y1) / 2, heightAt((x0 + x1) / 2, (y0 + y1) / 2) + 0.14));
       seg.receiveShadow = true;
       g.add(seg);
+      // Dashed yellow two-way traffic centerline separating loaded & empty haul lanes
+      const clPts = [
+        toV(x0, y0, heightAt(x0, y0) + 0.22),
+        toV(x1, y1, heightAt(x1, y1) + 0.22),
+      ];
+      const clLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(clPts), laneDashMat);
+      clLine.computeLineDistances();
+      g.add(clLine);
     }
     for (const [x, y] of pts) {
       const joint = new THREE.Mesh(new THREE.CircleGeometry(width / 2, 24), roadJointMat);
@@ -932,14 +1011,18 @@ function buildLayout(layout) {
   for (const pit of pits) {
     g.add(outline(pit.rect, 0xf2b632));
     const [px, py, pw, pl] = pit.rect;
-    // Draw stepped catch-berm terrace outlines inside the pit so benched walls are clear in 3D
+    // Draw stepped catch-berm terrace edge lines ONLY for benches actually excavated so far
+    // (avoids fake floating wireframe boxes on unexcavated ground while clearly delineating real berms)
     const sb = Number(pit.setback_m || 0);
     const nb = Number(pit.n_benches || 1);
+    const bProg = Array.isArray(pit.benches_progress) ? pit.benches_progress : null;
     if (sb > 0.1 && nb > 1) {
       for (let k = 1; k < nb; k++) {
+        const opened = bProg ? ((bProg[k]?.dug_frac || 0) > 0.01) : (k < Number(pit.current_bench || 1));
+        if (!opened) continue;
         const inset = k * sb;
         if (pw - 2 * inset > 2 && pl - 2 * inset > 2) {
-          g.add(outline([px + inset, py + inset, pw - 2 * inset, pl - 2 * inset], 0xb88628, 0.35));
+          g.add(outline([px + inset, py + inset, pw - 2 * inset, pl - 2 * inset], 0xd9a441, 0.28));
         }
       }
     }
@@ -972,7 +1055,7 @@ function buildLayout(layout) {
       });
 
       if (Number(wr.drop_m || 0) > 0.35) {
-        // Render sloped wall-hugging haul road deck, solid cut-rock wall bench support & inner safety windrow
+        // Render sloped wall-hugging haul road deck, smooth sloped cut-rock embankment wedge & inner safety windrow
         for (let i = 0; i < pts.length - 1; i++) {
           const [x1, y1, z1] = pts[i];
           const [x2, y2, z2] = pts[i + 1];
@@ -994,29 +1077,44 @@ function buildLayout(layout) {
           rGrp.rotation.y = yaw;
           rGrp.rotation.z = pitch;
           // Wide gravel running surface
-          rGrp.add(box(len3 + 0.9, 0.28, wSeg, pitRampRoadMat, 0, 0, 0));
+          rGrp.add(box(len3 + 0.8, 0.28, wSeg, pitRampRoadMat, 0, 0, 0));
 
           if (isWallSeg && i >= 1) {
             // Determine which side (+Z or -Z in local frame) faces the open pit center drop-off
             const mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5;
             const ux = (x2 - x1) / horiz, uy = (y2 - y1) / horiz;
-            // Local +Z corresponds to world (+uy, -ux) when rotated by yaw = atan2(uy, ux)
             const leftDot = (-uy) * (pitCx - mx) + ux * (pitCy - my);
             const windrowZ = leftDot >= 0 ? -(wSeg * 0.5 - 0.45) : (wSeg * 0.5 - 0.45);
-            rGrp.add(box(len3 + 0.6, 0.85, 0.85, pitWindrowMat, 0, 0.48, windrowZ));
+            rGrp.add(box(len3 + 0.5, 0.85, 0.85, pitWindrowMat, 0, 0.48, windrowZ));
           }
           g.add(rGrp);
 
-          // Solid cut-rock wall bench support underneath sloped wall segments so ramp is carved into pit walls
+          // Dashed yellow two-way lane centerline right on the spiral ramp surface
+          const rcLine = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([
+              toV(x1, y1, z1 + 0.36),
+              toV(x2, y2, z2 + 0.36),
+            ]),
+            laneDashMat
+          );
+          rcLine.computeLineDistances();
+          g.add(rcLine);
+
+          // Smooth trapezoidal cut-rock bench support underneath sloped wall segments (zero protruding box corners!)
           if (isWallSeg && i >= 1) {
-            const zMid = (z1 + z2) * 0.5;
-            const supH = Math.max(0.3, zMid - floorZ);
-            if (supH > 0.35) {
-              const sup = new THREE.Mesh(
-                new THREE.BoxGeometry(horiz + 1.2, supH, wSeg + 0.8),
-                pitRampCutMat
-              );
-              sup.position.copy(toV((x1 + x2) * 0.5, (y1 + y2) * 0.5, floorZ + supH * 0.5));
+            const h1 = Math.max(0.05, z1 - floorZ);
+            const h2 = Math.max(0.05, z2 - floorZ);
+            if (Math.max(h1, h2) > 0.35) {
+              const supShape = new THREE.Shape();
+              supShape.moveTo(0, 0);
+              supShape.lineTo(0, h1);
+              supShape.lineTo(horiz, h2);
+              supShape.lineTo(horiz, 0);
+              supShape.closePath();
+              const supGeo = new THREE.ExtrudeGeometry(supShape, { depth: wSeg + 0.6, bevelEnabled: false });
+              supGeo.translate(0, 0, -(wSeg + 0.6) * 0.5);
+              const sup = new THREE.Mesh(supGeo, pitRampCutMat);
+              sup.position.copy(toV(x1, y1, floorZ));
               sup.rotation.y = yaw;
               g.add(sup);
             }
@@ -1121,6 +1219,28 @@ function buildLayout(layout) {
           : (isOre ? 0xffd54f : (isPaf ? 0xc084fc : (isTopsoil ? 0x4ade80 : 0xffffff)))));
     g.add(outline(dump.rect, outlineCol));
     const [dx, dy, dw, dl] = dump.rect;
+    // Draw crisp engineered inter-lift catch-berm crest outlines for built waste-dump lifts
+    if (!isTopsoil && Number(dump.max_built_height_m || 0) > 1.5) {
+      const lh = Number(dump.lift_height || 10);
+      const lBerm = Number(dump.lift_berm_m || 0);
+      const repRad = (Math.max(15, Math.min(85, Number(dump.repose_deg || 37))) * Math.PI) / 180;
+      const runPerLift = lh / Math.tan(repRad);
+      const builtH = Number(dump.max_built_height_m || 0);
+      const nBuiltLifts = Math.max(1, Math.floor((builtH + 0.4) / lh));
+      const bermColor = isOre ? 0xd4a938 : (isPaf ? 0xa855f7 : 0xcbd5e1);
+      for (let li = 1; li <= nBuiltLifts; li++) {
+        const crestIn = li * runPerLift + (li - 1) * lBerm;
+        if (dw - 2 * crestIn > 6 && dl - 2 * crestIn > 6) {
+          g.add(outline([dx + crestIn, dy + crestIn, dw - 2 * crestIn, dl - 2 * crestIn], bermColor, 0.25));
+        }
+        if (lBerm > 0.5 && builtH > li * lh + 0.8) {
+          const toeIn = li * (runPerLift + lBerm);
+          if (dw - 2 * toeIn > 6 && dl - 2 * toeIn > 6) {
+            g.add(outline([dx + toeIn, dy + toeIn, dw - 2 * toeIn, dl - 2 * toeIn], 0x94a3b8, 0.22));
+          }
+        }
+      }
+    }
     // Phase 13C 3D visual: lush reclaimed green vegetation cover on rehabilitated waste/PAF dumps
     if (isRehab) {
       const rf = Math.min(1.0, Number(dump.rehab_frac));
@@ -1401,10 +1521,10 @@ function buildLayout(layout) {
         bladePivot: dozer.bladePivot,
         wedge: dozer.wedge,
         mound,
-        edgeX: crestX - ux * 2.2,
-        edgeY: crestY - uy * 2.2,
+        edgeX: crestX + ux * 4.5,
+        edgeY: crestY + uy * 4.5,
         ux, uy, lx, ly,
-        parkLat: Math.min(7.5, padW * 0.34),
+        parkLat: Math.min(8.5, padW * 0.36),
         pushDist: Math.max(5.0, activePush),
         active: dump.tonnes > 0 || Boolean(dump.tip_point),
         hasMaterial: dump.tonnes > 0,
@@ -2925,9 +3045,11 @@ function layoutStructuralKey(layout, bpStat) {
       p.id, p.rect, p.depth, p.bench_height, p.batter_angle_deg, p.berm_width_m,
       p.current_bench, p.ramp, p.topsoil_stripped, p.overburden_free_dig_done,
       p.pushback_count, p.loading_point, q(p.topsoil_stripped_m3, 200),
+      q(p.wall_ramp?.drop_m, 0.5),
     ]),
     dumps: (layout.dumps || []).map((d) => [
       d.id, d.kind, d.waste_class, d.rect, d.lift_height, d.max_lifts,
+      d.current_lift, q(d.max_built_height_m, 0.5),
       d.capacity_state, d.extension_count, d.tip_point,
       (d.tonnes || 0) > 0, q(d.loose_m3, 2500), q(d.rehab_frac, 0.05),
     ]),

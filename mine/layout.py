@@ -431,6 +431,7 @@ class MineLayout:
                     "setback_m": round(float(pit.setback), 2),
                     "n_benches": int(pit.n_benches),
                     "current_bench": int(min(pit.bench + 1, pit.n_benches)),
+                    "benches_progress": pit.bench_progress(),
                     "removed_bank_m3": round(float(pit.removed_bank_m3), 1),
                     "design_bank_m3": round(float(pit.design_volume_m3), 1),
                     "blasted_in_place_m3": round(float(pit.blasted_in_place_m3), 1),
@@ -459,6 +460,13 @@ class MineLayout:
                     "waste_class": dump.waste_class,
                     "rect": list(dump.rect),
                     "lift_height": dump.lift_height,
+                    "current_lift": int(dump.lift + 1),
+                    "lift_berm_m": round(float(getattr(dump, "lift_berm_m", 0.0)), 2),
+                    "repose_deg": round(float(getattr(dump, "repose_deg", 37.0)), 1),
+                    "max_built_height_m": (
+                        round(float((dump.terrain.flat[dump.order] - dump.base).max()), 2)
+                        if dump.placed_loose_m3 > 1e-9 else 0.0
+                    ),
                     "tonnes": round(dump.placed_tonnes, 1),
                     "loose_m3": round(dump.placed_loose_m3, 1),
                     "design_capacity_m3": round(dump.design_capacity_m3, 1),
