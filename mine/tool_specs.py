@@ -1108,6 +1108,37 @@ TOOL_SPECS: list[dict] = [
         },
     },
     {
+        "name": "snapshot_blueprint_plan",
+        "description": "Save the current 2D Blueprint draft as Plan A for side-by-side CAPEX, build-time, and Mentor score comparison.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "compare_blueprint_plans",
+        "description": "Compare saved Blueprint Plan A against the current Blueprint draft (Plan B) on CAPEX, build hours, haulage, and Mentor grade.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "compare_scenarios",
+        "description": "Run all 3 starter commodity scenarios (Gold Heap Leach, Copper Flotation, Iron Beneficiation) for sim_hours and return a KPI scorecard.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "sim_hours": {"type": "number"},
+            },
+            "required": [],
+        },
+    },
+    {
         "name": "trigger_market_event",
         "description": "Trigger a Phase 18A market or weather news event (metal_rally, metal_dip, fuel_spike, cloudburst, truck_breakdown).",
         "input_schema": {

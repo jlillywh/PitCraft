@@ -3371,6 +3371,23 @@ def preview_modification(
                 return {"ok": False, "message": "Topsoil piles are limited to shallow low-compaction lifts; build another topsoil pad instead."}
             add = max(1, min(3, int(extra_lifts)))
             new_max_lifts = dump.max_lifts + add
+            if new_max_lifts > 6:
+                return {"ok": False, "message": f"Dump max lifts cannot exceed 6 (currently {dump.max_lifts})."}
+            old_cap = dump.design_capacity_m3
+            orig_max_lifts = dump.max_lifts
+            try:
+                dump.max_lifts = new_max_lifts
+                new_cap = dump.design_capacity_m3
+            finally:
+                dump.max_lifts = orig_max_lifts
+            if new_cap <= old_cap + 1.0:
+                return {
+                    "ok": False,
+                    "message": (
+                        "Pad has already reached its 37-degree angle-of-repose geometric peak height — "
+                        "build a new pad laterally to add more storage capacity."
+                    ),
+                }
             capex = round(120000.0 * add, 2)
             summary = f"+{add} lift(s) -> {new_max_lifts} max lifts · CAPEX ${capex:,.0f}"
             return {
@@ -3378,6 +3395,7 @@ def preview_modification(
                 "kind": k,
                 "extra_lifts": add,
                 "new_max_lifts": new_max_lifts,
+                "added_capacity_m3": round(new_cap - old_cap, 1),
                 "capex_usd": capex,
                 "summary": summary,
                 "message": summary,
@@ -4373,6 +4391,12 @@ def _compute_blueprint_plan_metrics(world: World, label: str = "Current Plan") -
         }
 
 
+def compare_scenarios(world: World, sim_hours: float = 24.0) -> dict:
+    """V77: Benchmark all 3 starter commodity scenarios identically for `sim_hours`."""
+    from .scenarios import compare_starter_scenarios
+    return compare_starter_scenarios(world.cfg, sim_hours=float(sim_hours))
+
+
 def snapshot_blueprint_plan(world: World, name: str = "Plan A") -> dict:
     """V61: Snapshot the current Blueprint draft as Plan A for side-by-side comparison."""
     snap = _compute_blueprint_plan_metrics(world, label=str(name or "Plan A").strip()[:40] or "Plan A")
@@ -4819,7 +4843,7 @@ TOOLS: dict[str, Callable] = {
     "review_blueprint": review_blueprint,
     "snapshot_blueprint_plan": snapshot_blueprint_plan,
     "compare_blueprint_plans": compare_blueprint_plans,
-    "compare_scenarios": lambda world, sim_hours=24.0: __import__("mine.scenarios", fromlist=["compare_starter_scenarios"]).compare_starter_scenarios(world.cfg, sim_hours=sim_hours),
+    "compare_scenarios": compare_scenarios,
     "trigger_market_event": trigger_market_event,
     "respond_market_event": respond_market_event,
     "set_news_events": set_news_events,

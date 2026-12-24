@@ -7653,7 +7653,7 @@ function renderScenarioScorecard(data) {
   `;
   bodyEl.querySelectorAll('.sc-load-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      await callTool('load_starter_scenario', { scenario_id: btn.dataset.sc });
+      await callTool('load_scenario', { scenario_id: btn.dataset.sc });
       panel.hidden = true;
     });
   });
