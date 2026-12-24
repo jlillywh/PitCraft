@@ -307,3 +307,17 @@ Systematic stage-by-stage verification of every mine-building process with per-s
 - Before starting any CPU-heavy job (full `pytest`, headless browser suites, video renders), check for `C:\Users\jason\GoldSimWork\GOLDSIM_HEAVY_RUN` or any running GoldSim DP client (`DPClient` / GoldSim distributed-processing client).
 - If either is present: do **NOT** start heavy jobs — perform light work only (reading, planning, docs, small edits, single tests) or wait and re-check every 10 minutes. Never kill another agent's process; if a heavy job is already running when GoldSim starts, let it finish and do not start the next one.
 - Outside GoldSim heavy runs: cap `ffmpeg` at `-threads 2` and run long CPU jobs at below-normal priority.
+
+
+---
+
+## Archived 2026-12-23 — Verification & Hardening Batch (V53–V60, V63b)
+- **V53 (`421bef9`) — Blueprint Road/Pipe Reroute Parity & Orphan Expansion Undo:** `RoadNetwork.replace_road()`, DEM corridor grading + route refresh on reroute completion, parent dependencies in `BlueprintPlan`, cascade removal of orphan Stage 5 drafts.
+- **V54 (`f7a7460`) — Mobile-First (390px Phone + 1024px Tablet) Blueprint, Modal & A11y Polish:** Fixed `syncLayoutOffsets()` modal squish, `#mentor-panel` `.panel-hdr`, `'water-panel'`/`'save-modal'` typos, `#save-panel` button wrap, `#feedback-strip` mobile clearance, WCAG `role="dialog"`/`aria-label`, and `scripts/test_mobile_blueprint_a11y_e2e.mjs`.
+- **V55 (`0c154b3`) — Deep Coverage Push Batch 1 (`scenarios.py`, `events.py`, `autoroute.py`).**
+- **V56 (`d155c95`) — Deep Coverage Push Batch 2 (`dem.py`, `geotech.py`, `roads.py`, `inbox.py`).**
+- **V57 (`903280d`) — Stage 5 3D Blueprint Visuals & Three.js GPU Hygiene:** Shared material guard in `removeGroup()`, eliminated `EdgesGeometry(new THREE.BoxGeometry(...))` leaks, progressive solid-amber linear builds + moving rigs.
+- **V58 (`737b7d4`) — Hot-Path Profiling & 4.2× Simulation Speedup (Bit-Exact):** Vectorized TSF solids deposition, `Terrain.add_flat_many()`, `Route.travel_profile()`, `RoadNetwork.shortest_path()` cache, single-lookup `BlockModel.cell_geology_at()`.
+- **V59 (`3b68258`) — AST Lint Gate, Modal UX Polish & Docs Accuracy Refresh:** Removed unused import, deferred `#event-modal` over open panels, refreshed `README.md`/`HOW_TO_PLAY.md`, added `test_v59_lint_and_docs_accuracy.py`.
+- **V60 (`bedb2b8` / merged `261de70`, tagged `pitcraft-2026-12-23`) — Full 511-Test Pytest & 7-Suite Headless Browser Gate.**
+- **V63b (`1f562cc`) — README Visuals:** Added `scripts/capture_readme_media.mjs`, 5 compressed `1200×750` WebP screenshots + inline animated tour GIF + 1.0 MB H.264 MP4 under `docs/media/` (3.9 MB total, zero client data) and `test_v63b_readme_media.py`.
