@@ -108,14 +108,24 @@ async function main() {
   const ffmpeg = resolveFullFfmpeg();
   const h264Args = pickH264Args(ffmpeg);
   console.log(`[ffmpeg] ${ffmpeg} (${h264Args})`);
-  const port = await getFreePort();
+  const baseUrlFlagIdx = process.argv.indexOf('--base-url');
+  const externalBaseUrl = (baseUrlFlagIdx >= 0 && process.argv[baseUrlFlagIdx + 1])
+    ? process.argv[baseUrlFlagIdx + 1].replace(/\/+$/, '')
+    : '';
   const cdpPort = await getFreePort();
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const srv = spawn(findPython(ROOT), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
-    cwd: ROOT,
-    env: { ...process.env, PITCRAFT_RL_TOOL_PER_MIN: '600', PITCRAFT_RL_CMD_PER_MIN: '600' },
-    stdio: 'ignore',
-  });
+  let baseUrl = externalBaseUrl;
+  let srv = null;
+  if (!baseUrl) {
+    const port = await getFreePort();
+    baseUrl = `http://127.0.0.1:${port}`;
+    srv = spawn(findPython(ROOT), ['manage.py', 'runserver', `127.0.0.1:${port}`, '--noreload'], {
+      cwd: ROOT,
+      env: { ...process.env, PITCRAFT_RL_TOOL_PER_MIN: '600', PITCRAFT_RL_CMD_PER_MIN: '600' },
+      stdio: 'ignore',
+    });
+  } else {
+    console.log(`[server] Using running preview at ${baseUrl}`);
+  }
 
   let chrome = null;
   let userDataDir = null;
@@ -237,7 +247,7 @@ async function main() {
     // Build a balanced full-site Gold CIL + TSF + Water layout in 2D Blueprint Mode
     await stage('propose_pit', { x: 155, y: 150, width: 90, length: 80, depth: 25 });
     await stage('propose_topsoil_stockpile', { x: 55, y: 155, width: 60, length: 55, lift_height: 5 });
-    await stage('propose_dump', { x: 325, y: 245, width: 85, length: 75, lift_height: 10 });
+    await stage('propose_dump', { x: 325, y: 245, width: 85, length: 75, lift_height: 6 });
     await stage('propose_stockpile', { x: 325, y: 140, width: 75, length: 75, lift_height: 10 });
     await stage('propose_haul_road', { points: [[150, 185], [120, 185]] });
     await stage('propose_haul_road', { points: [[250, 185], [295, 185], [295, 280], [320, 280]] });
@@ -249,7 +259,7 @@ async function main() {
     await stage('propose_pipeline', { plant_id: 1, tsf_id: 1, points: [[185, 295], [155, 295]] });
     await stage('propose_water_pipe', { points: [[200, 150], [215, 100]], capacity_m3_day: 4500 });
     await api('/api/tool', { name: 'assign_excavator', args: { pit_id: 1, dump_id: 2, stockpile_id: 3 } });
-    await api('/api/tool', { name: 'set_fleet', args: { count: 3 } });
+    await api('/api/tool', { name: 'set_fleet', args: { count: 4 } });
     await api('/api/command', { text: 'autoblast on' });
     await sleep(700);
 
@@ -386,7 +396,7 @@ async function main() {
     try { if (cdp?.ws) cdp.ws.close(); } catch {}
     killChild(chrome);
     cleanupChromeProfile(userDataDir);
-    killChild(srv);
+    if (srv) killChild(srv);
   }
 }
 

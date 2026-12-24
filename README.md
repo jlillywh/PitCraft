@@ -11,7 +11,7 @@ topsoil, water, and energy/carbon balances.
 - **New to PitCraft?** Read the student quick-start guide: [`HOW_TO_PLAY.md`](HOW_TO_PLAY.md)
 - **Engineering numbers & roadmap:** See [`ASSUMPTIONS.md`](ASSUMPTIONS.md), [`ROADMAP.md`](ROADMAP.md), and [`CHANGELOG.md`](CHANGELOG.md)
 
-![PitCraft active 3D Gold CIL mine with stepped pit, haul fleet, conveyor, processing plant, TSF decant pond, water pipes, and live 3-pillar dashboard](docs/media/hero-3d-mine.webp)
+![PitCraft active 3D Gold CIL mine with stepped pit benches and spiral ramp, stepped waste-dump lifts, zero-collision two-way haul fleet, conveyor, processing plant, TSF decant pond, water pipes, and live 3-pillar dashboard](docs/media/hero-3d-mine.webp)
 
 ## Quick Tour (Blueprint → Staged 3D Build → Live Operations)
 
