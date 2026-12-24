@@ -4320,6 +4320,122 @@ def review_blueprint(world: World) -> dict:
     return review_mine_blueprint(world)
 
 
+def _compute_blueprint_plan_metrics(world: World, label: str = "Current Plan") -> dict:
+    """Compute side-by-side Blueprint Plan KPIs (CAPEX, build hours, strip ratio, Mentor grade/score)."""
+    from .mentor import review_mine_blueprint
+    mentor = review_mine_blueprint(world)
+    with world.lock:
+        sim = world.sim
+        bp = sim.blueprint.snapshot()
+        layout = world.layout
+        bm = sim.block_model
+        cutoff = float(sim.cutoff_grade_gt)
+        ore_cells = 0
+        waste_cells = 0
+        for pit in layout.pits.values():
+            px, py, pw, pl = pit.rect
+            step = max(5.0, min(pw, pl) / 8.0)
+            z_top = float(sim.terrain.height_at(px + pw * 0.5, py + pl * 0.5))
+            n_z = max(1, int(round(pit.depth / 5.0)))
+            x = px + step * 0.5
+            while x < px + pw:
+                y = py + step * 0.5
+                while y < py + pl:
+                    for kz in range(n_z):
+                        z = z_top - (kz + 0.5) * 5.0
+                        g_map = bm.element_grades_at(x, y, z)
+                        g = g_map["Cu"] if bm.deposit == "copper" else (g_map["Fe"] if bm.deposit == "iron" else g_map["Au"])
+                        if g >= cutoff:
+                            ore_cells += 1
+                        else:
+                            waste_cells += 1
+                    y += step
+                x += step
+        strip_ratio = round(waste_cells / max(1, ore_cells), 2) if (ore_cells + waste_cells) > 0 else None
+        return {
+            "name": str(label),
+            "total_tasks": int(bp["total_tasks"]),
+            "unapproved_tasks": int(bp["unapproved_tasks"]),
+            "total_capex_usd": round(float(bp["total_capex_usd"]), 2),
+            "remaining_hours": round(float(bp["remaining_hours"]), 1),
+            "est_strip_ratio": strip_ratio,
+            "mentor_grade": str(mentor.get("grade", "A")),
+            "mentor_score": int(mentor.get("score", 100)),
+            "findings_count": len(mentor.get("findings", [])),
+            "facilities": {
+                "pits": len(layout.pits),
+                "dumps": len(layout.dumps),
+                "plants": len(layout.plants),
+                "tsfs": len(layout.tsfs),
+                "ponds": len(layout.water_ponds),
+                "roads": len(layout.roads.roads),
+            },
+        }
+
+
+def snapshot_blueprint_plan(world: World, name: str = "Plan A") -> dict:
+    """V61: Snapshot the current Blueprint draft as Plan A for side-by-side comparison."""
+    snap = _compute_blueprint_plan_metrics(world, label=str(name or "Plan A").strip()[:40] or "Plan A")
+    with world.lock:
+        world.sim.blueprint.saved_plan_a = snap
+    return {
+        "ok": True,
+        "plan_a": snap,
+        "message": (
+            f"Saved {snap['name']}: Est. CAPEX ${snap['total_capex_usd']:,.0f}, "
+            f"{snap['remaining_hours']:.1f} h build, Mentor {snap['mentor_grade']} ({snap['mentor_score']}/100)."
+        ),
+    }
+
+
+def compare_blueprint_plans(world: World) -> dict:
+    """V61: Compare saved Plan A against the current Blueprint draft (Plan B)."""
+    plan_b = _compute_blueprint_plan_metrics(world, label="Plan B (Current)")
+    with world.lock:
+        plan_a = dict(world.sim.blueprint.saved_plan_a) if world.sim.blueprint.saved_plan_a else None
+    if plan_a is None:
+        return {
+            "ok": True,
+            "has_plan_a": False,
+            "plan_a": None,
+            "plan_b": plan_b,
+            "deltas": None,
+            "recommendation": "Click 'Save as Plan A' to snapshot your current Blueprint draft, then adjust your layout to compare Plan B side by side.",
+            "message": "No Plan A saved yet — snapshot your current Blueprint draft first.",
+        }
+    capex_delta = round(float(plan_b["total_capex_usd"]) - float(plan_a["total_capex_usd"]), 2)
+    hours_delta = round(float(plan_b["remaining_hours"]) - float(plan_a["remaining_hours"]), 1)
+    score_delta = int(plan_b["mentor_score"]) - int(plan_a["mentor_score"])
+    sr_a, sr_b = plan_a.get("est_strip_ratio"), plan_b.get("est_strip_ratio")
+    sr_delta = round(float(sr_b) - float(sr_a), 2) if (sr_a is not None and sr_b is not None) else None
+
+    if score_delta >= 5 and capex_delta <= 500_000:
+        rec = f"Plan B improves Mentor score (+{score_delta} pts) with manageable CAPEX change (${capex_delta:+,.0f})."
+    elif capex_delta < -100_000 and score_delta >= 0:
+        rec = f"Plan B saves ${abs(capex_delta):,.0f} CAPEX while maintaining or improving Mentor score ({score_delta:+d} pts)."
+    elif score_delta < -5:
+        rec = f"Plan A scores higher with AI Mentor ({plan_a['mentor_score']} vs {plan_b['mentor_score']}); review findings before switching."
+    elif capex_delta > 250_000 and score_delta <= 0:
+        rec = f"Plan A is cheaper by ${capex_delta:,.0f} with equal or better Mentor grade ({plan_a['mentor_grade']})."
+    else:
+        rec = "Plan A and Plan B are closely matched — compare strip ratio, build hours, and haul distances."
+    return {
+        "ok": True,
+        "has_plan_a": True,
+        "plan_a": plan_a,
+        "plan_b": plan_b,
+        "deltas": {
+            "capex_delta_usd": capex_delta,
+            "hours_delta": hours_delta,
+            "score_delta": score_delta,
+            "strip_ratio_delta": sr_delta,
+            "tasks_delta": int(plan_b["total_tasks"]) - int(plan_a["total_tasks"]),
+        },
+        "recommendation": rec,
+        "message": f"Plan A vs Plan B: CAPEX {capex_delta:+,.0f}, Build {hours_delta:+.1f} h, Mentor {score_delta:+d} pts. {rec}",
+    }
+
+
 def set_dispatch_mode(world: World, mode: str) -> dict:
     """Phase 16b: Switch truck dispatch between 'fixed' assignment and 'queue_aware' dynamic dispatch."""
     m = str(mode or "").strip().lower()
@@ -4701,6 +4817,8 @@ TOOLS: dict[str, Callable] = {
     "optimize_pit_and_cutoff": optimize_pit_and_cutoff,
     "set_dispatch_mode": set_dispatch_mode,
     "review_blueprint": review_blueprint,
+    "snapshot_blueprint_plan": snapshot_blueprint_plan,
+    "compare_blueprint_plans": compare_blueprint_plans,
     "trigger_market_event": trigger_market_event,
     "respond_market_event": respond_market_event,
     "set_news_events": set_news_events,

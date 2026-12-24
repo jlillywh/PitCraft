@@ -189,6 +189,7 @@ class BlueprintPlan:
         self.facility_status: dict[str, str] = {}
         self.early_works: dict[str, Any] | None = None
         self.core_commissioned: bool = False
+        self.saved_plan_a: dict[str, Any] | None = None
 
     def clear(self) -> None:
         self.tasks.clear()
@@ -196,6 +197,7 @@ class BlueprintPlan:
         self.facility_status.clear()
         self.early_works = None
         self.core_commissioned = False
+        self.saved_plan_a = None
 
     def get_status(self, ref: str) -> str:
         """Return 'planned', 'building', or 'built' (defaults to 'built' for legacy/direct builds)."""
@@ -548,6 +550,7 @@ class BlueprintPlan:
             "core_ready": not self.has_unbuilt_core_works(),
             "early_works": dict(self.early_works) if self.early_works else None,
             "facility_status": dict(self.facility_status),
+            "plan_a": dict(self.saved_plan_a) if self.saved_plan_a else None,
             "tasks": [t.to_dict() for t in self.tasks],
         }
 
@@ -558,6 +561,7 @@ class BlueprintPlan:
             "core_commissioned": bool(self.core_commissioned),
             "early_works": dict(self.early_works) if self.early_works else None,
             "facility_status": dict(self.facility_status),
+            "saved_plan_a": dict(self.saved_plan_a) if self.saved_plan_a else None,
             "tasks": [t.to_dict() for t in self.tasks],
         }
 
@@ -570,6 +574,7 @@ class BlueprintPlan:
         bp._next_id = int(data.get("next_id", 1))
         bp.early_works = dict(data["early_works"]) if data.get("early_works") else None
         bp.facility_status = {str(k): str(v) for k, v in (data.get("facility_status") or {}).items()}
+        bp.saved_plan_a = dict(data["saved_plan_a"]) if data.get("saved_plan_a") else None
         bp.tasks = [ConstructionTask.from_dict(td) for td in (data.get("tasks") or [])]
         if bp.tasks:
             bp._next_id = max(bp._next_id, max(t.id for t in bp.tasks) + 1)

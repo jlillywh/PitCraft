@@ -516,6 +516,27 @@ class MineLayout:
                 dict(pm) for _, pm in sorted(self.pumps.items())
             ],
             "roads": self.roads.to_list(),
+            "road_items": [
+                {
+                    "id": int(rid),
+                    "points": [
+                        [round(float(self.roads.nodes[nid][0]), 2), round(float(self.roads.nodes[nid][1]), 2)]
+                        for nid in nids if nid in self.roads.nodes
+                    ],
+                    "length_m": round(
+                        sum(
+                            math.hypot(
+                                self.roads.nodes[b][0] - self.roads.nodes[a][0],
+                                self.roads.nodes[b][1] - self.roads.nodes[a][1],
+                            )
+                            for a, b in zip(nids, nids[1:])
+                            if a in self.roads.nodes and b in self.roads.nodes
+                        ),
+                        1,
+                    ),
+                }
+                for rid, nids in sorted(self.roads.roads.items())
+            ],
             "drillholes": [
                 dh.to_dict(cutoff_gt=cutoff_gt) for _, dh in sorted(self.drillholes.items())
             ],

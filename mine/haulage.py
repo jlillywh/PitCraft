@@ -3606,7 +3606,8 @@ class MineSim:
                 })
 
         # 1. Phase 10.2 Pit Sump Flooding & Wall Stability Interlocks
-        pit_chk = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
+        pit_chk_id = self.active_pit_id or (next(iter(self.mine_layout.pits)) if self.mine_layout.pits else None)
+        pit_chk = self.pit or (self.mine_layout.pits.get(pit_chk_id) if pit_chk_id is not None else None)
         if pit_chk is not None:
             if self._update_pit_flood_state(pit_chk):
                 depth = self._pit_water_depth_m(pit_chk)
@@ -3614,6 +3615,7 @@ class MineSim:
                 alerts.append({
                     "id": "pit_bench_flooded",
                     "severity": "halt",
+                    "focus": {"type": "pit", "id": int(pit_chk_id or 1)},
                     "source": "Pit Sump Water",
                     "target": "Pit Excavators",
                     "cause": f"Pit sump depth {depth:.2f} m > {flood_lim:.1f} m limit",
@@ -3627,6 +3629,7 @@ class MineSim:
                 alerts.append({
                     "id": "pit_wall_fos_hold",
                     "severity": "halt",
+                    "focus": {"type": "pit", "id": int(pit_chk_id or 1)},
                     "source": "Pit Wall Geotech",
                     "target": "Pit Excavators",
                     "cause": f"Wall FoS {gt_hold['wall_fos']:.2f} < {crit:.2f} (ru={gt_hold['pore_pressure_ru']:.2f})",
@@ -3647,6 +3650,7 @@ class MineSim:
                 alerts.append({
                     "id": f"tsf_halt_{tid}",
                     "severity": "halt",
+                    "focus": {"type": "tsf", "id": int(tid)},
                     "source": f"TSF {tid}",
                     "target": "Processing Plant",
                     "cause": f"TSF freeboard {fb:.2f} m < {fb_halt:.1f} m critical limit",
@@ -3658,6 +3662,7 @@ class MineSim:
                 alerts.append({
                     "id": f"tsf_throttle_{tid}",
                     "severity": "throttle",
+                    "focus": {"type": "tsf", "id": int(tid)},
                     "source": f"TSF {tid}",
                     "target": "Processing Plant",
                     "cause": f"TSF freeboard {fb:.2f} m < {fb_thr:.1f} m operating limit",
@@ -3669,6 +3674,7 @@ class MineSim:
                 alerts.append({
                     "id": f"tsf_setpoint_blocked_{tid}",
                     "severity": "throttle",
+                    "focus": {"type": "tsf", "id": int(tid)},
                     "source": f"TSF {tid} Setpoint",
                     "target": "Water Conveyance",
                     "cause": f"TSF {tid} freeboard {fb:.2f} m below target {tsf.target_freeboard_m:.1f} m",
@@ -3710,6 +3716,7 @@ class MineSim:
                 alerts.append({
                     "id": f"pond_overflow_{wpid}",
                     "severity": sev,
+                    "focus": {"type": "water_pond", "id": int(wpid)},
                     "source": f"{wp_pond.label} {wpid}",
                     "target": target_lbl,
                     "cause": (
@@ -3726,6 +3733,7 @@ class MineSim:
                 alerts.append({
                     "id": f"pond_high_{wpid}",
                     "severity": "throttle",
+                    "focus": {"type": "water_pond", "id": int(wpid)},
                     "source": f"{wp_pond.label} {wpid}",
                     "target": "Site Water Balance",
                     "cause": f"{wp_pond.label} {wpid} at {wp_pond.fill_pct:.0f}% capacity ({wp_pond.freeboard_m:.2f} m freeboard left)",
@@ -3744,6 +3752,7 @@ class MineSim:
                 alerts.append({
                     "id": f"pond_setpoint_blocked_{wpid}",
                     "severity": "throttle",
+                    "focus": {"type": "water_pond", "id": int(wpid)},
                     "source": f"{wp_pond.label} {wpid}",
                     "target": "Water Conveyance",
                     "cause": f"Pond depth {wp_pond.water_depth_m:.2f} m > target {wp_pond.target_depth_m:.2f} m",
@@ -3772,6 +3781,7 @@ class MineSim:
                 alerts.append({
                     "id": f"dump_full_{did}",
                     "severity": "halt",
+                    "focus": {"type": "dump", "id": int(did)},
                     "source": label,
                     "target": "Pit Excavators",
                     "cause": f"{label} full ({raw_pct:.1f}%, {d.placed_tonnes:,.0f} t)",
@@ -3787,6 +3797,7 @@ class MineSim:
                 alerts.append({
                     "id": f"dump_high_{did}",
                     "severity": "throttle",
+                    "focus": {"type": "dump", "id": int(did)},
                     "source": label,
                     "target": "Pit Excavators" if d.kind == "ore" else "Haulage",
                     "cause": f"{label} at {disp_pct:.1f}% capacity",
@@ -3809,6 +3820,7 @@ class MineSim:
                 alerts.append({
                     "id": f"met_mismatch_{pid}",
                     "severity": "throttle",
+                    "focus": {"type": "plant", "id": int(pid)},
                     "source": "Ore Domain (Sulfide)",
                     "target": pl_name,
                     "cause": f"Refractory sulfide ore ({pl.last_mismatch_pct:.0f}%) fed to Oxide Heap Leach",
@@ -3820,6 +3832,7 @@ class MineSim:
                 alerts.append({
                     "id": f"met_mismatch_{pid}",
                     "severity": "throttle",
+                    "focus": {"type": "plant", "id": int(pid)},
                     "source": "Ore Domain (Oxide)",
                     "target": pl_name,
                     "cause": f"Oxidized ore ({pl.last_mismatch_pct:.0f}%) fed to Sulfide Flotation",
@@ -3831,6 +3844,7 @@ class MineSim:
                 alerts.append({
                     "id": f"met_mismatch_{pid}",
                     "severity": "throttle",
+                    "focus": {"type": "plant", "id": int(pid)},
                     "source": "Ore Grade (Fe)",
                     "target": pl_name,
                     "cause": f"Diluted iron feed ({pl.last_fe_grade_pct:.1f}% Fe < {iron_spec:.0f}% spec)",
@@ -3842,6 +3856,7 @@ class MineSim:
                 alerts.append({
                     "id": f"mill_starved_{pid}",
                     "severity": "halt",
+                    "focus": {"type": "plant", "id": int(pid)},
                     "source": "ROM Stockpile",
                     "target": pl_name,
                     "cause": "ROM ore stockpile empty (0.0 h feed buffer)",
@@ -3853,6 +3868,7 @@ class MineSim:
                 alerts.append({
                     "id": f"mill_low_feed_{pid}",
                     "severity": "throttle",
+                    "focus": {"type": "plant", "id": int(pid)},
                     "source": "ROM Stockpile",
                     "target": pl_name,
                     "cause": f"ROM buffer critically low ({pl.rom_buffer_hours:.1f} h < {low_feed_h:.0f} h)",
@@ -3868,6 +3884,7 @@ class MineSim:
                 alerts.append({
                     "id": "dump_crest_congestion",
                     "severity": "throttle",
+                    "focus": {"type": "dump", "id": int(self.active_dump_id or 1)},
                     "source": "Dump Crest Bays",
                     "target": "Haul Fleet",
                     "cause": f"Tipping bays congested ({avg_dump_q_s / 60.0:.1f} min/load wait)",
@@ -3889,6 +3906,7 @@ class MineSim:
                 alerts.append({
                     "id": "fleet_overtrucked",
                     "severity": "info",
+                    "focus": {"type": "pit", "id": int(self.active_pit_id or 1)},
                     "source": "Pit Loading Bays",
                     "target": "Haul Fleet",
                     "cause": f"Trucks queueing {avg_q_s / 60.0:.1f} min/load ({q_share * 100:.0f}% of cycle)",
@@ -3901,6 +3919,7 @@ class MineSim:
                 alerts.append({
                     "id": "fleet_undertrucked",
                     "severity": "info",
+                    "focus": {"type": "pit", "id": int(self.active_pit_id or 1)},
                     "source": "Haul Fleet",
                     "target": "Pit Excavators",
                     "cause": f"Excavators idle {idle_pct:.0f}% waiting for trucks",
