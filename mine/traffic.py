@@ -448,6 +448,11 @@ def resolve_fleet_poses(
             z = sim.terrain.height_at(x, y)
 
         grade_gt = (t.gold_g / t.payload_t) if t.payload_t > EPS else 0.0
+        dest_id = item["dump_id"]
+        dest_label = (
+            f"Ore Stockpile {dest_id}" if t.material == "ore"
+            else (f"PAF Dump {dest_id}" if t.material == "paf" else f"Waste Dump {dest_id}")
+        )
         pose = {
             "id": t.id,
             "state": t.state,
@@ -459,6 +464,10 @@ def resolve_fleet_poses(
             "material": t.material,
             "grade_gt": round(grade_gt, 2),
             "loads": t.loads,
+            "queue_time_s": round(float(t.queue_time_s), 1),
+            "dump_queue_time_s": round(float(t.dump_queue_time_s), 1),
+            "dest_id": dest_id,
+            "dest_label": dest_label,
             "retiring": t.retire,
             "excavator_slot": t.excavator_slot,
             "in_pit": bool(t.in_pit),

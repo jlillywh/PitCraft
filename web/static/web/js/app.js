@@ -4898,6 +4898,17 @@ function ptToPolylineDist(px, py, pts) {
 function hitTestComponent(x, y) {
   const layout = S.lastLayout;
   if (!layout) return null;
+  // V75: Live moving trucks & hydraulic excavators (within 8 m) take click priority so students can inspect live telemetry
+  for (const [eid, ex] of S.excavators) {
+    if (ex.target && Math.hypot(x - ex.target.x, y - ex.target.y) <= 8) {
+      return { type: 'excavator', id: eid, item: ex.target };
+    }
+  }
+  for (const [tid, tr] of S.trucks) {
+    if (tr.target && Math.hypot(x - tr.target.x, y - tr.target.y) <= 7.5) {
+      return { type: 'truck', id: tid, item: tr.target };
+    }
+  }
   // Point / small-footprint items first (pumps, drillholes)
   for (const pm of (layout.pumps || [])) {
     if (Math.hypot(x - pm.x, y - pm.y) <= 9) return { type: 'pump', id: pm.id, item: pm };
@@ -4946,7 +4957,16 @@ function hitTestComponent(x, y) {
 
 function resolveHitItem(ref) {
   const layout = S.lastLayout;
-  if (!layout || !ref) return null;
+  if (!ref) return null;
+  if (ref.type === 'truck') {
+    const tr = S.trucks.get(ref.id);
+    return tr?.target ? { type: 'truck', id: ref.id, item: tr.target } : null;
+  }
+  if (ref.type === 'excavator') {
+    const ex = S.excavators.get(ref.id);
+    return ex?.target ? { type: 'excavator', id: ref.id, item: ex.target } : null;
+  }
+  if (!layout) return null;
   const map = {
     pit: layout.pits,
     dump: layout.dumps,
@@ -4971,7 +4991,26 @@ function describeComponent(hit) {
   const it = hit.item;
   const rows = [];
   let title = '';
-  if (hit.type === 'pit') {
+  if (hit.type === 'truck') {
+    title = `Haul Truck T${it.id}`;
+    const qMin = (Number(it.queue_time_s || 0) / 60).toFixed(1);
+    const dqMin = (Number(it.dump_queue_time_s || 0) / 60).toFixed(1);
+    rows.push(['Activity', stateLabel(it.state || 'idle') + (it.yielded ? ' (yielding)' : '')]);
+    rows.push(['Payload', `${fmt(it.payload_t ?? 0, 1)} t (${String(it.material || 'waste').toUpperCase()})`]);
+    if (Number(it.payload_t || 0) > 0.1 && Number(it.grade_gt || 0) > 0) {
+      rows.push(['Load Grade', `${Number(it.grade_gt).toFixed(2)} ${S.gradeUnit}`]);
+    }
+    rows.push(['Destination', String(it.dest_label || 'Active Dump')]);
+    rows.push(['Loads Hauled', `${fmt(it.loads ?? 0)} loads`]);
+    rows.push(['Queue Wait', `Pit ${qMin} min · Dump ${dqMin} min`]);
+  } else if (hit.type === 'excavator') {
+    title = `Excavator EX${it.id}`;
+    rows.push(['Status', stateLabel(it.state || 'idle')]);
+    rows.push(['Utilization', `${Number(it.util_pct ?? 0).toFixed(1)}% (${(Number(it.busy_s || 0) / 3600).toFixed(1)} h busy)`]);
+    rows.push(['Bucket Payload', `${Number(it.bucket_t ?? 22.4).toFixed(1)} t / pass`]);
+    rows.push(['Loading Truck', it.truck_id ? `Haul Truck T${it.truck_id}` : 'Waiting for truck']);
+    rows.push(['Position', `x ${Number(it.x ?? 0).toFixed(0)} m, y ${Number(it.y ?? 0).toFixed(0)} m, z ${Number(it.z ?? 0).toFixed(1)} m`]);
+  } else if (hit.type === 'pit') {
     title = `Pit ${it.id}`;
     const [x, y, w, l] = it.rect;
     const curBench = it.current_bench ?? s.pit_bench ?? 0;
@@ -5168,7 +5207,26 @@ function computeConnectedNetwork(hit) {
     }
   };
 
-  if (hit.type === 'pit') {
+  if (hit.type === 'truck') {
+    title = `Haul Truck T${it.id}`;
+    const qMin = (Number(it.queue_time_s || 0) / 60).toFixed(1);
+    const dqMin = (Number(it.dump_queue_time_s || 0) / 60).toFixed(1);
+    rows.push(['Activity', stateLabel(it.state || 'idle') + (it.yielded ? ' (yielding)' : '')]);
+    rows.push(['Payload', `${fmt(it.payload_t ?? 0, 1)} t (${String(it.material || 'waste').toUpperCase()})`]);
+    if (Number(it.payload_t || 0) > 0.1 && Number(it.grade_gt || 0) > 0) {
+      rows.push(['Load Grade', `${Number(it.grade_gt).toFixed(2)} ${S.gradeUnit}`]);
+    }
+    rows.push(['Destination', String(it.dest_label || 'Active Dump')]);
+    rows.push(['Loads Hauled', `${fmt(it.loads ?? 0)} loads`]);
+    rows.push(['Queue Wait', `Pit ${qMin} min · Dump ${dqMin} min`]);
+  } else if (hit.type === 'excavator') {
+    title = `Excavator EX${it.id}`;
+    rows.push(['Status', stateLabel(it.state || 'idle')]);
+    rows.push(['Utilization', `${Number(it.util_pct ?? 0).toFixed(1)}% (${(Number(it.busy_s || 0) / 3600).toFixed(1)} h busy)`]);
+    rows.push(['Bucket Payload', `${Number(it.bucket_t ?? 22.4).toFixed(1)} t / pass`]);
+    rows.push(['Loading Truck', it.truck_id ? `Haul Truck T${it.truck_id}` : 'Waiting for truck']);
+    rows.push(['Position', `x ${Number(it.x ?? 0).toFixed(0)} m, y ${Number(it.y ?? 0).toFixed(0)} m, z ${Number(it.z ?? 0).toFixed(1)} m`]);
+  } else if (hit.type === 'pit') {
     for (const r of (layout.roads || [])) downLines.push(r.points);
     for (const d of (layout.dumps || [])) {
       if (d.tip_point) {
@@ -5388,7 +5446,26 @@ function renderInspectorActions(hit, pinned) {
   }
 
   const it = hit.item;
-  if (hit.type === 'pit') {
+  if (hit.type === 'truck') {
+    title = `Haul Truck T${it.id}`;
+    const qMin = (Number(it.queue_time_s || 0) / 60).toFixed(1);
+    const dqMin = (Number(it.dump_queue_time_s || 0) / 60).toFixed(1);
+    rows.push(['Activity', stateLabel(it.state || 'idle') + (it.yielded ? ' (yielding)' : '')]);
+    rows.push(['Payload', `${fmt(it.payload_t ?? 0, 1)} t (${String(it.material || 'waste').toUpperCase()})`]);
+    if (Number(it.payload_t || 0) > 0.1 && Number(it.grade_gt || 0) > 0) {
+      rows.push(['Load Grade', `${Number(it.grade_gt).toFixed(2)} ${S.gradeUnit}`]);
+    }
+    rows.push(['Destination', String(it.dest_label || 'Active Dump')]);
+    rows.push(['Loads Hauled', `${fmt(it.loads ?? 0)} loads`]);
+    rows.push(['Queue Wait', `Pit ${qMin} min · Dump ${dqMin} min`]);
+  } else if (hit.type === 'excavator') {
+    title = `Excavator EX${it.id}`;
+    rows.push(['Status', stateLabel(it.state || 'idle')]);
+    rows.push(['Utilization', `${Number(it.util_pct ?? 0).toFixed(1)}% (${(Number(it.busy_s || 0) / 3600).toFixed(1)} h busy)`]);
+    rows.push(['Bucket Payload', `${Number(it.bucket_t ?? 22.4).toFixed(1)} t / pass`]);
+    rows.push(['Loading Truck', it.truck_id ? `Haul Truck T${it.truck_id}` : 'Waiting for truck']);
+    rows.push(['Position', `x ${Number(it.x ?? 0).toFixed(0)} m, y ${Number(it.y ?? 0).toFixed(0)} m, z ${Number(it.z ?? 0).toFixed(1)} m`]);
+  } else if (hit.type === 'pit') {
     const dep = Math.round(Number(it.depth ?? 25));
     const bat = Math.round(Number(it.batter_angle_deg ?? 70));
     const brm = Number(it.berm_width_m ?? 4);

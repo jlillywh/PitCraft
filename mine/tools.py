@@ -4819,6 +4819,7 @@ TOOLS: dict[str, Callable] = {
     "review_blueprint": review_blueprint,
     "snapshot_blueprint_plan": snapshot_blueprint_plan,
     "compare_blueprint_plans": compare_blueprint_plans,
+    "compare_scenarios": lambda world, sim_hours=24.0: __import__("mine.scenarios", fromlist=["compare_starter_scenarios"]).compare_starter_scenarios(world.cfg, sim_hours=sim_hours),
     "trigger_market_event": trigger_market_event,
     "respond_market_event": respond_market_event,
     "set_news_events": set_news_events,

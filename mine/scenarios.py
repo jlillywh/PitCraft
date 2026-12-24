@@ -148,3 +148,39 @@ def load_starter_scenario(world: "World", scenario_id: str) -> dict:
             "Start Day 1 safely: click 'Strip Topsoil' -> 'Free-Dig OB' -> 'Start', or ask the AI Tutor!"
         ),
     }
+
+
+def compare_starter_scenarios(cfg: dict, sim_hours: float = 24.0) -> dict:
+    """V77: Run all 3 commodity starter scenarios identically for `sim_hours` and return a KPI scorecard."""
+    from .world import World
+
+    hrs = max(1.0, min(168.0, float(sim_hours)))
+    rows: list[dict] = []
+    for sid, meta in STARTER_SCENARIOS.items():
+        w = World(cfg)
+        load_starter_scenario(w, sid)
+        w.sim.events.enabled = False
+        w.sim.run_for(hrs * 3600.0)
+        st = w.sim.stats()
+        rows.append({
+            "id": sid,
+            "title": meta["title"],
+            "deposit": meta["deposit"],
+            "route": meta["route"],
+            "sim_hours": round(hrs, 1),
+            "dug_t": round(float(st["tonnes_dug"]), 1),
+            "ore_processed_t": round(float(st["ore_processed_t"]), 1),
+            "capex_usd": round(float(st.get("capex_usd", 0.0)), 0),
+            "revenue_usd": round(float(st.get("revenue_usd", 0.0)), 0),
+            "opex_usd": round(float(st.get("total_cost_usd", st.get("operating_cost_usd", 0.0))), 0),
+            "net_cashflow_usd": round(float(st.get("net_cashflow_usd", st.get("project_cashflow_usd", 0.0))), 0),
+            "co2_kg_per_t": round(float(st.get("co2_kg_per_t", 0.0)), 2),
+            "water_balance_error_m3": float(st["water_balance_error_m3"]),
+            "mass_balance_error_t": float(st["mass_balance_error_t"]),
+        })
+    return {
+        "ok": True,
+        "sim_hours": round(hrs, 1),
+        "scenarios": rows,
+        "message": f"Benchmarked {len(rows)} starter scenarios over {hrs:.0f} h.",
+    }
