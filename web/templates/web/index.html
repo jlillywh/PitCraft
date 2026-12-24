@@ -34,6 +34,7 @@
           <a id="menu-export-report-md" class="menu-action" href="/api/export/report.md" download="pitcraft_engineering_report.md" role="menuitem" title="Download self-contained 3-pillar Mine Engineering Report (Markdown)">Export Engineering Report (MD)…</a>
           <a id="menu-export-timeseries-csv" class="menu-action" href="/api/export/timeseries.csv" download="pitcraft_timeseries.csv" role="menuitem" title="Download chronological cashflow, production &amp; TSF freeboard time-series as CSV">Export Time-Series CSV…</a>
           <a id="menu-export-bundle-zip" class="menu-action" href="/api/export/bundle.zip" download="pitcraft_engineering_bundle.zip" role="menuitem" title="Download complete lab bundle (Markdown report + Water, Economics &amp; Time-Series CSVs) as one ZIP">Export Full Lab Bundle (ZIP)…</a>
+          <a id="menu-export-student-lab" class="menu-action" href="/api/export/student_lab.md" download="pitcraft_student_lab.md" role="menuitem" title="Download 1-page classroom Student Lab Worksheet with 3-pillar KPIs, Mentor score &amp; reflection questions (Markdown)">Export Student Lab Worksheet (MD)…</a>
           <div class="menu-sep"></div>
           <div class="menu-group-lbl">Starter Scenarios</div>
           <button class="menu-action scenario-btn" data-scenario="gold_heap_leach" type="button" role="menuitem" title="Arid Gold Oxide Heap Leach mine (zero slurry, sulfide refractory lesson)">Gold Oxide Heap Leach</button>
@@ -95,6 +96,9 @@
           <div class="menu-group-lbl">Geological Analysis</div>
           <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-corelog">Geological Core Log…</button>
           <button class="menu-action" type="button" role="menuitem" data-proxy-click="btn-subsurface">Subsurface 3D Orebody…</button>
+          <div class="menu-sep"></div>
+          <div class="menu-group-lbl">Classroom Lab</div>
+          <button id="menu-compare-scenarios" class="menu-action" type="button" role="menuitem" title="Benchmark Gold Heap Leach, Copper Flotation &amp; Iron Beneficiation side by side">Compare 3 Scenarios Scorecard…</button>
         </div>
       </div>
 
@@ -199,10 +203,36 @@
     <div id="bp-prog-wrap" class="bp-prog-wrap" hidden><div id="bp-prog-fill"></div></div>
     <button id="btn-bp-schedule" type="button" class="bp-exit-btn" title="View full Stage 1-5 Blueprint and Construction Schedule">Schedule</button>
     <button id="btn-bp-mentor" type="button" class="bp-exit-btn" title="Run the Friendly AI Blueprint Mentor engineering checks">Mentor Review</button>
+    <button id="btn-bp-compare" type="button" class="bp-exit-btn" title="Snapshot Plan A and compare CAPEX, build hours, strip ratio &amp; Mentor grade against Plan B">Compare A/B</button>
     <button id="btn-bp-undo" type="button" class="bp-exit-btn" title="Undo the last unapproved planned Blueprint item or expansion draft" hidden>Undo Plan</button>
     <button id="btn-bp-approve" type="button" class="bp-approve-btn" hidden>Approve &amp; Build</button>
     <button id="btn-bp-exit" type="button" class="bp-exit-btn" hidden>Exit 2D</button>
   </aside>
+
+  <section id="bp-compare-panel" class="panel mentor-panel" hidden role="dialog" aria-modal="false" aria-label="Blueprint Plan Compare">
+    <div class="panel-head sub-header">
+      <h2>Blueprint Plan Compare <span id="bp-cmp-badge" class="wb-badge">Plan A vs B</span></h2>
+      <div class="head-btns">
+        <button id="btn-bp-save-a" type="button" class="sm-btn" title="Snapshot current Blueprint draft as Plan A">Save as Plan A</button>
+        <button id="btn-bp-cmp-refresh" type="button" class="sm-btn" title="Refresh side-by-side comparison">Refresh</button>
+        <button id="btn-bp-cmp-close" type="button" aria-label="Close Plan Compare" title="Close Plan Compare">×</button>
+      </div>
+    </div>
+    <div id="bp-cmp-rec" class="mentor-summary">Click "Save as Plan A" to snapshot your current Blueprint draft, then modify your layout to compare Plan B side by side.</div>
+    <div id="bp-cmp-body" class="bp-cmp-body"></div>
+  </section>
+
+  <section id="scorecard-panel" class="panel mentor-panel" hidden role="dialog" aria-modal="false" aria-label="3-Commodity Scenario Comparison Scorecard">
+    <div class="panel-head sub-header">
+      <h2>Scenario Scorecard <span id="scorecard-badge" class="wb-badge">24 h Benchmark</span></h2>
+      <div class="head-btns">
+        <button id="btn-scorecard-refresh" type="button" class="sm-btn" title="Re-run 24-hour benchmark across all 3 commodity starter mines">Re-run</button>
+        <button id="btn-scorecard-close" type="button" aria-label="Close Scenario Scorecard" title="Close Scenario Scorecard">×</button>
+      </div>
+    </div>
+    <div id="scorecard-summary" class="mentor-summary">Side-by-side 24 h benchmark of Gold Heap Leach, Copper Flotation, and Iron Beneficiation starter mines.</div>
+    <div id="scorecard-body" class="bp-cmp-body"></div>
+  </section>
 
   <section id="bp-schedule-panel" class="panel bp-schedule-panel" hidden role="dialog" aria-modal="false" aria-label="Blueprint and Construction Schedule">
     <div class="panel-head">

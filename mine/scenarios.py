@@ -70,7 +70,7 @@ def load_starter_scenario(world: "World", scenario_id: str) -> dict:
         tools.drill_grid(world, x=155.0, y=150.0, width=80.0, length=80.0, spacing_m=40.0, depth_m=50.0)
         _must_build(tools.propose_pit, x=155.0, y=150.0, width=90.0, length=80.0, depth=25.0, batter_angle_deg=70.0, berm_width_m=4.0)
         _must_build(tools.propose_topsoil_stockpile, x=50.0, y=155.0, width=70.0, length=60.0, lift_height=5.0)
-        _must_build(tools.propose_dump, x=330.0, y=260.0, width=100.0, length=90.0, lift_height=10.0)
+        _must_build(tools.propose_dump, x=330.0, y=260.0, width=100.0, length=90.0, lift_height=6.0)
         _must_build(tools.propose_stockpile, x=330.0, y=140.0, width=85.0, length=85.0, lift_height=10.0)
         _must_build(tools.propose_plant, x=200.0, y=290.0, width=70.0, length=45.0, route="heap_leach", throughput_tpd=8000.0, recovery=0.82)
         _must_build(tools.propose_haul_road, points=[[150.0, 185.0], [125.0, 185.0]])
@@ -88,7 +88,7 @@ def load_starter_scenario(world: "World", scenario_id: str) -> dict:
         tools.drill_grid(world, x=155.0, y=150.0, width=80.0, length=80.0, spacing_m=40.0, depth_m=60.0)
         _must_build(tools.propose_pit, x=155.0, y=150.0, width=90.0, length=80.0, depth=30.0, batter_angle_deg=68.0, berm_width_m=4.0)
         _must_build(tools.propose_topsoil_stockpile, x=50.0, y=155.0, width=70.0, length=60.0, lift_height=5.0)
-        _must_build(tools.propose_dump, x=330.0, y=260.0, width=100.0, length=90.0, lift_height=10.0)
+        _must_build(tools.propose_dump, x=330.0, y=260.0, width=100.0, length=90.0, lift_height=6.0)
         _must_build(tools.propose_stockpile, x=330.0, y=140.0, width=85.0, length=85.0, lift_height=10.0)
         _must_build(tools.propose_paf_dump, x=330.0, y=30.0, width=80.0, length=75.0, lift_height=10.0)
         _must_build(tools.propose_plant, x=200.0, y=290.0, width=70.0, length=45.0, route="flotation", throughput_tpd=6000.0, recovery=0.88)
@@ -147,4 +147,40 @@ def load_starter_scenario(world: "World", scenario_id: str) -> dict:
             f"Loaded starter scenario: {meta['title']}. {meta['lesson']} "
             "Start Day 1 safely: click 'Strip Topsoil' -> 'Free-Dig OB' -> 'Start', or ask the AI Tutor!"
         ),
+    }
+
+
+def compare_starter_scenarios(cfg: dict, sim_hours: float = 24.0) -> dict:
+    """V77: Run all 3 commodity starter scenarios identically for `sim_hours` and return a KPI scorecard."""
+    from .world import World
+
+    hrs = max(1.0, min(168.0, float(sim_hours)))
+    rows: list[dict] = []
+    for sid, meta in STARTER_SCENARIOS.items():
+        w = World(cfg)
+        load_starter_scenario(w, sid)
+        w.sim.events.enabled = False
+        w.sim.run_for(hrs * 3600.0)
+        st = w.sim.stats()
+        rows.append({
+            "id": sid,
+            "title": meta["title"],
+            "deposit": meta["deposit"],
+            "route": meta["route"],
+            "sim_hours": round(hrs, 1),
+            "dug_t": round(float(st["tonnes_dug"]), 1),
+            "ore_processed_t": round(float(st["ore_processed_t"]), 1),
+            "capex_usd": round(float(st.get("capex_usd", 0.0)), 0),
+            "revenue_usd": round(float(st.get("revenue_usd", 0.0)), 0),
+            "opex_usd": round(float(st.get("total_cost_usd", st.get("operating_cost_usd", 0.0))), 0),
+            "net_cashflow_usd": round(float(st.get("net_cashflow_usd", st.get("project_cashflow_usd", 0.0))), 0),
+            "co2_kg_per_t": round(float(st.get("co2_kg_per_t", 0.0)), 2),
+            "water_balance_error_m3": float(st["water_balance_error_m3"]),
+            "mass_balance_error_t": float(st["mass_balance_error_t"]),
+        })
+    return {
+        "ok": True,
+        "sim_hours": round(hrs, 1),
+        "scenarios": rows,
+        "message": f"Benchmarked {len(rows)} starter scenarios over {hrs:.0f} h.",
     }

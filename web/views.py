@@ -407,3 +407,14 @@ def api_export_bundle_zip(request):
     resp = HttpResponse(raw, content_type="application/zip")
     resp["Content-Disposition"] = 'attachment; filename="pitcraft_engineering_bundle.zip"'
     return resp
+
+
+@require_GET
+def api_export_student_lab_md(request):
+    """V89: Download a 1-page classroom Student Lab Worksheet in Markdown."""
+    from mine.report import build_student_lab_worksheet_md
+
+    md_text = build_student_lab_worksheet_md(get_world())
+    resp = HttpResponse(md_text, content_type="text/markdown; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="pitcraft_student_lab.md"'
+    return resp

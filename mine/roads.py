@@ -38,6 +38,7 @@ class RoadNetwork:
         self._next_node_id = 0
         self._next_road_id = 1
         self._path_cache: dict[tuple[int, int], Route | None] = {}
+        self._version: int = 0
 
     @classmethod
     def from_config(cls, cfg: dict) -> "RoadNetwork":
@@ -49,6 +50,7 @@ class RoadNetwork:
         self.nodes[nid] = (float(x), float(y))
         self.adj[nid] = {}
         self._path_cache.clear()
+        self._version += 1
         return nid
 
     def _add_edge(self, u: int, v: int) -> None:
@@ -60,6 +62,7 @@ class RoadNetwork:
         self.adj[u][v] = w
         self.adj[v][u] = w
         self._path_cache.clear()
+        self._version += 1
 
     def nearest_node(self, x: float, y: float, max_dist: float | None = None) -> int | None:
         """Return the id of the closest node within max_dist (or any distance if None)."""
@@ -178,6 +181,7 @@ class RoadNetwork:
         self.adj.clear()
         self.roads.clear()
         self._path_cache.clear()
+        self._version += 1
         self._next_node_id = 0
         for k, pts in kept:
             self._next_road_id = k
@@ -202,6 +206,7 @@ class RoadNetwork:
         self.adj.clear()
         self.roads.clear()
         self._path_cache.clear()
+        self._version += 1
         self._next_node_id = 0
         for k, pts in kept:
             self._next_road_id = k

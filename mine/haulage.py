@@ -19,6 +19,7 @@ from .config import bucket_payload_t, kmh_to_ms
 from .construction import BlueprintPlan, STAGE_EARLY_WORKS, STAGE_EXPANSION
 from .energy_blast import compute_energy_carbon_ledger, compute_kuz_ram
 from .events import EventEngine
+from .feedback import compute_feedback_alerts
 from .geology import TROY_OZ_G, BlockModel, Drillhole, grams_to_oz
 from .geotech import evaluate_pit_stability
 from .layout import MineLayout
@@ -29,6 +30,7 @@ from .plant import (
 )
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
+from .traffic import resolve_fleet_poses
 from .water import (
     CLIMATE_PROFILES,
     TailingsFacility,
@@ -3009,6 +3011,14 @@ class MineSim:
         return rx, ry, self.terrain.height_at(rx, ry)
 
     def _excavator_xyz(self, pit: Pit, route: Route, slot_idx: int = 0) -> tuple[float, float, float]:
+        cache = getattr(self, "_ex_xyz_cache", None)
+        if cache is None:
+            cache = {}
+            self._ex_xyz_cache = cache
+        ckey = (id(pit), pit.bench, pit.ptr, pit.complete, route.start, slot_idx)
+        hit = cache.get(ckey)
+        if hit is not None:
+            return hit
         cell = pit.current_cell()
         lx, ly = route.start
         if cell is None:
@@ -3016,7 +3026,11 @@ class MineSim:
         else:
             bx, by = self.terrain.cell_center(cell)
         if slot_idx <= 0:
-            return bx, by, pit.floor_elevation()
+            res = (bx, by, pit.floor_elevation())
+            if len(cache) > 64:
+                cache.clear()
+            cache[ckey] = res
+            return res
 
         # Place additional excavators (EX2, EX3...) on real remaining cells of the active bench
         # ~18-26 m away from EX1 so they never stack on EX1 or overhang a deeper Phase 1 hole.
@@ -3025,17 +3039,36 @@ class MineSim:
             b_done = pit.bench_dug_done[pit.bench]
             if b_ord.size > 1:
                 stride = max(1, b_ord.size // 180)
-                sub_ord = b_ord[::stride]
-                sub_done = b_done[::stride]
-                sample = sub_ord[~sub_done]
-                if sample.size == 0:
-                    sample = b_ord[~b_done][:180]
-                if sample.size > 0:
+                bcache = getattr(self, "_bench_stride_cache", None)
+                if bcache is None:
+                    bcache = {}
+                    self._bench_stride_cache = bcache
+                bkey = (id(pit), pit.bench, b_ord.size)
+                bentry = bcache.get(bkey)
+                if bentry is None:
+                    sub_ord = b_ord[::stride]
                     nx = self.terrain.nx
                     cs = self.terrain.cell
-                    sj, si = np.divmod(sample, nx)
-                    sx = (si + 0.5) * cs
-                    sy = (sj + 0.5) * cs
+                    sj, si = np.divmod(sub_ord, nx)
+                    bentry = ((si + 0.5) * cs, (sj + 0.5) * cs, stride)
+                    if len(bcache) > 16:
+                        bcache.clear()
+                    bcache[bkey] = bentry
+                all_sx, all_sy, stride = bentry
+                alive = ~b_done[::stride]
+                if np.any(alive):
+                    sx = all_sx[alive]
+                    sy = all_sy[alive]
+                else:
+                    sample = b_ord[~b_done][:180]
+                    if sample.size > 0:
+                        sj, si = np.divmod(sample, self.terrain.nx)
+                        sx = (si + 0.5) * self.terrain.cell
+                        sy = (sj + 0.5) * self.terrain.cell
+                    else:
+                        sx = np.empty(0, dtype=np.float64)
+                        sy = sx
+                if sx.size > 0:
                     dists = np.hypot(sx - bx, sy - by)
                     target_d = 22.0 * ((slot_idx + 1) // 2)
                     dx, dy = lx - bx, ly - by
@@ -3048,7 +3081,11 @@ class MineSim:
                         score = np.abs(dists - target_d) - np.where(side_proj >= 0.0, 3.0, 0.0)
                         score = np.where(valid, score, 1e9)
                         best_i = int(np.argmin(score))
-                        return float(sx[best_i]), float(sy[best_i]), pit.floor_elevation()
+                        res = (float(sx[best_i]), float(sy[best_i]), pit.floor_elevation())
+                        if len(cache) > 64:
+                            cache.clear()
+                        cache[ckey] = res
+                        return res
 
         # Fallback: space laterally along the bench (~20 m bay spacing) inside the pit
         dx, dy = lx - bx, ly - by
@@ -3060,7 +3097,11 @@ class MineSim:
         margin = 4.0
         x = min(max(bx + sign * rank * 20.0 * ux, px0 + margin), px0 + pw - margin)
         y = min(max(by + sign * rank * 20.0 * uy, py0 + margin), py0 + pl - margin)
-        return x, y, pit.floor_elevation()
+        res = (x, y, pit.floor_elevation())
+        if len(cache) > 64:
+            cache.clear()
+        cache[ckey] = res
+        return res
 
     def ramp_leg_length(
         self,
@@ -3520,8 +3561,20 @@ class MineSim:
     def pit_geotech(self, pit: Pit | None) -> dict | None:
         if pit is None:
             return None
+        w_share = self._pit_water_share_m3(pit)
+        g_cache = getattr(self, "_geotech_cache", None)
+        if g_cache is None:
+            g_cache = {}
+            self._geotech_cache = g_cache
+        gkey = (
+            id(pit), pit.depth, pit.bench_height, pit.batter_angle_deg, pit.berm_width_m,
+            pit.rect, self.dewatering_on, round(w_share, 2),
+        )
+        hit = g_cache.get(gkey)
+        if hit is not None:
+            return hit
         pd = self.cfg.get("pit_design", {})
-        return evaluate_pit_stability(
+        res = evaluate_pit_stability(
             depth_m=pit.depth,
             bench_height_m=pit.bench_height,
             batter_angle_deg=pit.batter_angle_deg,
@@ -3531,11 +3584,15 @@ class MineSim:
             oxide_depth_m=self.block_model.oxide_depth_m,
             transition_depth_m=self.block_model.transition_depth_m,
             dewatering_on=self.dewatering_on,
-            pit_water_m3=self._pit_water_share_m3(pit),
+            pit_water_m3=w_share,
             pit_area_m2=float(pit.rect[2] * pit.rect[3]),
             min_safe_fos=float(pd.get("min_safe_fos", 1.30)),
             critical_fos=float(pd.get("critical_fos", 1.10)),
         )
+        if len(g_cache) > 32:
+            g_cache.clear()
+        g_cache[gkey] = res
+        return res
 
     def _pit_wall_stability_hold(self, pit: Pit | None) -> dict | None:
         """Return geotechnical dict if an engineered benched pit's wall FoS drops below critical_fos."""
@@ -3561,353 +3618,7 @@ class MineSim:
 
     def feedback_alerts(self) -> list[dict]:
         """Return structured Phase 10 Cause -> Effect -> Fix operational feedback alerts."""
-        alerts: list[dict] = []
-        # -1. Phase 14 Blueprint & Staged Construction status banner
-        bp_snap = self.blueprint.snapshot()
-        if bp_snap["unapproved_tasks"] > 0:
-            alerts.append({
-                "id": "blueprint_awaiting_approval",
-                "severity": "info",
-                "source": "2D Blueprint Plan",
-                "target": "Staged Construction",
-                "cause": f"{bp_snap['unapproved_tasks']} planned item(s) staged (Est. CAPEX ${bp_snap['total_capex_usd']:,.0f}, {bp_snap['remaining_hours']:.0f} h)",
-                "effect": "Nothing is built until you approve the blueprint and run the simulator",
-                "message": f"Blueprint has {bp_snap['unapproved_tasks']} planned item(s) awaiting approval.",
-                "fix": "Click 'Approve & Build Mine' in the Blueprint bar to launch staged construction.",
-            })
-        elif bp_snap["active_task"] is not None:
-            at = bp_snap["active_task"]
-            alerts.append({
-                "id": "blueprint_building_active",
-                "severity": "info",
-                "source": at["stage_name"],
-                "target": at["label"],
-                "cause": f"{at['equipment_label']} building ({at['progress'] * 100:.0f}%, {bp_snap['built_tasks']}/{bp_snap['total_tasks']} done)",
-                "effect": "CAPEX burns progressively; mining unlocks automatically once Stage 1-3 finish",
-                "message": f"Building {at['label']} ({at['progress'] * 100:.0f}%) — {bp_snap['remaining_hours']:.1f} h remaining.",
-                "fix": "Watch 3D construction live or advance simulation time to complete build stages.",
-            })
-        # 0. Phase 13A Active Design Storm Surge Advisory
-        if self.active_storm is not None:
-            end_s = float(self.active_storm["start_s"]) + float(self.active_storm["duration_s"])
-            if float(self.env.now) < end_s - EPS:
-                rem_h = max(0.0, (end_s - float(self.env.now)) / 3600.0)
-                cur_mm_d = storm_intensity_mm_day(self.active_storm, float(self.env.now))
-                alerts.append({
-                    "id": "storm_surge_active",
-                    "severity": "throttle",
-                    "source": self.active_storm["label"],
-                    "target": "Site Water Balance",
-                    "cause": f"Storm surge active ({cur_mm_d:.0f} mm/day intensity, {rem_h:.1f} h remaining)",
-                    "effect": "Rapid inflow into Pit Sump, Water Ponds & TSF freeboard",
-                    "message": f"{self.active_storm['label']} active ({cur_mm_d:.0f} mm/day, {rem_h:.1f} h left) — monitor TSF freeboard & pond storage!",
-                    "fix": "Open Water Balance Diagram, verify Pit Dewatering ON, or stage a TSF dam raise / Evap Pond.",
-                })
-
-        # 1. Phase 10.2 Pit Sump Flooding & Wall Stability Interlocks
-        pit_chk = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
-        if pit_chk is not None:
-            if self._update_pit_flood_state(pit_chk):
-                depth = self._pit_water_depth_m(pit_chk)
-                flood_lim = self._feedback_cfg("pit_flood_depth_m", 1.0)
-                alerts.append({
-                    "id": "pit_bench_flooded",
-                    "severity": "halt",
-                    "source": "Pit Sump Water",
-                    "target": "Pit Excavators",
-                    "cause": f"Pit sump depth {depth:.2f} m > {flood_lim:.1f} m limit",
-                    "effect": "Active bench flooded — excavation halted",
-                    "message": f"Pit sump depth {depth:.2f} m exceeds {flood_lim:.1f} m operating limit — active bench flooded, excavation halted.",
-                    "fix": "Turn Pit Dewatering ON, add a Water Pond + Pump Station, or build Diversion Channels.",
-                })
-            gt_hold = self._pit_wall_stability_hold(pit_chk)
-            if gt_hold is not None:
-                crit = float(self.cfg.get("pit_design", {}).get("critical_fos", 1.10))
-                alerts.append({
-                    "id": "pit_wall_fos_hold",
-                    "severity": "halt",
-                    "source": "Pit Wall Geotech",
-                    "target": "Pit Excavators",
-                    "cause": f"Wall FoS {gt_hold['wall_fos']:.2f} < {crit:.2f} (ru={gt_hold['pore_pressure_ru']:.2f})",
-                    "effect": "Slope stability hold — excavation halted",
-                    "message": (
-                        f"Wall FoS {gt_hold['wall_fos']:.2f} < critical {crit:.2f} "
-                        f"(pore pressure ru={gt_hold['pore_pressure_ru']:.2f}) — excavation halted for slope safety."
-                    ),
-                    "fix": "Enable Pit Dewatering to lower pore pressure or redesign pit with flatter batter / wider berms.",
-                })
-
-        # 2. Phase 10.3 TSF Freeboard Safety Interlock
-        fb_halt = self._feedback_cfg("tsf_halt_freeboard_m", 0.5)
-        fb_thr = self._feedback_cfg("tsf_throttle_freeboard_m", 2.0)
-        for tid, tsf in sorted(self.mine_layout.tsfs.items()):
-            fb = tsf.freeboard_m
-            if fb < fb_halt - EPS:
-                alerts.append({
-                    "id": f"tsf_halt_{tid}",
-                    "severity": "halt",
-                    "source": f"TSF {tid}",
-                    "target": "Processing Plant",
-                    "cause": f"TSF freeboard {fb:.2f} m < {fb_halt:.1f} m critical limit",
-                    "effect": "Slurry discharge halted to prevent dam overtopping",
-                    "message": f"TSF {tid} freeboard critically low ({fb:.2f} m < {fb_halt:.1f} m) — slurry discharge halted to prevent overtopping!",
-                    "fix": "Pump supernatant water to an Evaporation/Contact Pond or build a second TSF.",
-                })
-            elif fb < fb_thr - EPS:
-                alerts.append({
-                    "id": f"tsf_throttle_{tid}",
-                    "severity": "throttle",
-                    "source": f"TSF {tid}",
-                    "target": "Processing Plant",
-                    "cause": f"TSF freeboard {fb:.2f} m < {fb_thr:.1f} m operating limit",
-                    "effect": "Plant slurry throughput throttled to 50%",
-                    "message": f"TSF {tid} freeboard low ({fb:.2f} m < {fb_thr:.1f} m) — plant slurry throughput throttled to 50%.",
-                    "fix": "Add Evaporation/Contact Pond + Pump Station to draw down TSF pond level.",
-                })
-            if tsf.setpoint_status == "blocked" and tsf.target_freeboard_m is not None:
-                alerts.append({
-                    "id": f"tsf_setpoint_blocked_{tid}",
-                    "severity": "throttle",
-                    "source": f"TSF {tid} Setpoint",
-                    "target": "Water Conveyance",
-                    "cause": f"TSF {tid} freeboard {fb:.2f} m below target {tsf.target_freeboard_m:.1f} m",
-                    "effect": "Cannot draw down TSF — no active downstream pipe/pump or receiving storage",
-                    "message": f"TSF {tid} drawdown setpoint ({tsf.target_freeboard_m:.1f} m FB) blocked: no downstream Water Pipe + Pump or receiving pond capacity.",
-                    "fix": "Build a Water Pipe + Pump Station from TSF to an Evaporation/Contact Pond, or raise TSF dam.",
-                })
-
-        eff_r_fb, eff_e_fb, storm_r_fb = self.effective_climate_rates()
-        has_diversion_fb = any(
-            str(ch.get("kind", "")) == "diversion" for ch in self.mine_layout.channels.values()
-        )
-        for wpid, wp_pond in sorted(self.mine_layout.water_ponds.items()):
-            if wp_pond.last_overflow_m3_day > 0.5 or (wp_pond.overflow_m3 > 1.0 and wp_pond.fill_pct >= 99.0):
-                in_rate = (
-                    float(self.last_water_rates.get("rain_m3_day", 0.0))
-                    + float(self.last_water_rates.get("runoff_m3_day", 0.0))
-                    + float(self.last_water_rates.get("gw_m3_day", 0.0))
-                )
-                ev_rate = float(self.last_water_rates.get("evap_m3_day", 0.0))
-                storm_tag = f" + {storm_r_fb:.0f} mm/d storm" if storm_r_fb > 0.1 else ""
-                driver = (
-                    f"inflows ({in_rate:,.0f} m³/d rain/runoff/GW{storm_tag}) > evap ({ev_rate:,.0f} m³/d)"
-                    if in_rate > ev_rate + 1.0
-                    else f"rain {eff_r_fb:.1f} vs evap {eff_e_fb:.1f} mm/d{storm_tag}"
-                )
-                target_lbl = "Pit Sump / Overflow" if self.zero_discharge else "River Discharge"
-                effect_lbl = (
-                    "Spilling excess water back into Pit Sump / downstream storage (zero-discharge)"
-                    if self.zero_discharge
-                    else "Discharging excess contact water off-site to river"
-                )
-                fix_lbl = (
-                    "Build a Diversion Channel (cuts site runoff 50%), add an Evaporation Pond (1.35x evap), or pump water to TSF."
-                    if not has_diversion_fb
-                    else "Add an Evaporation Pond (1.35x evap) + Water Pipe/Pump, or expand pond storage."
-                )
-                sev = "halt" if (not self.zero_discharge or self.water.overflow_to_pit_m3 > 1.0) else "throttle"
-                alerts.append({
-                    "id": f"pond_overflow_{wpid}",
-                    "severity": sev,
-                    "source": f"{wp_pond.label} {wpid}",
-                    "target": target_lbl,
-                    "cause": (
-                        f"{wp_pond.label} {wpid} overflowing ({wp_pond.overflow_m3:,.0f} m³ total, "
-                        f"+{wp_pond.last_overflow_m3_day:,.0f} m³/d) — {driver}"
-                    ),
-                    "effect": effect_lbl,
-                    "message": (
-                        f"{wp_pond.label} {wpid} overflowed ({wp_pond.overflow_m3:,.0f} m³): {driver}."
-                    ),
-                    "fix": fix_lbl,
-                })
-            elif wp_pond.fill_pct >= 85.0:
-                alerts.append({
-                    "id": f"pond_high_{wpid}",
-                    "severity": "throttle",
-                    "source": f"{wp_pond.label} {wpid}",
-                    "target": "Site Water Balance",
-                    "cause": f"{wp_pond.label} {wpid} at {wp_pond.fill_pct:.0f}% capacity ({wp_pond.freeboard_m:.2f} m freeboard left)",
-                    "effect": "Approaching spill crest — heavy rain or pit dewatering will cause overflow",
-                    "message": (
-                        f"{wp_pond.label} {wpid} is {wp_pond.fill_pct:.0f}% full "
-                        f"({wp_pond.freeboard_m:.2f} m freeboard left)."
-                    ),
-                    "fix": (
-                        "Build a Diversion Channel (−50% site runoff) or add an Evaporation Pond (1.35x evap) + Pump."
-                        if not has_diversion_fb
-                        else "Add an Evaporation Pond (1.35x evap) or connect a Water Pipe + Pump Station."
-                    ),
-                })
-            if wp_pond.setpoint_status == "blocked" and wp_pond.target_depth_m is not None:
-                alerts.append({
-                    "id": f"pond_setpoint_blocked_{wpid}",
-                    "severity": "throttle",
-                    "source": f"{wp_pond.label} {wpid}",
-                    "target": "Water Conveyance",
-                    "cause": f"Pond depth {wp_pond.water_depth_m:.2f} m > target {wp_pond.target_depth_m:.2f} m",
-                    "effect": "Drawdown blocked — no active outgoing pipe/pump or downstream space",
-                    "message": f"{wp_pond.label} {wpid} cannot pump down to {wp_pond.target_depth_m:.2f} m (no outgoing pipe/pump or receiving capacity).",
-                    "fix": "Connect an outgoing Water Pipe + Pump Station to another Pond/TSF, or disable Zero-Discharge.",
-                })
-
-        # 3. Phase 10.1 Dump & Ore Stockpile Capacity Backpressure (with clean hysteresis)
-        thr = self._feedback_cfg("stockpile_throttle_pct", 0.80)
-        resume_pct = max(0.80, min(0.995, self._feedback_cfg("stockpile_resume_pct", 0.96)))
-        has_upstream_hold = any(a["severity"] == "halt" for a in alerts)
-        for did, d in sorted(self.mine_layout.dumps.items()):
-            if d.kind == "topsoil":
-                continue
-            halted = self._pad_is_halted(did, d)
-            st = "full" if halted else d.capacity_state(thr)
-            raw_pct = min(100.0, d.fill_pct * 100.0)
-            disp_pct = min(99.5, raw_pct) if st == "high" else raw_pct
-            label = (
-                f"Ore Stockpile {did}" if d.kind == "ore"
-                else (f"PAF Dump {did}" if d.waste_class == "paf" else f"Waste Dump {did}")
-            )
-            if st == "full":
-                has_upstream_hold = True
-                alerts.append({
-                    "id": f"dump_full_{did}",
-                    "severity": "halt",
-                    "source": label,
-                    "target": "Pit Excavators",
-                    "cause": f"{label} full ({raw_pct:.1f}%, {d.placed_tonnes:,.0f} t)",
-                    "effect": f"Excavation held until reclaimed below {resume_pct * 100:.0f}%",
-                    "message": (
-                        f"{label} full ({raw_pct:.1f}%, {d.placed_tonnes:,.0f} t) — "
-                        f"excavation held until reclaimed below {resume_pct * 100:.0f}%."
-                    ),
-                    "fix": "Expand Processing Plant throughput or build another pad & haul road."
-                    if d.kind == "ore" else "Build an additional dump pad & haul road.",
-                })
-            elif st == "high":
-                alerts.append({
-                    "id": f"dump_high_{did}",
-                    "severity": "throttle",
-                    "source": label,
-                    "target": "Pit Excavators" if d.kind == "ore" else "Haulage",
-                    "cause": f"{label} at {disp_pct:.1f}% capacity",
-                    "effect": "Pit excavators throttled to 50% loading speed" if d.kind == "ore" else "Approaching engineered lift limit",
-                    "message": (
-                        f"{label} at {disp_pct:.1f}% capacity — throttling pit excavators to 50% loading speed."
-                        if d.kind == "ore"
-                        else f"{label} at {disp_pct:.1f}% capacity — approaching engineered lift limit."
-                    ),
-                    "fix": "Expand Plant (+2k t/d) or add a second Ore Stockpile."
-                    if d.kind == "ore" else "Plan an additional waste dump pad.",
-                })
-
-        # 4. Phase 10.4 Gold / Copper / Iron Ore-Domain Metallurgy & Mill Starvation Feedback
-        low_feed_h = max(0.5, self._feedback_cfg("mill_low_feed_hours", 4.0))
-        iron_spec = self._feedback_cfg("iron_spec_fe_pct", 52.0)
-        for pid, pl in sorted(self.mine_layout.plants.items()):
-            pl_name = f"{pl.route_spec['label']} {pid}"
-            if pl.last_mismatch_kind == "gold_sulfide_on_heap":
-                alerts.append({
-                    "id": f"met_mismatch_{pid}",
-                    "severity": "throttle",
-                    "source": "Ore Domain (Sulfide)",
-                    "target": pl_name,
-                    "cause": f"Refractory sulfide ore ({pl.last_mismatch_pct:.0f}%) fed to Oxide Heap Leach",
-                    "effect": f"Recovery collapsed to {pl.last_eff_recovery * 100:.0f}% — losing metal revenue",
-                    "message": f"Refractory sulfide ore ({pl.last_mismatch_pct:.0f}%) on Heap Leach collapsed recovery to {pl.last_eff_recovery * 100:.0f}%.",
-                    "fix": "Build a CIL/CIP Gold Mill for sulfide ore or raise cutoff above sulfide benches.",
-                })
-            elif pl.last_mismatch_kind == "copper_oxide_on_flotation":
-                alerts.append({
-                    "id": f"met_mismatch_{pid}",
-                    "severity": "throttle",
-                    "source": "Ore Domain (Oxide)",
-                    "target": pl_name,
-                    "cause": f"Oxidized ore ({pl.last_mismatch_pct:.0f}%) fed to Sulfide Flotation",
-                    "effect": f"Copper recovery dropped to {pl.last_eff_recovery * 100:.0f}% — losing Cu revenue",
-                    "message": f"Oxidized ore ({pl.last_mismatch_pct:.0f}%) in Flotation dropped Cu recovery to {pl.last_eff_recovery * 100:.0f}%.",
-                    "fix": "Process oxide cap via Heap Leach or mine deeper fresh sulfide benches.",
-                })
-            elif pl.last_mismatch_kind == "iron_low_grade_dilution":
-                alerts.append({
-                    "id": f"met_mismatch_{pid}",
-                    "severity": "throttle",
-                    "source": "Ore Grade (Fe)",
-                    "target": pl_name,
-                    "cause": f"Diluted iron feed ({pl.last_fe_grade_pct:.1f}% Fe < {iron_spec:.0f}% spec)",
-                    "effect": f"Higher tailings reject & -${pl.iron_revenue_penalty_usd:,.0f} Fe price penalty",
-                    "message": f"Sub-spec iron feed ({pl.last_fe_grade_pct:.1f}% Fe < {iron_spec:.0f}%) raised tailings reject and cut Fe revenue.",
-                    "fix": "Raise ore cutoff grade or tighten pit ore/waste selectivity.",
-                })
-            if pl.state == "starved" and (self.ore_dumped_t > EPS or self.ore_processed_t > EPS):
-                alerts.append({
-                    "id": f"mill_starved_{pid}",
-                    "severity": "halt",
-                    "source": "ROM Stockpile",
-                    "target": pl_name,
-                    "cause": "ROM ore stockpile empty (0.0 h feed buffer)",
-                    "effect": "Processing plant starved — zero metal revenue while G&A continues",
-                    "message": f"{pl_name} starved — ROM stockpile depleted (0.0 h buffer).",
-                    "fix": "Add haul trucks/excavator, blast ore bench, or lower cutoff grade.",
-                })
-            elif pl.low_feed:
-                alerts.append({
-                    "id": f"mill_low_feed_{pid}",
-                    "severity": "throttle",
-                    "source": "ROM Stockpile",
-                    "target": pl_name,
-                    "cause": f"ROM buffer critically low ({pl.rom_buffer_hours:.1f} h < {low_feed_h:.0f} h)",
-                    "effect": "Mill turndown to 75% to avoid circuit crash",
-                    "message": f"{pl_name} in low-feed turndown (75%): ROM buffer {pl.rom_buffer_hours:.1f} h < {low_feed_h:.0f} h.",
-                    "fix": "Increase pit ore delivery (add trucks/excavator) or lower cutoff grade.",
-                })
-
-        # 5. Phase 10.5 Haulage & Dump-Crest Congestion + Live Fleet Advisor
-        if self.loads_dumped >= 6 and self.env.now >= 1800.0 and not has_upstream_hold:
-            avg_dump_q_s = self.dump_queue_s / max(1, self.loads_dumped)
-            if avg_dump_q_s >= 60.0:
-                alerts.append({
-                    "id": "dump_crest_congestion",
-                    "severity": "throttle",
-                    "source": "Dump Crest Bays",
-                    "target": "Haul Fleet",
-                    "cause": f"Tipping bays congested ({avg_dump_q_s / 60.0:.1f} min/load wait)",
-                    "effect": "Trucks queueing at dump crest — lower haul productivity",
-                    "message": f"Dump crest tipping bays congested ({avg_dump_q_s / 60.0:.1f} min/load wait).",
-                    "fix": "Build an additional dump/stockpile pad or widen crest access.",
-                })
-
-            total_q_s = sum(t.queue_time_s for t in self.trucks)
-            avg_q_s = total_q_s / max(1, self.loads_dumped)
-            n_active_tr = max(1, len([t for t in self.trucks if not t.retire]))
-            avg_cycle_s = (self.env.now * n_active_tr) / max(1, self.loads_dumped)
-            q_share = avg_q_s / max(avg_cycle_s, 1.0)
-            q_warn = self._feedback_cfg("fleet_queue_warn_pct", 0.25)
-            idle_warn = self._feedback_cfg("fleet_idle_warn_pct", 0.35)
-            total_busy_s = sum(float(sl.get("busy_s", 0.0)) for sl in self._excavator_slots)
-            util = total_busy_s / max(self.env.now * max(1, len(self._excavator_slots)), 1.0)
-            if q_share >= q_warn and avg_q_s >= 180.0:
-                alerts.append({
-                    "id": "fleet_overtrucked",
-                    "severity": "info",
-                    "source": "Pit Loading Bays",
-                    "target": "Haul Fleet",
-                    "cause": f"Trucks queueing {avg_q_s / 60.0:.1f} min/load ({q_share * 100:.0f}% of cycle)",
-                    "effect": "Over-trucked fleet idling behind excavator",
-                    "message": f"Fleet Advisor: trucks waiting {avg_q_s / 60.0:.1f} min/load ({q_share * 100:.0f}% of cycle).",
-                    "fix": "Buy an additional Excavator (+$2.5M) or upgrade Bucket (+$0.6M).",
-                })
-            elif util < (1.0 - idle_warn) and self.pit is not None and not self.pit.complete:
-                idle_pct = max(0.0, (1.0 - util) * 100.0)
-                alerts.append({
-                    "id": "fleet_undertrucked",
-                    "severity": "info",
-                    "source": "Haul Fleet",
-                    "target": "Pit Excavators",
-                    "cause": f"Excavators idle {idle_pct:.0f}% waiting for trucks",
-                    "effect": "Under-utilized pit loading capacity",
-                    "message": f"Fleet Advisor: excavators idle {idle_pct:.0f}% waiting for haul trucks.",
-                    "fix": "Buy additional Haul Trucks (+$1.2M) to match excavator capacity.",
-                })
-        return alerts
+        return compute_feedback_alerts(self)
 
     def _truck_cutoff_grade(self, truck: Truck) -> float:
         """Return the truck's primary grade in cutoff units (Au g/t, AuEq g/t, Cu %, or Fe %)."""
@@ -4189,12 +3900,12 @@ class MineSim:
         base_width = float(ramp_cfg.get("width_m", 12.0))
         width_m = min(base_width, max(6.0, min(pw, pl) * 0.26))
         half_w = width_m * 0.5
-        max_inset = max(half_w + 0.5, min(pw, pl) * 0.34)
+        max_inset = max(half_w + 0.5, min(pw, pl) * 0.40)
         setback_per_m = (pit.setback / pit.bench_height) if pit.bench_height > EPS else 0.0
 
         def _inset_at(z_drop: float) -> float:
-            # Hug the stepped pit wall inward as depth increases while leaving an open bench floor
-            return min(max_inset, half_w + z_drop * setback_per_m * 0.48)
+            # Hug the real stepped pit wall bench setbacks inward as the spiral descends
+            return min(max_inset, half_w + z_drop * setback_per_m * 0.85)
 
         # Determine which pit wall (0=East, 1=South, 2=West, 3=North) the rim portal enters
         side_dists = [
@@ -4300,6 +4011,13 @@ class MineSim:
                 "heading": round(math.atan2(ly - y, lx - x), 4),
                 "state": st,
                 "truck_id": slot["truck_id"],
+                "busy_s": round(float(slot.get("busy_s", 0.0)), 1),
+                "util_pct": round(
+                    min(100.0, (float(slot.get("busy_s", 0.0)) / max(float(self.env.now), 1.0)) * 100.0),
+                    1,
+                ) if self.env.now > EPS else 0.0,
+                "bucket_t": round(float(self.bucket_t), 1),
+                "pit_id": self.active_pit_id,
             })
         return poses
 
@@ -4832,19 +4550,38 @@ class MineSim:
             "trucks": trucks_out,
         }
 
+    def truck_poses(
+        self,
+        excavator_poses: list[dict] | None = None,
+        layout_data: dict | None = None,
+    ) -> list[dict]:
+        """Return collision-free, lane-aligned, ramp-following poses for the full truck fleet."""
+        ex_poses = self.excavator_poses() if excavator_poses is None else excavator_poses
+        wall_ramp = None
+        if layout_data is not None:
+            for p in layout_data.get("pits", []):
+                if p.get("id") == self.active_pit_id and p.get("wall_ramp"):
+                    wall_ramp = p["wall_ramp"]
+                    break
+        elif self.pit is not None and self.active_pit_id is not None:
+            wall_ramp = self.build_pit_wall_ramp(self.pit, self.active_pit_id)
+        return resolve_fleet_poses(self, ex_poses, wall_ramp=wall_ramp)
+
     def snapshot(self) -> dict:
         idx, z = self.terrain.pop_dirty()
         blasted, unblasted = self.terrain.pop_blasted_dirty()
+        layout_data = self.layout()
+        ex_poses = self.excavator_poses()
         return {
             "time": round(self.env.now, 2),
-            "trucks": [self.truck_pose(t) for t in self.trucks],
-            "excavator": self.excavator_pose(),
-            "excavators": self.excavator_poses(),
+            "trucks": self.truck_poses(excavator_poses=ex_poses, layout_data=layout_data),
+            "excavator": ex_poses[0] if ex_poses else None,
+            "excavators": ex_poses,
             "topsoil_ops": self.topsoil_ops_snapshot(),
             "stats": self.stats(),
             "water_network": self.water_network_state(),
             "blueprint": self.blueprint.snapshot(),
-            "layout": self.layout(),
+            "layout": layout_data,
             "terrain_diff": {
                 "idx": idx,
                 "z": z,

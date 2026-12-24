@@ -1237,3 +1237,17 @@ body.hide-dh-labels .label-ore { display: none !important; }
   .mentor-panel .sm-btn { white-space: nowrap; padding: 2px 6px; font-size: 10.5px; }
   .head-btns { flex-shrink: 0; }
 }
+
+/* Stage V61–V64: Plan Compare table, Click-to-Focus Advisor pills & Touch canvas */
+#view canvas { touch-action: none; }
+.fb-pill.fb-clickable { cursor: pointer; transition: transform 0.12s ease, box-shadow 0.12s ease; }
+.fb-pill.fb-clickable:hover,
+.fb-pill.fb-clickable:focus-visible { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(15, 23, 42, 0.35); outline: 2px solid #38bdf8; }
+.fb-focus-chip { margin-left: 6px; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(255,255,255,0.18); white-space: nowrap; }
+.bp-cmp-body { padding: 8px 12px 12px; overflow-x: auto; }
+.bp-cmp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.bp-cmp-table th, .bp-cmp-table td { padding: 6px 8px; border-bottom: 1px solid rgba(148, 163, 184, 0.22); text-align: right; }
+.bp-cmp-table th:first-child, .bp-cmp-table td:first-child { text-align: left; font-weight: 600; }
+.bp-cmp-table .delta-good { color: #22c55e; font-weight: 600; }
+.bp-cmp-table .delta-bad { color: #f87171; font-weight: 600; }
+.bp-cmp-table .delta-flat { color: #94a3b8; }

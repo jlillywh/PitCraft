@@ -353,12 +353,32 @@ class MineLayout:
         """Shortest road route from pit to dump (tries primary access points, then any rim-touching road)."""
         lp = self.loading_points.get(pit_id)
         tp = self.tip_points.get(dump_id)
+        pit = self.pits.get(pit_id)
+        dump = self.dumps.get(dump_id)
+        rcache = getattr(self, "_route_between_cache", None)
+        if rcache is None:
+            rcache = {}
+            self._route_between_cache = rcache
+        rkey = (
+            getattr(self.roads, "_version", 0),
+            id(self.roads),
+            pit_id,
+            dump_id,
+            max_dist,
+            lp,
+            tp,
+            pit.rect if pit is not None else None,
+            dump.rect if dump is not None else None,
+        )
+        if rkey in rcache:
+            return rcache[rkey]
         if lp is not None and tp is not None:
             r = self.roads.shortest_path(lp, tp, max_dist=max_dist)
             if r is not None:
+                if len(rcache) > 64:
+                    rcache.clear()
+                rcache[rkey] = r
                 return r
-        pit = self.pits.get(pit_id)
-        dump = self.dumps.get(dump_id)
         if pit is None or dump is None:
             return None
         limit = self.access_m if max_dist is None else float(max_dist)
@@ -370,6 +390,9 @@ class MineLayout:
                 cand = self.roads.shortest_path(pn, dn)
                 if cand is not None and (best is None or cand.length < best.length):
                     best = cand
+        if len(rcache) > 64:
+            rcache.clear()
+        rcache[rkey] = best
         return best
 
     def conveyor_telemetry(self, cid: int, sim_time_s: float = 0.0) -> dict:
@@ -431,6 +454,7 @@ class MineLayout:
                     "setback_m": round(float(pit.setback), 2),
                     "n_benches": int(pit.n_benches),
                     "current_bench": int(min(pit.bench + 1, pit.n_benches)),
+                    "benches_progress": pit.bench_progress(),
                     "removed_bank_m3": round(float(pit.removed_bank_m3), 1),
                     "design_bank_m3": round(float(pit.design_volume_m3), 1),
                     "blasted_in_place_m3": round(float(pit.blasted_in_place_m3), 1),
@@ -459,6 +483,13 @@ class MineLayout:
                     "waste_class": dump.waste_class,
                     "rect": list(dump.rect),
                     "lift_height": dump.lift_height,
+                    "current_lift": int(dump.lift + 1),
+                    "lift_berm_m": round(float(getattr(dump, "lift_berm_m", 0.0)), 2),
+                    "repose_deg": round(float(getattr(dump, "repose_deg", 37.0)), 1),
+                    "max_built_height_m": (
+                        round(float((dump.terrain.flat[dump.order] - dump.base).max()), 2)
+                        if dump.placed_loose_m3 > 1e-9 else 0.0
+                    ),
                     "tonnes": round(dump.placed_tonnes, 1),
                     "loose_m3": round(dump.placed_loose_m3, 1),
                     "design_capacity_m3": round(dump.design_capacity_m3, 1),
@@ -508,6 +539,27 @@ class MineLayout:
                 dict(pm) for _, pm in sorted(self.pumps.items())
             ],
             "roads": self.roads.to_list(),
+            "road_items": [
+                {
+                    "id": int(rid),
+                    "points": [
+                        [round(float(self.roads.nodes[nid][0]), 2), round(float(self.roads.nodes[nid][1]), 2)]
+                        for nid in nids if nid in self.roads.nodes
+                    ],
+                    "length_m": round(
+                        sum(
+                            math.hypot(
+                                self.roads.nodes[b][0] - self.roads.nodes[a][0],
+                                self.roads.nodes[b][1] - self.roads.nodes[a][1],
+                            )
+                            for a, b in zip(nids, nids[1:])
+                            if a in self.roads.nodes and b in self.roads.nodes
+                        ),
+                        1,
+                    ),
+                }
+                for rid, nids in sorted(self.roads.roads.items())
+            ],
             "drillholes": [
                 dh.to_dict(cutoff_gt=cutoff_gt) for _, dh in sorted(self.drillholes.items())
             ],

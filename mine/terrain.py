@@ -1221,6 +1221,9 @@ class Pit:
         """Remove up to volume_m3 of bank material; return (bank_m3, metals, domains, paf_t)."""
         area = self.terrain.cell_area
         flat = self.terrain.flat
+        dirty_mask = self.terrain._dirty_mask
+        t_nx = self.terrain.nx
+        t_cell = self.terrain.cell
         want = float(volume_m3)
         got = 0.0
         metals = {"Au_g": 0.0, "Cu_t": 0.0, "Fe_t": 0.0}
@@ -1233,7 +1236,9 @@ class Pit:
             nonlocal paf_t
             if block_model is None or slice_vol <= 0.0:
                 return
-            cx, cy = self.terrain.cell_center(idx)
+            j_c, i_c = divmod(idx, t_nx)
+            cx = (i_c + 0.5) * t_cell
+            cy = (j_c + 0.5) * t_cell
             mass_t = slice_vol * density
             if _fast_geo is not None:
                 au, cu, fe, dom, is_paf = _fast_geo(cx, cy, z_mid)
@@ -1283,7 +1288,7 @@ class Pit:
                     self.ptr = k
 
             idx = int(b_order[k])
-            floor = b_surface[k] - self.bench_floor_offset(b)
+            floor = float(b_surface[k]) - self.bench_floor_offset(b)
             z_before = float(flat[idx])
             avail = (z_before - floor) * area
             blasted_avail = float(b_blasted[k])
@@ -1291,9 +1296,12 @@ class Pit:
             take = min(limit, want - got)
             if take > 0:
                 z_after = z_before - take / area
-                self.terrain.set_flat(idx, z_after)
+                flat[idx] = z_after
+                dirty_mask[idx] = True
+                self.terrain._has_dirty = True
                 got += take
-                _accum_geology(idx, take, 0.5 * (z_before + z_after))
+                if block_model is not None:
+                    _accum_geology(idx, take, 0.5 * (z_before + z_after))
                 if blasted_avail > EPS:
                     used_b = min(blasted_avail, take)
                     b_blasted[k] = max(0.0, blasted_avail - used_b)
@@ -1302,8 +1310,11 @@ class Pit:
                     z_cur = float(flat[idx])
                     snap_vol = (z_cur - floor) * area
                     got += snap_vol
-                    self.terrain.set_flat(idx, floor)
-                    _accum_geology(idx, snap_vol, 0.5 * (z_cur + floor))
+                    flat[idx] = floor
+                    dirty_mask[idx] = True
+                    self.terrain._has_dirty = True
+                    if block_model is not None:
+                        _accum_geology(idx, snap_vol, 0.5 * (z_cur + floor))
                 if blasted_avail > EPS:
                     b_blasted[k] = 0.0
                     self._mark_cell_unblasted(idx)
@@ -1356,6 +1367,30 @@ class Pit:
             density=float(density),
         )
 
+    def bench_progress(self) -> list[dict]:
+        """Per-bench excavation progress metadata for 3D stepped-wall rendering & tests."""
+        out: list[dict] = []
+        batter_run = (
+            0.0
+            if abs(self.batter_angle_deg - 90.0) <= EPS
+            else self.bench_height / math.tan(math.radians(self.batter_angle_deg))
+        )
+        for k, b_order in enumerate(self.bench_orders):
+            total = int(b_order.size)
+            rem = int(self.bench_remaining_cells[k]) if k < len(self.bench_remaining_cells) else 0
+            dug = max(0, total - rem)
+            frac = float(dug / total) if total > 0 else 1.0
+            out.append({
+                "bench": k + 1,
+                "depth_m": round(float(self.bench_floor_offset(k)), 2),
+                "inset_m": round(float(k * self.setback), 2),
+                "batter_run_m": round(float(batter_run), 2),
+                "berm_width_m": round(float(self.berm_width_m), 2),
+                "dug_frac": round(frac, 4),
+                "complete": rem == 0,
+            })
+        return out
+
     def _advance(self) -> None:
         if self.bench_remaining_cells[self.bench] <= 0:
             self.bench += 1
@@ -1374,7 +1409,7 @@ class Dump:
     def __init__(self, terrain: Terrain, x: float, y: float, width: float, length: float,
                  lift_height: float, tip_xy: tuple[float, float], kind: str = "waste",
                  waste_class: str | None = None, repose_deg: float = 90.0,
-                 max_lifts: int = 3):
+                 max_lifts: int = 3, lift_berm_m: float | None = None):
         if kind not in ("waste", "ore", "topsoil"):
             raise ValueError(f"Unknown dump kind {kind!r}; expected 'waste', 'ore', or 'topsoil'")
         if waste_class is None:
@@ -1390,6 +1425,12 @@ class Dump:
         self.max_lifts = max(1, int(max_lifts))
         self.kind = kind
         self.waste_class = wc
+        if lift_berm_m is None:
+            # Engineered waste dumps step inward with a 3.5 m catch bench between lifts;
+            # ore surge stockpiles remain continuous 37-deg repose cones; topsoil uses flat rows.
+            self.lift_berm_m = 3.5 if (kind == "waste" and self.repose_deg < 89.5) else 0.0
+        else:
+            self.lift_berm_m = max(0.0, float(lift_berm_m))
         cells = terrain.cells_in_rect(x, y, width, length)
         if cells.size == 0:
             raise ValueError("dump footprint is outside the terrain")
@@ -1450,7 +1491,8 @@ class Dump:
         return self.cells[np.lexsort((col, row))].copy()
 
     def _compute_max_heights(self, order: np.ndarray) -> np.ndarray:
-        """Per-cell maximum stable fill height above original ground for 37° angle-of-repose slopes."""
+        """Per-cell maximum stable fill height above original ground for 37° angle-of-repose slopes,
+        with horizontal inter-lift catch berms on engineered waste dumps so each lift forms a distinct bench."""
         if self.repose_deg >= 89.5:
             return np.full(order.size, np.inf, dtype=np.float64)
         tan_r = math.tan(math.radians(max(15.0, min(85.0, self.repose_deg))))
@@ -1463,6 +1505,13 @@ class Dump:
             np.minimum(cx - x0, (x0 + w) - cx),
             np.minimum(cy - y0, (y0 + l) - cy),
         )
+        if self.lift_berm_m > EPS and self.lift_height > EPS:
+            run_per_lift = self.lift_height / tan_r
+            cycle = run_per_lift + self.lift_berm_m
+            n_done = np.floor(d_edge / cycle)
+            rem = d_edge - n_done * cycle
+            h_in_lift = np.minimum(self.lift_height, rem * tan_r)
+            return np.maximum(0.4, n_done * self.lift_height + h_in_lift)
         # Ensure perimeter cells hold a gentle toe slope (>= 0.4 m) and rise cleanly at tan(repose_deg)
         return np.maximum(0.4, d_edge * tan_r)
 
@@ -1498,10 +1547,17 @@ class Dump:
     @property
     def design_capacity_m3(self) -> float:
         """Geometric design loose-volume capacity (m3) bounded by max_lifts & angle of repose."""
+        ckey = (self.max_lifts, self.cells.size, self.repose_deg, self.lift_height, self.lift_berm_m)
+        if getattr(self, "_design_cap_key", None) == ckey:
+            return self._design_cap_val
         if self.repose_deg >= 89.5:
-            return float(self.cells.size * self.terrain.cell_area * self.lift_height * self.max_lifts)
-        h_cap = np.minimum(self.max_lifts * self.lift_height, self._design_max_height)
-        return float(np.sum(np.maximum(0.0, h_cap)) * self.terrain.cell_area)
+            val = float(self.cells.size * self.terrain.cell_area * self.lift_height * self.max_lifts)
+        else:
+            h_cap = np.minimum(self.max_lifts * self.lift_height, self._design_max_height)
+            val = float(np.sum(np.maximum(0.0, h_cap)) * self.terrain.cell_area)
+        self._design_cap_key = ckey
+        self._design_cap_val = val
+        return val
 
     @property
     def fill_pct(self) -> float:

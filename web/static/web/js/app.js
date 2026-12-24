@@ -6,6 +6,16 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
+import {
+  decodeFloat32,
+  decodeUint8,
+  angleLerp,
+  fmt,
+  clock,
+  stateLabel,
+  ptToSegmentDist,
+  ptToPolylineDist,
+} from './geometry_utils.js';
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 100;
@@ -72,6 +82,9 @@ const camera = new THREE.PerspectiveCamera(50, 1, 1, 6000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.maxPolarAngle = Math.PI / 2 - 0.03;
 controls.enableDamping = true;
+// Stage V63: Explicit mobile pinch-zoom + two-finger pan touch bindings
+renderer.domElement.style.touchAction = 'none';
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
 // Soft atmospheric sky dome gradient for museum-diorama depth
 (function addSkyDome() {
@@ -326,20 +339,6 @@ const PAF_PILE = [0.46, 0.36, 0.52];
 const TOPSOIL_PILE = [0.30, 0.23, 0.15];
 const TAILINGS = [0.73, 0.71, 0.65];
 
-function decodeFloat32(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Float32Array(bytes.buffer);
-}
-
-function decodeUint8(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
 function isInRects(k, rects) {
   if (!rects.length) return false;
   const i = k % S.nx;
@@ -350,6 +349,22 @@ function isInRects(k, rects) {
     if (cx >= x && cx <= x + w && cy >= y && cy <= y + l) return true;
   }
   return false;
+}
+
+function terrainSlopeAt(k) {
+  const h = S.heights;
+  const nx = S.nx;
+  const ny = S.ny;
+  if (!h || nx < 2 || ny < 2) return 0;
+  const i = k % nx;
+  const j = (k - i) / nx;
+  const hL = i > 0 ? h[k - 1] : h[k];
+  const hR = i < nx - 1 ? h[k + 1] : h[k];
+  const hD = j > 0 ? h[k - nx] : h[k];
+  const hU = j < ny - 1 ? h[k + nx] : h[k];
+  const dxSpan = (i > 0 && i < nx - 1) ? (2.0 * S.cell) : S.cell;
+  const dySpan = (j > 0 && j < ny - 1) ? (2.0 * S.cell) : S.cell;
+  return Math.hypot((hR - hL) / dxSpan, (hU - hD) / dySpan);
 }
 
 function colourVertex(k, colours) {
@@ -363,19 +378,56 @@ function colourVertex(k, colours) {
       if (dz > -0.75) {
         c = SUBSOIL;
       } else {
-        const f = Math.min((-dz - 0.75) / 29, 1);
-        c = [0, 1, 2].map((n) => ROCK_TOP[n] + (ROCK_DEEP[n] - ROCK_TOP[n]) * f);
+        const depth = -dz;
+        const slope = terrainSlopeAt(k);
+        const f = Math.min((depth - 0.75) / 29, 1);
+        const benchIdx = Math.floor((depth + 0.25) / 5.0);
+        const strataTone = (benchIdx % 2 === 0) ? 1.0 : 0.90;
+        if (slope >= 0.55) {
+          // Steep cut bench batter face: darker exposed stratified rock wall
+          const wallFade = Math.min(1.0, (slope - 0.55) / 1.4);
+          const shade = (0.76 - 0.14 * wallFade) * strataTone;
+          c = [
+            (ROCK_TOP[0] + (ROCK_DEEP[0] - ROCK_TOP[0]) * f) * shade * 1.03,
+            (ROCK_TOP[1] + (ROCK_DEEP[1] - ROCK_TOP[1]) * f) * shade * 0.96,
+            (ROCK_TOP[2] + (ROCK_DEEP[2] - ROCK_TOP[2]) * f) * shade * 0.90,
+          ];
+        } else {
+          // Flat catch berm / working bench floor: lighter compacted dusty terrace
+          const liftLight = 1.12 * (0.96 + 0.04 * (benchIdx % 2));
+          c = [
+            (ROCK_TOP[0] + (ROCK_DEEP[0] - ROCK_TOP[0]) * f) * liftLight,
+            (ROCK_TOP[1] + (ROCK_DEEP[1] - ROCK_TOP[1]) * f) * liftLight,
+            (ROCK_TOP[2] + (ROCK_DEEP[2] - ROCK_TOP[2]) * f) * liftLight * 0.98,
+          ];
+        }
       }
     } else if (dz > 0.05) {
-      const f = Math.min(dz / 20, 1) * 0.12;
-      const base = isInRects(k, S.orePadRects)
+      const slope = terrainSlopeAt(k);
+      const isTsf = isInRects(k, S.tsfRects);
+      const isOre = isInRects(k, S.orePadRects);
+      const isPaf = isInRects(k, S.pafPadRects);
+      const isTopsoil = isInRects(k, S.topsoilPadRects);
+      const base = isOre
         ? ORE_PILE
-        : (isInRects(k, S.pafPadRects)
+        : (isPaf
           ? PAF_PILE
-          : (isInRects(k, S.topsoilPadRects)
+          : (isTopsoil
             ? TOPSOIL_PILE
-            : (isInRects(k, S.tsfRects) ? TAILINGS : WASTE)));
-      c = base.map((v) => v + f);
+            : (isTsf ? TAILINGS : WASTE)));
+      const liftStep = Math.floor(dz / 6.0);
+      const liftTint = Math.min(liftStep * 0.035, 0.14);
+      if (!isTsf && !isTopsoil && slope >= 0.42) {
+        // Steep 37-deg dump/stockpile repose batter face: darker rilled rock talus
+        const talusShade = 0.78 - Math.min(0.10, (slope - 0.42) * 0.12);
+        c = base.map((v) => (v + liftTint * 0.4) * talusShade);
+      } else if (!isTsf && !isTopsoil) {
+        // Flat compacted lift top & inter-lift catch berm terrace: crisp light deck
+        c = base.map((v) => (v + liftTint) * 1.10);
+      } else {
+        const f = Math.min(dz / 20, 1) * 0.12;
+        c = base.map((v) => v + f);
+      }
     } else {
       const span = S.zMaxOrig - S.zRef;
       if (span > 1.0) {
@@ -386,7 +438,7 @@ function colourVertex(k, colours) {
       }
     }
   }
-  const n = isBlasted ? (0.85 + 0.30 * S.noise[k]) : (0.9 + 0.2 * S.noise[k]);
+  const n = isBlasted ? (0.85 + 0.30 * S.noise[k]) : (0.92 + 0.16 * S.noise[k]);
   colours[3 * k] = Math.min(1, c[0] * n);
   colours[3 * k + 1] = Math.min(1, c[1] * n);
   colours[3 * k + 2] = Math.min(1, c[2] * n);
@@ -653,11 +705,28 @@ function applyTerrainDiff(diff) {
     const k = idx[n];
     S.heights[k] = diff.z[n];
     pos[3 * k + 1] = diff.z[n] - S.zRef;
-    colourVertex(k, col);
     if (k < minPos) minPos = k;
     if (k > maxPos) maxPos = k;
-    if (k < minCol) minCol = k;
-    if (k > maxCol) maxCol = k;
+  }
+  // Re-colour updated cells plus their 4-connected neighbours so batter/berm slope shading stays crisp
+  if (idx.length) {
+    const colTouched = new Set();
+    for (let n = 0; n < idx.length; n++) {
+      const k = idx[n];
+      if (k < 0 || k >= nCells) continue;
+      const i = k % S.nx;
+      const j = (k - i) / S.nx;
+      colTouched.add(k);
+      if (i > 0) colTouched.add(k - 1);
+      if (i < S.nx - 1) colTouched.add(k + 1);
+      if (j > 0) colTouched.add(k - S.nx);
+      if (j < S.ny - 1) colTouched.add(k + S.nx);
+    }
+    for (const k of colTouched) {
+      colourVertex(k, col);
+      if (k < minCol) minCol = k;
+      if (k > maxCol) maxCol = k;
+    }
   }
   for (const k of blasted) {
     if (k >= 0 && k < nCells) {
@@ -898,6 +967,7 @@ function buildLayout(layout) {
   });
   const width = 12;
   const roads = layout.roads || (layout.route && layout.route.length ? [layout.route] : []);
+  const laneDashMat = new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 3.5, gapSize: 3.0, transparent: true, opacity: 0.78 });
   for (const pts of roads) {
     if (!pts || pts.length < 2) continue;
     for (let k = 0; k < pts.length - 1; k++) {
@@ -914,6 +984,14 @@ function buildLayout(layout) {
       seg.position.copy(toV((x0 + x1) / 2, (y0 + y1) / 2, heightAt((x0 + x1) / 2, (y0 + y1) / 2) + 0.14));
       seg.receiveShadow = true;
       g.add(seg);
+      // Dashed yellow two-way traffic centerline separating loaded & empty haul lanes
+      const clPts = [
+        toV(x0, y0, heightAt(x0, y0) + 0.22),
+        toV(x1, y1, heightAt(x1, y1) + 0.22),
+      ];
+      const clLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(clPts), laneDashMat);
+      clLine.computeLineDistances();
+      g.add(clLine);
     }
     for (const [x, y] of pts) {
       const joint = new THREE.Mesh(new THREE.CircleGeometry(width / 2, 24), roadJointMat);
@@ -932,14 +1010,18 @@ function buildLayout(layout) {
   for (const pit of pits) {
     g.add(outline(pit.rect, 0xf2b632));
     const [px, py, pw, pl] = pit.rect;
-    // Draw stepped catch-berm terrace outlines inside the pit so benched walls are clear in 3D
+    // Draw stepped catch-berm terrace edge lines ONLY for benches actually excavated so far
+    // (avoids fake floating wireframe boxes on unexcavated ground while clearly delineating real berms)
     const sb = Number(pit.setback_m || 0);
     const nb = Number(pit.n_benches || 1);
+    const bProg = Array.isArray(pit.benches_progress) ? pit.benches_progress : null;
     if (sb > 0.1 && nb > 1) {
       for (let k = 1; k < nb; k++) {
+        const opened = bProg ? ((bProg[k]?.dug_frac || 0) > 0.01) : (k < Number(pit.current_bench || 1));
+        if (!opened) continue;
         const inset = k * sb;
         if (pw - 2 * inset > 2 && pl - 2 * inset > 2) {
-          g.add(outline([px + inset, py + inset, pw - 2 * inset, pl - 2 * inset], 0xb88628, 0.35));
+          g.add(outline([px + inset, py + inset, pw - 2 * inset, pl - 2 * inset], 0xd9a441, 0.28));
         }
       }
     }
@@ -972,7 +1054,7 @@ function buildLayout(layout) {
       });
 
       if (Number(wr.drop_m || 0) > 0.35) {
-        // Render sloped wall-hugging haul road deck, solid cut-rock wall bench support & inner safety windrow
+        // Render sloped wall-hugging haul road deck, smooth sloped cut-rock embankment wedge & inner safety windrow
         for (let i = 0; i < pts.length - 1; i++) {
           const [x1, y1, z1] = pts[i];
           const [x2, y2, z2] = pts[i + 1];
@@ -994,29 +1076,44 @@ function buildLayout(layout) {
           rGrp.rotation.y = yaw;
           rGrp.rotation.z = pitch;
           // Wide gravel running surface
-          rGrp.add(box(len3 + 0.9, 0.28, wSeg, pitRampRoadMat, 0, 0, 0));
+          rGrp.add(box(len3 + 0.8, 0.28, wSeg, pitRampRoadMat, 0, 0, 0));
 
           if (isWallSeg && i >= 1) {
             // Determine which side (+Z or -Z in local frame) faces the open pit center drop-off
             const mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5;
             const ux = (x2 - x1) / horiz, uy = (y2 - y1) / horiz;
-            // Local +Z corresponds to world (+uy, -ux) when rotated by yaw = atan2(uy, ux)
             const leftDot = (-uy) * (pitCx - mx) + ux * (pitCy - my);
             const windrowZ = leftDot >= 0 ? -(wSeg * 0.5 - 0.45) : (wSeg * 0.5 - 0.45);
-            rGrp.add(box(len3 + 0.6, 0.85, 0.85, pitWindrowMat, 0, 0.48, windrowZ));
+            rGrp.add(box(len3 + 0.5, 0.85, 0.85, pitWindrowMat, 0, 0.48, windrowZ));
           }
           g.add(rGrp);
 
-          // Solid cut-rock wall bench support underneath sloped wall segments so ramp is carved into pit walls
+          // Dashed yellow two-way lane centerline right on the spiral ramp surface
+          const rcLine = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([
+              toV(x1, y1, z1 + 0.36),
+              toV(x2, y2, z2 + 0.36),
+            ]),
+            laneDashMat
+          );
+          rcLine.computeLineDistances();
+          g.add(rcLine);
+
+          // Smooth trapezoidal cut-rock bench support underneath sloped wall segments (zero protruding box corners!)
           if (isWallSeg && i >= 1) {
-            const zMid = (z1 + z2) * 0.5;
-            const supH = Math.max(0.3, zMid - floorZ);
-            if (supH > 0.35) {
-              const sup = new THREE.Mesh(
-                new THREE.BoxGeometry(horiz + 1.2, supH, wSeg + 0.8),
-                pitRampCutMat
-              );
-              sup.position.copy(toV((x1 + x2) * 0.5, (y1 + y2) * 0.5, floorZ + supH * 0.5));
+            const h1 = Math.max(0.05, z1 - floorZ);
+            const h2 = Math.max(0.05, z2 - floorZ);
+            if (Math.max(h1, h2) > 0.35) {
+              const supShape = new THREE.Shape();
+              supShape.moveTo(0, 0);
+              supShape.lineTo(0, h1);
+              supShape.lineTo(horiz, h2);
+              supShape.lineTo(horiz, 0);
+              supShape.closePath();
+              const supGeo = new THREE.ExtrudeGeometry(supShape, { depth: wSeg + 0.6, bevelEnabled: false });
+              supGeo.translate(0, 0, -(wSeg + 0.6) * 0.5);
+              const sup = new THREE.Mesh(supGeo, pitRampCutMat);
+              sup.position.copy(toV(x1, y1, floorZ));
               sup.rotation.y = yaw;
               g.add(sup);
             }
@@ -1121,6 +1218,28 @@ function buildLayout(layout) {
           : (isOre ? 0xffd54f : (isPaf ? 0xc084fc : (isTopsoil ? 0x4ade80 : 0xffffff)))));
     g.add(outline(dump.rect, outlineCol));
     const [dx, dy, dw, dl] = dump.rect;
+    // Draw crisp engineered inter-lift catch-berm crest outlines for built waste-dump lifts
+    if (!isTopsoil && Number(dump.max_built_height_m || 0) > 1.5) {
+      const lh = Number(dump.lift_height || 10);
+      const lBerm = Number(dump.lift_berm_m || 0);
+      const repRad = (Math.max(15, Math.min(85, Number(dump.repose_deg || 37))) * Math.PI) / 180;
+      const runPerLift = lh / Math.tan(repRad);
+      const builtH = Number(dump.max_built_height_m || 0);
+      const nBuiltLifts = Math.max(1, Math.floor((builtH + 0.4) / lh));
+      const bermColor = isOre ? 0xd4a938 : (isPaf ? 0xa855f7 : 0xcbd5e1);
+      for (let li = 1; li <= nBuiltLifts; li++) {
+        const crestIn = li * runPerLift + (li - 1) * lBerm;
+        if (dw - 2 * crestIn > 6 && dl - 2 * crestIn > 6) {
+          g.add(outline([dx + crestIn, dy + crestIn, dw - 2 * crestIn, dl - 2 * crestIn], bermColor, 0.25));
+        }
+        if (lBerm > 0.5 && builtH > li * lh + 0.8) {
+          const toeIn = li * (runPerLift + lBerm);
+          if (dw - 2 * toeIn > 6 && dl - 2 * toeIn > 6) {
+            g.add(outline([dx + toeIn, dy + toeIn, dw - 2 * toeIn, dl - 2 * toeIn], 0x94a3b8, 0.22));
+          }
+        }
+      }
+    }
     // Phase 13C 3D visual: lush reclaimed green vegetation cover on rehabilitated waste/PAF dumps
     if (isRehab) {
       const rf = Math.min(1.0, Number(dump.rehab_frac));
@@ -1401,10 +1520,10 @@ function buildLayout(layout) {
         bladePivot: dozer.bladePivot,
         wedge: dozer.wedge,
         mound,
-        edgeX: crestX - ux * 2.2,
-        edgeY: crestY - uy * 2.2,
+        edgeX: crestX + ux * 4.5,
+        edgeY: crestY + uy * 4.5,
         ux, uy, lx, ly,
-        parkLat: Math.min(7.5, padW * 0.34),
+        parkLat: Math.min(8.5, padW * 0.36),
         pushDist: Math.max(5.0, activePush),
         active: dump.tonnes > 0 || Boolean(dump.tip_point),
         hasMaterial: dump.tonnes > 0,
@@ -1640,20 +1759,30 @@ function buildLayout(layout) {
       g.add(barge);
       S.tsfPonds.push({ mesh: barge, baseY: pondZ + 0.55 - S.zRef });
     }
-    // Perimeter tailings slurry spigot nozzle + grounded discharge stream on East embankment inner slope
-    const spigX = tx + tw - 2.0, spigY = ty + tl * 0.5;
+    // V86: 4-station rotating perimeter tailings slurry spigot manifold along East crest
+    const spigFracs = [0.22, 0.41, 0.59, 0.78];
+    const activeSpig = Number(tsf.active_spigot_index ?? 0) % spigFracs.length;
+    const spigX = tx + tw - 2.0;
     const spigZ = baseZ + h - 0.8;
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 5.0, 10), stackMat);
-    nozzle.rotation.z = Math.PI / 2;
-    nozzle.position.copy(toV(spigX, spigY, spigZ));
-    g.add(nozzle);
     const streamH = Math.max(2.0, spigZ - beachZ);
-    const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 2.2, streamH, 10, 1, true), slurryFoamMat.clone());
-    fan.rotation.z = -0.28;
-    fan.position.copy(toV(spigX - 3.0, spigY, beachZ + streamH * 0.5));
-    fan.visible = false;
-    g.add(fan);
-    S.tsfSpigots.push({ mesh: fan, phase: 0 });
+    for (let si = 0; si < spigFracs.length; si++) {
+      const sy = ty + tl * spigFracs[si];
+      const nozzle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.38, 0.44, 4.6, 8),
+        si === activeSpig ? agitatorMat : stackMat
+      );
+      nozzle.rotation.z = Math.PI / 2;
+      nozzle.position.copy(toV(spigX, sy, spigZ));
+      g.add(nozzle);
+      if (si === activeSpig) {
+        const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 2.2, streamH, 10, 1, true), slurryFoamMat.clone());
+        fan.rotation.z = -0.28;
+        fan.position.copy(toV(spigX - 3.0, sy, beachZ + streamH * 0.5));
+        fan.visible = false;
+        g.add(fan);
+        S.tsfSpigots.push({ mesh: fan, phase: si * 1.1 });
+      }
+    }
     const tsfLabel = label(
       `TSF ${tsf.id} (${fmt(tsf.solids_t)} t · pond ${fmt(tsf.pond_volume_m3)} m³ · FB ${Number(tsf.freeboard_m).toFixed(1)} m)`,
       'label label-facility'
@@ -2925,9 +3054,11 @@ function layoutStructuralKey(layout, bpStat) {
       p.id, p.rect, p.depth, p.bench_height, p.batter_angle_deg, p.berm_width_m,
       p.current_bench, p.ramp, p.topsoil_stripped, p.overburden_free_dig_done,
       p.pushback_count, p.loading_point, q(p.topsoil_stripped_m3, 200),
+      q(p.wall_ramp?.drop_m, 0.5),
     ]),
     dumps: (layout.dumps || []).map((d) => [
       d.id, d.kind, d.waste_class, d.rect, d.lift_height, d.max_lifts,
+      d.current_lift, q(d.max_built_height_m, 0.5),
       d.capacity_state, d.extension_count, d.tip_point,
       (d.tonnes || 0) > 0, q(d.loose_m3, 2500), q(d.rehab_frac, 0.05),
     ]),
@@ -2935,7 +3066,7 @@ function layoutStructuralKey(layout, bpStat) {
       pl.id, pl.rect, pl.route, pl.state, pl.throughput_tpd,
     ]),
     tsfs: (layout.tsfs || []).map((t) => [
-      t.id, t.rect, t.dam_height_m, t.min_freeboard_m, t.raises_count,
+      t.id, t.rect, t.dam_height_m, t.min_freeboard_m, t.raises_count, t.active_spigot_index,
       q(t.beach_height_m, 0.25), q(t.pond_depth_m, 0.20), q(t.freeboard_m, 0.25),
     ]),
     water_ponds: (layout.water_ponds || []).map((w) => [
@@ -4311,11 +4442,6 @@ function setTargets(state) {
   updateTopsoilCrewTargets(state.topsoil_ops);
 }
 
-function angleLerp(a, b, f) {
-  const d = Math.atan2(Math.sin(b - a), Math.cos(b - a));
-  return a + d * f;
-}
-
 function findNearestDumpRamp(x, y, maxDist = 45.0) {
   let best = null;
   let bestD = maxDist;
@@ -4403,6 +4529,59 @@ function visualGoalForEntity(entity, isTruck) {
       clampAboveGround(goal, 0.22);
       entity.obj.userData.wasBlastHeld = true;
       return { goal, heading: Math.atan2(-uy, -ux) };
+    }
+
+    // 00. Backend collision-prevention engine (mine/traffic.py): trust exact lane-offset,
+    // ramp-following, queued, zero-overlap coordinates directly (only lift onto elevated dump ramps).
+    if (t.traffic_resolved) {
+      if (t.material !== 'topsoil' && t.state === 'dump') {
+        const ramp = findNearestDumpRamp(t.x, t.y, 55.0);
+        if (ramp) {
+          const bayPattern = [0, -1, 1, -2, 2, -3, 3];
+          const step = Math.min(9.0, Math.max(7.2, ramp.maxLat));
+          const sameDump = [];
+          for (const [tid, trObj] of S.trucks) {
+            if (trObj.target && trObj.target.state === 'dump' &&
+                Math.hypot(trObj.target.x - t.x, trObj.target.y - t.y) < 35.0) {
+              sameDump.push(tid);
+            }
+          }
+          sameDump.sort((a, b) => a - b);
+          const rank = Math.max(0, sameDump.indexOf(t.id));
+          const bayLat = (bayPattern[rank % bayPattern.length] || 0) * step;
+          const bx = ramp.crestX - ramp.ux * 5.6 + ramp.lx * bayLat;
+          const by = ramp.crestY - ramp.uy * 5.6 + ramp.ly * bayLat;
+          goal.copy(toV(bx, by, ramp.topZ + 0.35));
+          clampAboveGround(goal, 0.22);
+          return { goal, heading: ramp.rampYaw + Math.PI };
+        }
+      }
+      if (t.material !== 'topsoil' && (t.state === 'haul' || t.state === 'return')) {
+        const ramp = findNearestDumpRamp(t.x, t.y, 22.0);
+        if (ramp) {
+          const dTip = Math.hypot(t.x - ramp.tipX, t.y - ramp.tipY);
+          if (dTip < 22.0) {
+            const frac = Math.max(0, Math.min(1, 1.0 - dTip / 22.0));
+            const laneShift = t.state === 'haul' ? -2.8 : 2.8;
+            const rx = ramp.startX + ramp.ux * (ramp.rampLen * frac) + ramp.lx * laneShift;
+            const ry = ramp.startY + ramp.uy * (ramp.rampLen * frac) + ramp.ly * laneShift;
+            let rz = ramp.roadZ + (ramp.topZ - ramp.roadZ) * frac;
+            if (Array.isArray(ramp.rampPts) && ramp.rampPts.length >= 2) {
+              const fIdx = frac * (ramp.rampPts.length - 1);
+              const i0 = Math.min(ramp.rampPts.length - 2, Math.floor(fIdx));
+              const tSeg = fIdx - i0;
+              rz = ramp.rampPts[i0].z + (ramp.rampPts[i0 + 1].z - ramp.rampPts[i0].z) * tSeg;
+            }
+            goal.copy(toV(rx, ry, rz + 0.35));
+            clampAboveGround(goal, 0.22);
+            return { goal, heading: t.state === 'haul' ? ramp.rampYaw : (ramp.rampYaw + Math.PI) };
+          }
+        }
+      }
+      const zPad = t.on_elevated_ramp ? 0.35 : 0.22;
+      goal.copy(toV(t.x, t.y, t.z + zPad));
+      clampAboveGround(goal, 0.22);
+      return { goal, heading: desiredHeading };
     }
 
     // 0. In-pit wide wall-hugging spiral ramp (ramp_down, ramp_up, and in-pit queue — never cut through solid walls!)
@@ -4578,7 +4757,10 @@ function moveToward(entity, f, isTruck = false) {
   const dist = o.position.distanceTo(goal);
   // Avoid jarring post-blast instant teleports across the pit wall; glide cleanly when returning from blast hold
   const returningFromBlast = Boolean(isTruck && o.userData.wasBlastHeld && S.blastEffects.length === 0);
-  if ((!o.userData.placed || dist > 55) && !returningFromBlast) {
+  // Snap cleanly when changing state across ramp corners or large hops so LERP never cuts across other trucks
+  const stateChanged = Boolean(isTruck && o.userData.lastState && o.userData.lastState !== t.state);
+  o.userData.lastState = t.state;
+  if ((!o.userData.placed || dist > 28 || (stateChanged && dist > 10)) && !returningFromBlast) {
     o.position.copy(goal);
     o.rotation.y = desiredHeading;
     o.userData.placed = true;
@@ -4592,7 +4774,7 @@ function moveToward(entity, f, isTruck = false) {
   // pushback bench relocations, haulage turns, or blast-hold returns while preserving elevated ramp decks).
   const onElevatedRamp = Boolean(
     isTruck && (
-      t.state === 'ramp_down' || t.state === 'ramp_up' || t.state === 'dump'
+      t.on_elevated_ramp || t.state === 'ramp_down' || t.state === 'ramp_up' || t.state === 'dump'
       || (t.state === 'queue' && t.in_pit)
       || ((t.state === 'haul' || t.state === 'return') && t.material !== 'topsoil'
           && findNearestDumpRamp(o.position.x, -o.position.z, 24.0))
@@ -4607,17 +4789,6 @@ function moveToward(entity, f, isTruck = false) {
 }
 
 // ---------------------------------------------------------------- HUD
-const fmt = (v, d = 0) => Number(v).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
-
-function clock(t) {
-  const day = Math.floor(t / 86400) + 1;
-  const s = Math.floor(t % 86400);
-  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-  const ss = String(s % 60).padStart(2, '0');
-  return `Day ${day} ${hh}:${mm}:${ss}`;
-}
-
 let autoBlastPending = false;
 let dewaterPending = false;
 let ardTreatPending = false;
@@ -4670,8 +4841,9 @@ function updatePitLakeVisual(s) {
   const depth = Number(s?.pit_water_depth_m ?? 0);
   const elev = s?.pit_water_elevation_m;
   const pit = pits[0];
+  const dewaterOn = s?.dewatering_on !== false;
   const key = pit && depth > 0.05 && elev != null
-    ? `${pit.id}:${pit.rect.join(',')}:${Number(elev).toFixed(2)}:${depth.toFixed(2)}`
+    ? `${pit.id}:${pit.rect.join(',')}:${Number(elev).toFixed(2)}:${depth.toFixed(2)}:${dewaterOn ? 1 : 0}`
     : 'none';
   if (key === lastPitLakeKey) return;
   lastPitLakeKey = key;
@@ -4690,6 +4862,39 @@ function updatePitLakeVisual(s) {
   lake.rotation.x = -Math.PI / 2;
   lake.position.copy(toV(x + w / 2, y + l / 2, Number(elev)));
   g.add(lake);
+
+  // V87: Floating Pit Dewatering Sump Pump Pontoon & Blue Rising Main Hose toward rim portal
+  if (dewaterOn) {
+    const px = x + w * 0.5, py = y + l * 0.5, pz = Number(elev);
+    const pontoon = new THREE.Mesh(
+      new THREE.BoxGeometry(4.6, 1.1, 3.2),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.35 })
+    );
+    pontoon.position.copy(toV(px, py, pz + 0.55));
+    g.add(pontoon);
+    const pumpHouse = new THREE.Mesh(
+      new THREE.BoxGeometry(2.4, 1.4, 1.8),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.5 })
+    );
+    pumpHouse.position.copy(toV(px, py, pz + 1.55));
+    g.add(pumpHouse);
+    const rimPt = Array.isArray(pit.loading_point) ? pit.loading_point : [x + w, y + l * 0.5];
+    const rimZ = S.heights ? heightAt(rimPt[0], rimPt[1]) + 0.4 : pz + 10.0;
+    const pStart = toV(px, py, pz + 1.4);
+    const pEnd = toV(rimPt[0], rimPt[1], rimZ);
+    const pipeVec = pEnd.clone().sub(pStart);
+    const pipeLen = pipeVec.length();
+    if (pipeLen > 1.0) {
+      const pipeMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, pipeLen, 8),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.4 })
+      );
+      pipeMesh.position.copy(pStart.clone().add(pEnd).multiplyScalar(0.5));
+      pipeMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), pipeVec.normalize());
+      g.add(pipeMesh);
+    }
+  }
+
   const tag = label(`Pit Lake (${depth.toFixed(1)} m · ${fmt(s.pit_water_m3 ?? 0)} m³)`, 'label label-facility');
   tag.position.copy(toV(x + w / 2, y + l / 2, Number(elev) + 2.5));
   g.add(tag);
@@ -4697,26 +4902,20 @@ function updatePitLakeVisual(s) {
   S.pitLakeGroup = g;
 }
 
-function ptToSegmentDist(px, py, ax, ay, bx, by) {
-  const dx = bx - ax, dy = by - ay;
-  const len2 = dx * dx + dy * dy;
-  if (len2 < 1e-9) return Math.hypot(px - ax, py - ay);
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-}
-
-function ptToPolylineDist(px, py, pts) {
-  let best = Infinity;
-  for (let i = 0; i < (pts || []).length - 1; i++) {
-    const d = ptToSegmentDist(px, py, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
-    if (d < best) best = d;
-  }
-  return best;
-}
-
 function hitTestComponent(x, y) {
   const layout = S.lastLayout;
   if (!layout) return null;
+  // V75: Live moving trucks & hydraulic excavators (within 8 m) take click priority so students can inspect live telemetry
+  for (const [eid, ex] of S.excavators) {
+    if (ex.target && Math.hypot(x - ex.target.x, y - ex.target.y) <= 8) {
+      return { type: 'excavator', id: eid, item: ex.target };
+    }
+  }
+  for (const [tid, tr] of S.trucks) {
+    if (tr.target && Math.hypot(x - tr.target.x, y - tr.target.y) <= 7.5) {
+      return { type: 'truck', id: tid, item: tr.target };
+    }
+  }
   // Point / small-footprint items first (pumps, drillholes)
   for (const pm of (layout.pumps || [])) {
     if (Math.hypot(x - pm.x, y - pm.y) <= 9) return { type: 'pump', id: pm.id, item: pm };
@@ -4757,7 +4956,7 @@ function hitTestComponent(x, y) {
     if (inRect(pit.rect)) return { type: 'pit', id: pit.id, item: pit };
   }
   // Haul roads last (so touching a dump/pit shows the facility)
-  for (const r of (layout.roads || [])) {
+  for (const r of (layout.road_items || [])) {
     if (ptToPolylineDist(x, y, r.points) <= 6) return { type: 'road', id: r.id, item: r };
   }
   return null;
@@ -4765,7 +4964,16 @@ function hitTestComponent(x, y) {
 
 function resolveHitItem(ref) {
   const layout = S.lastLayout;
-  if (!layout || !ref) return null;
+  if (!ref) return null;
+  if (ref.type === 'truck') {
+    const tr = S.trucks.get(ref.id);
+    return tr?.target ? { type: 'truck', id: ref.id, item: tr.target } : null;
+  }
+  if (ref.type === 'excavator') {
+    const ex = S.excavators.get(ref.id);
+    return ex?.target ? { type: 'excavator', id: ref.id, item: ex.target } : null;
+  }
+  if (!layout) return null;
   const map = {
     pit: layout.pits,
     dump: layout.dumps,
@@ -4776,7 +4984,7 @@ function resolveHitItem(ref) {
     water_pipe: layout.water_pipes,
     pump: layout.pumps,
     drillhole: layout.drillholes,
-    road: layout.roads,
+    road: layout.road_items || [],
     conveyor: layout.conveyors,
     pipeline: layout.pipelines,
   };
@@ -4790,7 +4998,29 @@ function describeComponent(hit) {
   const it = hit.item;
   const rows = [];
   let title = '';
-  if (hit.type === 'pit') {
+  if (hit.type === 'truck') {
+    title = `Haul Truck T${it.id}`;
+    const qMin = (Number(it.queue_time_s || 0) / 60).toFixed(1);
+    const dqMin = (Number(it.dump_queue_time_s || 0) / 60).toFixed(1);
+    rows.push(['Activity', stateLabel(it.state || 'idle') + (it.yielded ? ' (yielding)' : '')]);
+    rows.push(['Payload', `${fmt(it.payload_t ?? 0, 1)} t (${String(it.material || 'waste').toUpperCase()})`]);
+    if (Number(it.payload_t || 0) > 0.1 && Number(it.grade_gt || 0) > 0) {
+      rows.push(['Load Grade', `${Number(it.grade_gt).toFixed(2)} ${S.gradeUnit}`]);
+    }
+    rows.push(['Destination', String(it.dest_label || 'Active Dump')]);
+    rows.push(['Loads Hauled', `${fmt(it.loads ?? 0)} loads`]);
+    rows.push(['Queue Wait', `Pit ${qMin} min · Dump ${dqMin} min`]);
+    if (it.fuel_l_h != null) {
+      rows.push(['Fuel / CO₂e', `${Number(it.fuel_l_h).toFixed(1)} L/h · ${Number(it.co2_kg_h ?? 0).toFixed(0)} kg CO₂e/h`]);
+    }
+  } else if (hit.type === 'excavator') {
+    title = `Excavator EX${it.id}`;
+    rows.push(['Status', stateLabel(it.state || 'idle')]);
+    rows.push(['Utilization', `${Number(it.util_pct ?? 0).toFixed(1)}% (${(Number(it.busy_s || 0) / 3600).toFixed(1)} h busy)`]);
+    rows.push(['Bucket Payload', `${Number(it.bucket_t ?? 22.4).toFixed(1)} t / pass`]);
+    rows.push(['Loading Truck', it.truck_id ? `Haul Truck T${it.truck_id}` : 'Waiting for truck']);
+    rows.push(['Position', `x ${Number(it.x ?? 0).toFixed(0)} m, y ${Number(it.y ?? 0).toFixed(0)} m, z ${Number(it.z ?? 0).toFixed(1)} m`]);
+  } else if (hit.type === 'pit') {
     title = `Pit ${it.id}`;
     const [x, y, w, l] = it.rect;
     const curBench = it.current_bench ?? s.pit_bench ?? 0;
@@ -4987,7 +5217,29 @@ function computeConnectedNetwork(hit) {
     }
   };
 
-  if (hit.type === 'pit') {
+  if (hit.type === 'truck') {
+    title = `Haul Truck T${it.id}`;
+    const qMin = (Number(it.queue_time_s || 0) / 60).toFixed(1);
+    const dqMin = (Number(it.dump_queue_time_s || 0) / 60).toFixed(1);
+    rows.push(['Activity', stateLabel(it.state || 'idle') + (it.yielded ? ' (yielding)' : '')]);
+    rows.push(['Payload', `${fmt(it.payload_t ?? 0, 1)} t (${String(it.material || 'waste').toUpperCase()})`]);
+    if (Number(it.payload_t || 0) > 0.1 && Number(it.grade_gt || 0) > 0) {
+      rows.push(['Load Grade', `${Number(it.grade_gt).toFixed(2)} ${S.gradeUnit}`]);
+    }
+    rows.push(['Destination', String(it.dest_label || 'Active Dump')]);
+    rows.push(['Loads Hauled', `${fmt(it.loads ?? 0)} loads`]);
+    rows.push(['Queue Wait', `Pit ${qMin} min · Dump ${dqMin} min`]);
+    if (it.fuel_l_h != null) {
+      rows.push(['Fuel / CO₂e', `${Number(it.fuel_l_h).toFixed(1)} L/h · ${Number(it.co2_kg_h ?? 0).toFixed(0)} kg CO₂e/h`]);
+    }
+  } else if (hit.type === 'excavator') {
+    title = `Excavator EX${it.id}`;
+    rows.push(['Status', stateLabel(it.state || 'idle')]);
+    rows.push(['Utilization', `${Number(it.util_pct ?? 0).toFixed(1)}% (${(Number(it.busy_s || 0) / 3600).toFixed(1)} h busy)`]);
+    rows.push(['Bucket Payload', `${Number(it.bucket_t ?? 22.4).toFixed(1)} t / pass`]);
+    rows.push(['Loading Truck', it.truck_id ? `Haul Truck T${it.truck_id}` : 'Waiting for truck']);
+    rows.push(['Position', `x ${Number(it.x ?? 0).toFixed(0)} m, y ${Number(it.y ?? 0).toFixed(0)} m, z ${Number(it.z ?? 0).toFixed(1)} m`]);
+  } else if (hit.type === 'pit') {
     for (const r of (layout.roads || [])) downLines.push(r.points);
     for (const d of (layout.dumps || [])) {
       if (d.tip_point) {
@@ -5207,7 +5459,29 @@ function renderInspectorActions(hit, pinned) {
   }
 
   const it = hit.item;
-  if (hit.type === 'pit') {
+  if (hit.type === 'truck') {
+    title = `Haul Truck T${it.id}`;
+    const qMin = (Number(it.queue_time_s || 0) / 60).toFixed(1);
+    const dqMin = (Number(it.dump_queue_time_s || 0) / 60).toFixed(1);
+    rows.push(['Activity', stateLabel(it.state || 'idle') + (it.yielded ? ' (yielding)' : '')]);
+    rows.push(['Payload', `${fmt(it.payload_t ?? 0, 1)} t (${String(it.material || 'waste').toUpperCase()})`]);
+    if (Number(it.payload_t || 0) > 0.1 && Number(it.grade_gt || 0) > 0) {
+      rows.push(['Load Grade', `${Number(it.grade_gt).toFixed(2)} ${S.gradeUnit}`]);
+    }
+    rows.push(['Destination', String(it.dest_label || 'Active Dump')]);
+    rows.push(['Loads Hauled', `${fmt(it.loads ?? 0)} loads`]);
+    rows.push(['Queue Wait', `Pit ${qMin} min · Dump ${dqMin} min`]);
+    if (it.fuel_l_h != null) {
+      rows.push(['Fuel / CO₂e', `${Number(it.fuel_l_h).toFixed(1)} L/h · ${Number(it.co2_kg_h ?? 0).toFixed(0)} kg CO₂e/h`]);
+    }
+  } else if (hit.type === 'excavator') {
+    title = `Excavator EX${it.id}`;
+    rows.push(['Status', stateLabel(it.state || 'idle')]);
+    rows.push(['Utilization', `${Number(it.util_pct ?? 0).toFixed(1)}% (${(Number(it.busy_s || 0) / 3600).toFixed(1)} h busy)`]);
+    rows.push(['Bucket Payload', `${Number(it.bucket_t ?? 22.4).toFixed(1)} t / pass`]);
+    rows.push(['Loading Truck', it.truck_id ? `Haul Truck T${it.truck_id}` : 'Waiting for truck']);
+    rows.push(['Position', `x ${Number(it.x ?? 0).toFixed(0)} m, y ${Number(it.y ?? 0).toFixed(0)} m, z ${Number(it.z ?? 0).toFixed(1)} m`]);
+  } else if (hit.type === 'pit') {
     const dep = Math.round(Number(it.depth ?? 25));
     const bat = Math.round(Number(it.batter_angle_deg ?? 70));
     const brm = Number(it.berm_width_m ?? 4);
@@ -5437,6 +5711,71 @@ function renderInspectorActions(hit, pinned) {
       await callTool('toggle_pump', { pump_id: hit.id, active: !isOn });
       lastInspActionKey = '';
     });
+  } else if (hit.type === 'road') {
+    const pts = Array.isArray(it.points) ? it.points : [];
+    const curLen = Number(it.length_m || 0);
+    const maxG = Number(S.lastStats?.max_route_grade_pct || 0);
+    box.innerHTML = `
+      <div class="insp-edit-title">Reroute Haul Road ${hit.id} (Stage 5 Blueprint)</div>
+      <div class="insp-delta-preview">Current length ${curLen.toFixed(0)} m · Max site grade ${maxG.toFixed(1)}% · Pick 2+ new waypoints to stage a non-disruptive reroute.</div>
+      <div class="insp-edit-row">
+        <button id="btn-ed-road-reroute" type="button" class="insp-edit-btn">Pick New Waypoints</button>
+        <button id="btn-ed-road-detour" type="button" class="insp-edit-btn secondary" title="Draft a smooth +15 m midpoint detour in Stage 5 Blueprint">Draft +15 m Detour</button>
+      </div>
+    `;
+    box.hidden = false;
+    $('btn-ed-road-reroute')?.addEventListener('click', () => {
+      S.rerouteTarget = { type: 'road', id: hit.id };
+      setTool('reroute_road');
+      log(`Click 2+ waypoints on the map to reroute Haul Road ${hit.id}, then press Enter or Finish.`);
+    });
+    $('btn-ed-road-detour')?.addEventListener('click', async () => {
+      if (pts.length < 2) return;
+      const a = pts[0], b = pts[pts.length - 1];
+      const mx = (a[0] + b[0]) * 0.5, my = (a[1] + b[1]) * 0.5;
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const d = Math.hypot(dx, dy) || 1;
+      const nx = Math.max(8, Math.min(S.nx * S.cell - 8, mx - (dy / d) * 15));
+      const ny = Math.max(8, Math.min(S.ny * S.cell - 8, my + (dx / d) * 15));
+      await callTool('reroute_haul_road', {
+        road_id: hit.id,
+        points: [a, [Number(nx.toFixed(1)), Number(ny.toFixed(1))], b],
+        staged_blueprint: true,
+      });
+      lastInspActionKey = '';
+    });
+  } else if (hit.type === 'water_pipe') {
+    const pts = Array.isArray(it.points) ? it.points : [];
+    const curLen = Number(it.length_m || 0);
+    box.innerHTML = `
+      <div class="insp-edit-title">Reroute Water Pipe ${hit.id} (Stage 5 Blueprint)</div>
+      <div class="insp-delta-preview">Current length ${curLen.toFixed(0)} m · Pick 2+ new waypoints to stage a Stage 5 pipe reroute.</div>
+      <div class="insp-edit-row">
+        <button id="btn-ed-pipe-reroute" type="button" class="insp-edit-btn">Pick New Waypoints</button>
+        <button id="btn-ed-pipe-detour" type="button" class="insp-edit-btn secondary" title="Draft a smooth +15 m midpoint detour in Stage 5 Blueprint">Draft +15 m Detour</button>
+      </div>
+    `;
+    box.hidden = false;
+    $('btn-ed-pipe-reroute')?.addEventListener('click', () => {
+      S.rerouteTarget = { type: 'water_pipe', id: hit.id };
+      setTool('reroute_water_pipe');
+      log(`Click 2+ waypoints on the map to reroute Water Pipe ${hit.id}, then press Enter or Finish.`);
+    });
+    $('btn-ed-pipe-detour')?.addEventListener('click', async () => {
+      if (pts.length < 2) return;
+      const a = pts[0], b = pts[pts.length - 1];
+      const mx = (a[0] + b[0]) * 0.5, my = (a[1] + b[1]) * 0.5;
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const d = Math.hypot(dx, dy) || 1;
+      const nx = Math.max(8, Math.min(S.nx * S.cell - 8, mx - (dy / d) * 15));
+      const ny = Math.max(8, Math.min(S.ny * S.cell - 8, my + (dx / d) * 15));
+      await callTool('reroute_water_pipe', {
+        pipe_id: hit.id,
+        points: [a, [Number(nx.toFixed(1)), Number(ny.toFixed(1))], b],
+        staged_blueprint: true,
+      });
+      lastInspActionKey = '';
+    });
   } else {
     box.hidden = true;
     box.innerHTML = '';
@@ -5497,10 +5836,6 @@ $('btn-insp-close')?.addEventListener('click', () => {
   S.pinnedInspect = null;
   renderInspector(null, false);
 });
-
-function stateLabel(st) {
-  return String(st || '').replace(/_/g, ' ');
-}
 
 let lastCfChartKey = '';
 function renderCashflowChart(history, budget, cashBal, fmtUsdM) {
@@ -5653,17 +5988,18 @@ function updateHud(state) {
   $('s-ore-dumped').textContent = `${fmt(s.ore_dumped_t ?? 0)} t`;
   $('s-waste-dumped').textContent = `${fmt(s.waste_dumped_t ?? 0)} t`;
 
-  // Phase 10 Live Cause -> Effect -> Engineering Fix System Feedback Strip
+  // Phase 10 + V62 Click-to-Focus Live Cause -> Effect -> Engineering Fix System Feedback Strip
   const fbStrip = $('feedback-strip');
   if (fbStrip) {
     const alerts = Array.isArray(s.feedback_alerts) ? s.feedback_alerts : [];
+    S.lastAlerts = alerts;
     if (!alerts.length) {
       fbStrip.hidden = true;
       fbStrip.innerHTML = '';
     } else {
       fbStrip.hidden = false;
       const shown = alerts.slice(0, 2);
-      const html = shown.map((a) => {
+      const html = shown.map((a, idx) => {
         const sev = a.severity === 'halt' ? 'halt' : (a.severity === 'throttle' ? 'throttle' : 'info');
         const tag = sev === 'halt' ? 'HALT' : (sev === 'throttle' ? 'THROTTLE' : 'ADVISOR');
         const body = (a.cause && a.effect)
@@ -5673,12 +6009,12 @@ function updateHud(state) {
             `<span class="fb-effect">${escHtml(a.effect)}</span>`
           : `<span class="fb-link">${escHtml(a.source)} → ${escHtml(a.target)}:</span> <span>${escHtml(a.message)}</span>`;
         const fix = a.fix ? `<span class="fb-fix">Fix: ${escHtml(a.fix)}</span>` : '';
-        return `<div class="fb-pill fb-${sev}"><span class="fb-tag">${tag}</span><div class="fb-body">${body} ${fix}</div></div>`;
+        return `<div class="fb-pill fb-${sev} fb-clickable" role="button" tabindex="0" data-alert-idx="${idx}" title="Click to glide camera to bottleneck &amp; open Inspector fix drawer"><span class="fb-tag">${tag}</span><div class="fb-body">${body} ${fix}</div><span class="fb-focus-chip">↗ Focus</span></div>`;
       }).join('');
       const extra = alerts.length > 2 ? `<div class="fb-more">+${alerts.length - 2} more active feedback loop${alerts.length - 2 > 1 ? 's' : ''}</div>` : '';
       fbStrip.innerHTML = html + extra;
     }
-    for (const pid of ['event-modal', 'mentor-panel', 'bp-schedule-panel', 'campaign-panel', 'water-diagram-panel']) {
+    for (const pid of ['event-modal', 'mentor-panel', 'bp-schedule-panel', 'bp-compare-panel', 'scorecard-panel', 'campaign-panel', 'water-diagram-panel']) {
       positionPanelBelowFeedback($(pid));
     }
   }
@@ -7232,6 +7568,173 @@ $('btn-mentor-close')?.addEventListener('click', () => {
   if ($('mentor-panel')) $('mentor-panel').hidden = true;
 });
 
+// Stage V61: Blueprint Side-by-Side Plan Compare (Plan A vs Plan B)
+function renderBlueprintCompare(data) {
+  const panel = $('bp-compare-panel');
+  const recEl = $('bp-cmp-rec');
+  const bodyEl = $('bp-cmp-body');
+  const badgeEl = $('bp-cmp-badge');
+  if (!panel || !recEl || !bodyEl) return;
+  recEl.textContent = data.recommendation || data.message || '';
+  const a = data.plan_a;
+  const b = data.plan_b;
+  const d = data.deltas;
+  if (badgeEl) {
+    badgeEl.textContent = a ? `${a.mentor_grade} vs ${b?.mentor_grade || '–'}` : 'Save Plan A';
+  }
+  const fmtMoney = (v) => (v == null ? '–' : `$${fmt(Math.round(v))}`);
+  const fmtDelta = (v, suffix = '', invertGood = false) => {
+    if (v == null) return '<span class="delta-flat">–</span>';
+    if (Math.abs(v) < 1e-6) return `<span class="delta-flat">0${suffix}</span>`;
+    const cls = (invertGood ? v < 0 : v > 0) ? 'delta-good' : 'delta-bad';
+    const sign = v > 0 ? '+' : '';
+    const txt = suffix === '$'
+      ? `${v > 0 ? '+$' : '-$'}${fmt(Math.round(Math.abs(v)))}`
+      : `${sign}${typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(1) : v}${suffix}`;
+    return `<span class="${cls}">${txt}</span>`;
+  };
+  const srTxt = (v) => (v == null ? '–' : `${Number(v).toFixed(2)} : 1`);
+  bodyEl.innerHTML = `
+    <table class="bp-cmp-table">
+      <thead><tr><th>Metric</th><th>${escHtml(a ? a.name : 'Plan A (unsaved)')}</th><th>${escHtml(b ? b.name : 'Plan B (Current)')}</th><th>Delta (B − A)</th></tr></thead>
+      <tbody>
+        <tr><td>Est. CAPEX</td><td>${a ? fmtMoney(a.total_capex_usd) : '–'}</td><td>${b ? fmtMoney(b.total_capex_usd) : '–'}</td><td>${fmtDelta(d?.capex_delta_usd, '$', true)}</td></tr>
+        <tr><td>Build Time</td><td>${a ? `${Number(a.remaining_hours).toFixed(1)} h` : '–'}</td><td>${b ? `${Number(b.remaining_hours).toFixed(1)} h` : '–'}</td><td>${fmtDelta(d?.hours_delta, ' h', true)}</td></tr>
+        <tr><td>Est. Strip Ratio</td><td>${srTxt(a?.est_strip_ratio)}</td><td>${srTxt(b?.est_strip_ratio)}</td><td>${fmtDelta(d?.strip_ratio_delta, '', true)}</td></tr>
+        <tr><td>Mentor Grade</td><td>${a ? `${escHtml(a.mentor_grade)} (${a.mentor_score}/100)` : '–'}</td><td>${b ? `${escHtml(b.mentor_grade)} (${b.mentor_score}/100)` : '–'}</td><td>${fmtDelta(d?.score_delta, ' pts', false)}</td></tr>
+        <tr><td>Planned Items</td><td>${a ? a.total_tasks : '–'}</td><td>${b ? b.total_tasks : '–'}</td><td>${fmtDelta(d?.tasks_delta, '', true)}</td></tr>
+      </tbody>
+    </table>
+  `;
+  panel.hidden = false;
+  positionPanelBelowFeedback(panel);
+}
+
+async function openBlueprintCompare() {
+  const r = await callTool('compare_blueprint_plans', {});
+  if (r?.ok) renderBlueprintCompare(r);
+}
+$('btn-bp-compare')?.addEventListener('click', openBlueprintCompare);
+$('btn-bp-cmp-refresh')?.addEventListener('click', openBlueprintCompare);
+$('btn-bp-save-a')?.addEventListener('click', async () => {
+  const r = await callTool('snapshot_blueprint_plan', { name: 'Plan A' });
+  if (r?.ok) await openBlueprintCompare();
+});
+$('btn-bp-cmp-close')?.addEventListener('click', () => {
+  if ($('bp-compare-panel')) $('bp-compare-panel').hidden = true;
+});
+
+// Stage V83: 3-Commodity Scenario Comparison Scorecard Modal
+function renderScenarioScorecard(data) {
+  const panel = $('scorecard-panel');
+  const bodyEl = $('scorecard-body');
+  const sumEl = $('scorecard-summary');
+  if (!panel || !bodyEl) return;
+  const rows = Array.isArray(data?.scenarios) ? data.scenarios : [];
+  if (sumEl) sumEl.textContent = data?.message || 'Benchmarked starter scenarios.';
+  const fmtMoney = (v) => `${v < 0 ? '-' : ''}$${fmt(Math.round(Math.abs(v || 0)))}`;
+  bodyEl.innerHTML = `
+    <table class="bp-cmp-table">
+      <thead><tr><th>Scenario</th><th>Dug (t)</th><th>Milled (t)</th><th>CAPEX</th><th>Net CF</th><th>CO₂e (kg/t)</th><th>Action</th></tr></thead>
+      <tbody>
+        ${rows.map((r) => `
+          <tr>
+            <td>${escHtml(r.title)}</td>
+            <td>${fmt(r.dug_t)}</td>
+            <td>${fmt(r.ore_processed_t)}</td>
+            <td>${fmtMoney(r.capex_usd)}</td>
+            <td class="${r.net_cashflow_usd >= 0 ? 'delta-good' : 'delta-bad'}">${fmtMoney(r.net_cashflow_usd)}</td>
+            <td>${Number(r.co2_kg_per_t || 0).toFixed(2)}</td>
+            <td><button type="button" class="sm-btn sc-load-btn" data-sc="${escHtml(r.id)}">Load</button></td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+  bodyEl.querySelectorAll('.sc-load-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await callTool('load_scenario', { scenario_id: btn.dataset.sc });
+      panel.hidden = true;
+    });
+  });
+  panel.hidden = false;
+  positionPanelBelowFeedback(panel);
+}
+
+async function openScenarioScorecard() {
+  const panel = $('scorecard-panel');
+  const bodyEl = $('scorecard-body');
+  if (panel && bodyEl) {
+    panel.hidden = false;
+    bodyEl.textContent = 'Running 24 h benchmark across Gold, Copper, and Iron scenarios…';
+    positionPanelBelowFeedback(panel);
+  }
+  const r = await callTool('compare_scenarios', { sim_hours: 24 });
+  if (r?.ok) renderScenarioScorecard(r);
+}
+$('menu-compare-scenarios')?.addEventListener('click', openScenarioScorecard);
+$('btn-scorecard-refresh')?.addEventListener('click', openScenarioScorecard);
+$('btn-scorecard-close')?.addEventListener('click', () => {
+  if ($('scorecard-panel')) $('scorecard-panel').hidden = true;
+});
+
+// Stage V62: Click-to-Focus Bottleneck Advisor Alerts
+function focusFeedbackAlert(alertObj) {
+  if (!alertObj) return false;
+  const aid = String(alertObj.id || '');
+  if (aid === 'blueprint_awaiting_approval') {
+    openBlueprintMentor();
+    return true;
+  }
+  if (aid === 'storm_surge_active') {
+    $('menu-water-diagram')?.click();
+    return true;
+  }
+  let focus = alertObj.focus || null;
+  if (!focus) {
+    const mDump = aid.match(/^dump_(?:full|high)_(\d+)$/);
+    const mTsf = aid.match(/^tsf_(?:halt|throttle|setpoint_blocked)_(\d+)$/);
+    const mPond = aid.match(/^pond_(?:overflow|high|setpoint_blocked)_(\d+)$/);
+    const mPlant = aid.match(/^(?:met_mismatch|mill_starved|mill_low_feed)_(\d+)$/);
+    if (mDump) focus = { type: 'dump', id: Number(mDump[1]) };
+    else if (mTsf) focus = { type: 'tsf', id: Number(mTsf[1]) };
+    else if (mPond) focus = { type: 'water_pond', id: Number(mPond[1]) };
+    else if (mPlant) focus = { type: 'plant', id: Number(mPlant[1]) };
+    else if (aid.startsWith('pit_') || aid.startsWith('fleet_')) focus = { type: 'pit', id: (S.lastLayout?.pits?.[0]?.id || 1) };
+  }
+  if (!focus) return false;
+  const resolved = resolveHitItem(focus);
+  if (!resolved) return false;
+  const rect = resolved.item?.rect;
+  if (Array.isArray(rect) && rect.length >= 4) {
+    const cx = rect[0] + rect[2] * 0.5;
+    const cy = rect[1] + rect[3] * 0.5;
+    const cz = S.heights ? heightAt(cx, cy) : S.zRef;
+    const span = Math.max(rect[2], rect[3], 60);
+    glideCameraTo(toV(cx, cy, cz), toV(cx - span * 0.95, cy - span * 0.95, cz + Math.max(65, span * 0.85)), 0.72);
+  }
+  S.pinnedInspect = { type: resolved.type, id: resolved.id };
+  renderInspector(resolved, true);
+  return true;
+}
+
+$('feedback-strip')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('.fb-pill[data-alert-idx]');
+  if (!pill) return;
+  const idx = Number(pill.dataset.alertIdx);
+  const al = (S.lastAlerts || [])[idx];
+  if (al) focusFeedbackAlert(al);
+});
+$('feedback-strip')?.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter' && ev.key !== ' ') return;
+  const pill = ev.target.closest('.fb-pill[data-alert-idx]');
+  if (!pill) return;
+  ev.preventDefault();
+  const idx = Number(pill.dataset.alertIdx);
+  const al = (S.lastAlerts || [])[idx];
+  if (al) focusFeedbackAlert(al);
+});
+
 // Save / Load project panel
 async function refreshSavesList() {
   const sel = $('sel-load-name');
@@ -7307,7 +7810,7 @@ $('btn-clear-clicks').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- graphical map toolbar
 const RECT_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'water_pond', 'drill_grid', 'blast_strip']);
-const POLYLINE_TOOLS = new Set(['road', 'conveyor', 'pipeline', 'diversion', 'drainage', 'water_pipe']);
+const POLYLINE_TOOLS = new Set(['road', 'conveyor', 'pipeline', 'diversion', 'drainage', 'water_pipe', 'reroute_road', 'reroute_water_pipe']);
 const SINGLE_BUILD_TOOLS = new Set(['pit', 'dump', 'paf_dump', 'topsoil', 'stockpile', 'plant', 'tsf', 'water_pond', 'road', 'conveyor', 'pipeline', 'diversion', 'drainage', 'water_pipe', 'pump']);
 const TOOL_TITLES = {
   orbit: 'Orbit',
@@ -7680,6 +8183,16 @@ async function finishRoadDraft() {
   }
   const pts = S.roadDraft.map(([x, y]) => [Number(x.toFixed(1)), Number(y.toFixed(1))]);
   let r;
+  if (S.tool === 'reroute_road' && S.rerouteTarget?.type === 'road') {
+    r = await callTool('reroute_haul_road', { road_id: S.rerouteTarget.id, points: pts, staged_blueprint: true });
+    if (r.ok) { clearRoadDraft(); S.rerouteTarget = null; setTool('orbit'); }
+    return;
+  }
+  if (S.tool === 'reroute_water_pipe' && S.rerouteTarget?.type === 'water_pipe') {
+    r = await callTool('reroute_water_pipe', { pipe_id: S.rerouteTarget.id, points: pts, staged_blueprint: true });
+    if (r.ok) { clearRoadDraft(); S.rerouteTarget = null; setTool('orbit'); }
+    return;
+  }
   if (S.tool === 'conveyor') {
     r = await callTool('propose_conveyor', { points: pts });
   } else if (S.tool === 'pipeline') {
@@ -7730,6 +8243,16 @@ $('btn-road-finish')?.addEventListener('click', finishRoadDraft);
 $('btn-road-undo')?.addEventListener('click', () => { S.roadDraft.pop(); drawRoadDraft(); });
 $('btn-road-clear')?.addEventListener('click', clearRoadDraft);
 $('btn-link-autoroute')?.addEventListener('click', async () => {
+  if (S.tool === 'reroute_road' && S.rerouteTarget?.type === 'road') {
+    r = await callTool('reroute_haul_road', { road_id: S.rerouteTarget.id, points: pts, staged_blueprint: true });
+    if (r.ok) { clearRoadDraft(); S.rerouteTarget = null; setTool('orbit'); }
+    return;
+  }
+  if (S.tool === 'reroute_water_pipe' && S.rerouteTarget?.type === 'water_pipe') {
+    r = await callTool('reroute_water_pipe', { pipe_id: S.rerouteTarget.id, points: pts, staged_blueprint: true });
+    if (r.ok) { clearRoadDraft(); S.rerouteTarget = null; setTool('orbit'); }
+    return;
+  }
   if (S.tool === 'conveyor') {
     const r = await callTool('propose_conveyor', {});
     if (r.ok) clearRoadDraft();
@@ -7888,6 +8411,8 @@ window.addEventListener('keydown', (ev) => {
       ['event-modal', 'btn-event-close'],
       ['mentor-panel', 'btn-mentor-close'],
       ['bp-schedule-panel', 'btn-bp-sched-close'],
+      ['bp-compare-panel', 'btn-bp-cmp-close'],
+      ['scorecard-panel', 'btn-scorecard-close'],
       ['campaign-panel', 'btn-campaign-close'],
       ['save-panel', 'btn-save-close'],
       ['water-diagram-panel', 'btn-wb-close'],
@@ -8069,7 +8594,29 @@ function pick(ev) {
   if (x < 0 || y < 0 || x > S.nx * S.cell || y > S.ny * S.cell) return null;
   return { x, y, z: heightAt(x, y) };
 }
+// Stage V63: Mobile touch-gesture tracking (pinch-zoom, two-finger pan, accidental-tap guard & long-press inspect)
+const _activePointers = new Map();
+let _multiTouchActive = false;
+let _longPressTimer = null;
+let _longPressFired = false;
+
+function cancelLongPress() {
+  if (_longPressTimer) {
+    clearTimeout(_longPressTimer);
+    _longPressTimer = null;
+  }
+}
+
 renderer.domElement.addEventListener('pointermove', (ev) => {
+  if (_activePointers.has(ev.pointerId)) {
+    const prev = _activePointers.get(ev.pointerId);
+    if (Math.hypot(ev.clientX - prev.x, ev.clientY - prev.y) > 10) cancelLongPress();
+    _activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, type: ev.pointerType });
+  }
+  if (_multiTouchActive) {
+    clearDragPreview();
+    return;
+  }
   const p = pick(ev);
   S.hoverPt = p;
   $('cursor').textContent = p ? `x ${p.x.toFixed(0)} m, y ${p.y.toFixed(0)} m, z ${p.z.toFixed(1)} m` : 'x –, y –';
@@ -8077,27 +8624,72 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
     drawDragRect(S.dragStart, p);
   } else if (POLYLINE_TOOLS.has(S.tool) && S.roadDraft.length) {
     drawRoadDraft();
-  } else if (S.tool === 'orbit' && !S.pinnedInspect) {
+  } else if (S.tool === 'orbit' && !S.pinnedInspect && ev.pointerType !== 'touch') {
     const hit = p ? hitTestComponent(p.x, p.y) : null;
     renderInspector(hit, false);
   }
 });
 let downAt = null;
 renderer.domElement.addEventListener('pointerdown', (ev) => {
+  _activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, type: ev.pointerType });
+  if (_activePointers.size >= 2) {
+    _multiTouchActive = true;
+    downAt = null;
+    cancelLongPress();
+    clearDragPreview();
+    return;
+  }
   if (ev.button !== 0) return;
+  _longPressFired = false;
   downAt = [ev.clientX, ev.clientY];
   if (RECT_TOOLS.has(S.tool)) {
     const p = pick(ev);
     if (p) S.dragStart = p;
+  } else if (ev.pointerType === 'touch' && S.tool === 'orbit') {
+    cancelLongPress();
+    const snapEv = { clientX: ev.clientX, clientY: ev.clientY };
+    _longPressTimer = setTimeout(() => {
+      _longPressTimer = null;
+      if (_multiTouchActive || _activePointers.size !== 1) return;
+      const p = pick(snapEv);
+      const hit = p ? hitTestComponent(p.x, p.y) : null;
+      if (hit) {
+        _longPressFired = true;
+        S.pinnedInspect = { type: hit.type, id: hit.id };
+        renderInspector(hit, true);
+        if (navigator.vibrate) try { navigator.vibrate(15); } catch {}
+      }
+    }, 480);
   }
 });
+renderer.domElement.addEventListener('pointercancel', (ev) => {
+  _activePointers.delete(ev.pointerId);
+  cancelLongPress();
+  clearDragPreview();
+  downAt = null;
+  if (_activePointers.size === 0) _multiTouchActive = false;
+});
 renderer.domElement.addEventListener('pointerup', async (ev) => {
+  _activePointers.delete(ev.pointerId);
+  cancelLongPress();
+  if (_multiTouchActive) {
+    downAt = null;
+    clearDragPreview();
+    if (_activePointers.size === 0) _multiTouchActive = false;
+    return;
+  }
+  if (_longPressFired) {
+    _longPressFired = false;
+    downAt = null;
+    return;
+  }
   if (ev.button !== 0 || !downAt) {
     downAt = null;
     clearDragPreview();
     return;
   }
   const moved = Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]);
+  const tapTol = ev.pointerType === 'touch' ? 12 : 5;
   downAt = null;
   const p = pick(ev);
 
@@ -8160,7 +8752,7 @@ renderer.domElement.addEventListener('pointerup', async (ev) => {
     return;
   }
 
-  if (moved > 5 || !p) return;
+  if (moved > tapTol || !p) return;
 
   if (S.tool === 'drill') {
     await callTool('drill', {
@@ -9108,6 +9700,10 @@ function animate() {
 
 // Read-only 3D scene diagnostics for automated Modeler Journey & Visual Physics Audits
 window.__PITCRAFT_AUDIT__ = {
+  focusAlert(idx = 0) {
+    const al = (S.lastAlerts || [])[idx];
+    return focusFeedbackAlert(al);
+  },
   perf() {
     const n = _perfBuf.count || 1;
     const uArr = Array.from(_perfBuf.updateMs.subarray(0, n)).sort((a, b) => a - b);
