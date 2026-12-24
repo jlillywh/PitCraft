@@ -4753,7 +4753,10 @@ function moveToward(entity, f, isTruck = false) {
   const dist = o.position.distanceTo(goal);
   // Avoid jarring post-blast instant teleports across the pit wall; glide cleanly when returning from blast hold
   const returningFromBlast = Boolean(isTruck && o.userData.wasBlastHeld && S.blastEffects.length === 0);
-  if ((!o.userData.placed || dist > 55) && !returningFromBlast) {
+  // Snap cleanly when changing state across ramp corners or large hops so LERP never cuts across other trucks
+  const stateChanged = Boolean(isTruck && o.userData.lastState && o.userData.lastState !== t.state);
+  o.userData.lastState = t.state;
+  if ((!o.userData.placed || dist > 28 || (stateChanged && dist > 10)) && !returningFromBlast) {
     o.position.copy(goal);
     o.rotation.y = desiredHeading;
     o.userData.placed = true;

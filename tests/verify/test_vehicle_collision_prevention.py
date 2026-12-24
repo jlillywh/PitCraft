@@ -74,8 +74,8 @@ def test_obb_overlap_detects_real_collisions_and_clears_separate_lanes():
     assert obb_overlap(100, 100, 0.0, 10.0, 4.8, 108, 100, 0.0, 10.0, 4.8) is True
     # Opposing two-way lanes separated by 6.0 m laterally (> 4.8 m width): zero overlap!
     assert obb_overlap(100, 100 - ROAD_LANE_OFFSET_M, 0.0, 10.0, 4.8, 100, 100 + ROAD_LANE_OFFSET_M, math.pi, 10.0, 4.8) is False
-    # Vertically separated on different spiral ramp tiers (>= 4.5 m): zero overlap!
-    assert obb_overlap(100, 100, 0.0, 10.0, 4.8, 100, 100, 0.0, 10.0, 4.8, az=100.0, bz=95.0) is False
+    # Vertically separated on different multi-bench spiral ramp tiers (>= 8.0 m): zero overlap!
+    assert obb_overlap(100, 100, 0.0, 10.0, 4.8, 100, 100, 0.0, 10.0, 4.8, az=100.0, bz=91.5) is False
 
 
 def test_two_way_road_lanes_and_minimum_following_distance():

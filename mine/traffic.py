@@ -30,8 +30,8 @@ MIN_FOLLOW_DIST_M = 16.0      # minimum longitudinal center-to-center headway (6
 LOAD_BAY_OFFSET_M = 11.5      # spotting clearance from excavator center to truck center
 DUMP_BAY_SPACING_M = 9.0      # lateral center-to-center spacing between concurrent tipping bays
 INTERSECTION_ZONE_M = 14.0    # conflict envelope radius around road junctions
-VERTICAL_CLEARANCE_M = 4.5    # vertical separation threshold (e.g. multi-tier spiral ramps)
-OBB_SAFETY_PAD_M = 0.25       # extra safety margin around every vehicle OBB
+VERTICAL_CLEARANCE_M = 8.0    # only true multi-bench vertical tiers (>= 8 m) clear vertically
+OBB_SAFETY_PAD_M = 0.35       # extra safety margin around every vehicle OBB
 
 
 def _obb_axes_and_corners(
@@ -469,6 +469,16 @@ def resolve_fleet_poses(
         }
         if t.state == "queue" and t.in_pit:
             pose["queue_rank"] = sim.load_queue.index(t) if t in sim.load_queue else 0
+        # Track ramp arc-distance so SAT repulsion backs smoothly along the ramp without dropping off it
+        if t.state == "ramp_down" and ramp_pts is not None:
+            pose_ramp_s = ramp_lane_s.get(t.id, frac * ramp_total)
+        elif t.state == "queue" and t.in_pit and ramp_pts is not None:
+            rank = sim.load_queue.index(t) if t in sim.load_queue else 0
+            pose_ramp_s = ramp_total - (rank + 1) * queue_spacing - 4.0
+        else:
+            pose_ramp_s = None
+        pose["ramp_s"] = pose_ramp_s
+        pose["route_ref"] = route
         poses_by_id[t.id] = pose
 
     # 4. Intersection passing/yield check (loaded priority over empty near degree>=3 junctions)
@@ -524,21 +534,41 @@ def resolve_fleet_poses(
             ux, uy = math.cos(ph), math.sin(ph)
             rx, ry = uy, -ux  # right-hand shoulder normal
             found = False
-            # Try backing smoothly along current travel lane first, then right-shoulder turnout bays
-            for step_lat in (0.0, 6.5, -6.5, 13.0, -13.0, 20.0, -20.0, 27.0, -27.0):
-                for step_back in (0.0, 6.0, 12.0, 18.0, 24.0, 32.0, 40.0, -8.0, -16.0):
-                    if step_lat == 0.0 and step_back == 0.0:
+            # 1) If truck is on the spiral pit ramp, back smoothly along the ramp polyline first
+            if p.get("on_elevated_ramp") and ramp_pts is not None and ramp_cum is not None and p.get("ramp_s") is not None:
+                base_s = float(p["ramp_s"])
+                r_ref = p.get("route_ref") or sim.route
+                for back_m in (6.0, 12.0, 18.0, 24.0, 32.0, 42.0, 54.0, 68.0):
+                    cand_s = base_s - back_m
+                    if cand_s >= 4.0:
+                        cx, cy, cz, ch = sample_wall_ramp_3d(ramp_pts, ramp_cum, cand_s, right_lane_offset=ramp_lane)
+                    elif r_ref is not None:
+                        cx, cy, ch = _road_point_in_lane(r_ref, min(max(r_ref.length, 1.0), 4.0 - cand_s), reverse=True)
+                        cz = sim.terrain.height_at(cx, cy)
+                    else:
                         continue
-                    cx = min(max(px - ux * step_back + rx * step_lat, 2.0), max_x)
-                    cy = min(max(py - uy * step_back + ry * step_lat, 2.0), max_y)
-                    cz = pz if (p["on_elevated_ramp"] and step_lat == 0.0 and abs(step_back) <= 12.0) else sim.terrain.height_at(cx, cy)
-                    if not _conflicts(cx, cy, cz, ph):
-                        p["x"], p["y"], p["z"] = cx, cy, cz
+                    if not _conflicts(cx, cy, cz, ch):
+                        p["x"], p["y"], p["z"], p["heading"] = cx, cy, cz, ch
+                        p["on_elevated_ramp"] = cand_s >= 4.0
                         p["yielded"] = True
                         found = True
                         break
-                if found:
-                    break
+            # 2) Otherwise back smoothly along current travel lane first, then right-shoulder turnout bays
+            if not found:
+                for step_lat in (0.0, 6.5, -6.5, 13.0, -13.0, 20.0, -20.0, 27.0, -27.0):
+                    for step_back in (0.0, 6.0, 12.0, 18.0, 24.0, 32.0, 40.0, -8.0, -16.0):
+                        if step_lat == 0.0 and step_back == 0.0:
+                            continue
+                        cx = min(max(px - ux * step_back + rx * step_lat, 2.0), max_x)
+                        cy = min(max(py - uy * step_back + ry * step_lat, 2.0), max_y)
+                        cz = pz if (p["on_elevated_ramp"] and step_lat == 0.0 and abs(step_back) <= 12.0) else sim.terrain.height_at(cx, cy)
+                        if not _conflicts(cx, cy, cz, ph):
+                            p["x"], p["y"], p["z"] = cx, cy, cz
+                            p["yielded"] = True
+                            found = True
+                            break
+                    if found:
+                        break
             if not found:
                 # Ultimate radial ring fallback guarantees strict 0-overlap even at extreme density
                 for rad in range(14, 120, 7):
@@ -557,12 +587,14 @@ def resolve_fleet_poses(
 
         placed.append((p["x"], p["y"], p["z"], p["heading"], TRUCK_LENGTH_M, TRUCK_WIDTH_M))
 
-    # Preserve original sim.trucks order and round coordinates cleanly
+    # Preserve original sim.trucks order and round coordinates cleanly (strip internal helper keys)
     out: list[dict] = []
     for t in sim.trucks:
         p = poses_by_id.get(t.id)
         if p is None:
             continue
+        p.pop("ramp_s", None)
+        p.pop("route_ref", None)
         p["x"] = round(p["x"], 2)
         p["y"] = round(p["y"], 2)
         p["z"] = round(p["z"], 2)

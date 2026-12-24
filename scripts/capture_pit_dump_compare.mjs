@@ -113,16 +113,18 @@ async function main() {
     };
 
     await api('/api/tool', { name: 'set_news_events', args: { enabled: false } });
-    // Build a deep 4-bench stepped open pit (120x100 m, 20 m deep, 70° batter, 4 m berm) + large multi-lift waste dump (90x85 m, 6 m lifts)
-    await stage('propose_pit', { x: 80, y: 145, width: 120, length: 100, depth: 20, batter_angle_deg: 70, berm_width_m: 4 });
-    await stage('propose_dump', { x: 295, y: 145, width: 95, length: 90, lift_height: 6 });
-    await stage('propose_haul_road', { points: [[205, 195], [250, 195], [290, 195]] });
+    // Build a deep 4-bench stepped open pit (120x100 m, 20 m deep, 70° batter, 4 m berm) + spacious multi-lift waste dump (125x110 m, 6 m lifts)
+    await stage('propose_pit', { x: 75, y: 145, width: 120, length: 100, depth: 20, batter_angle_deg: 70, berm_width_m: 4 });
+    await stage('propose_dump', { x: 295, y: 135, width: 125, length: 110, lift_height: 6 });
+    await stage('propose_haul_road', { points: [[200, 195], [245, 195], [290, 195]] });
     await api('/api/tool', { name: 'assign_excavator', args: { pit_id: 1, dump_id: 1 } });
     await api('/api/tool', { name: 'buy_excavator', args: {} });
     await api('/api/tool', { name: 'set_fleet', args: { count: 8 } });
     await api('/api/command', { text: 'autoblast on' });
-    // Dig deeply into Bench 3 (15m deep) while building Waste Dump into Lift 2/3!
-    await api('/api/command', { text: 'advance 85 h' });
+    // Dig deeply into Bench 3 (15m deep, multi-wall spiral ramp!) while building Waste Dump into Lift 3!
+    await api('/api/command', { text: 'advance 115 h' });
+    await api('/api/command', { text: 'speed 10' });
+    await api('/api/command', { text: 'start' });
     await sleep(900);
 
     const snap = async (filename) => {
