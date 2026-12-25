@@ -4205,18 +4205,70 @@ class MineSim:
             wall_ramps_by_pit=wall_ramps_by_pit,
         )
 
+    def fleet_traffic_summary(self, truck_poses: list[dict] | None = None) -> dict:
+        """V94: Live fleet haul speed, queue ratio, and active yielding-truck counter."""
+        poses = self.truck_poses() if truck_poses is None else truck_poses
+        total = len(poses)
+        if total == 0:
+            return {
+                "total_trucks": 0,
+                "moving_trucks": 0,
+                "queued_trucks": 0,
+                "yielding_trucks": 0,
+                "avg_haul_kmh": 0.0,
+                "queue_ratio_pct": 0.0,
+            }
+        v_loaded_kmh = float(self.cfg["trucks"]["speed_loaded_kmh"])
+        v_empty_kmh = float(self.cfg["trucks"]["speed_empty_kmh"])
+        v_ramp_l_kmh = float(self.v_ramp_loaded) * 3.6
+        v_ramp_e_kmh = float(self.v_ramp_empty) * 3.6
+        speeds: list[float] = []
+        moving = 0
+        queued = 0
+        yielding = 0
+        for p in poses:
+            st = str(p.get("state", ""))
+            if p.get("yielded"):
+                yielding += 1
+            if st in ("queue", "dump_queue"):
+                queued += 1
+            elif st == "haul":
+                moving += 1
+                speeds.append(v_loaded_kmh * (0.45 if p.get("yielded") else 1.0))
+            elif st == "return":
+                moving += 1
+                speeds.append(v_empty_kmh * (0.45 if p.get("yielded") else 1.0))
+            elif st == "ramp_up":
+                moving += 1
+                speeds.append(v_ramp_l_kmh)
+            elif st == "ramp_down":
+                moving += 1
+                speeds.append(v_ramp_e_kmh * (0.45 if p.get("yielded") else 1.0))
+        avg_kmh = (sum(speeds) / len(speeds)) if speeds else 0.0
+        return {
+            "total_trucks": total,
+            "moving_trucks": moving,
+            "queued_trucks": queued,
+            "yielding_trucks": yielding,
+            "avg_haul_kmh": round(avg_kmh, 1),
+            "queue_ratio_pct": round((queued / total) * 100.0, 1),
+        }
+
     def snapshot(self) -> dict:
         idx, z = self.terrain.pop_dirty()
         blasted, unblasted = self.terrain.pop_blasted_dirty()
         layout_data = self.layout()
         ex_poses = self.excavator_poses()
+        tr_poses = self.truck_poses(excavator_poses=ex_poses, layout_data=layout_data)
+        st = self.stats()
+        st["fleet_traffic"] = self.fleet_traffic_summary(tr_poses)
         return {
             "time": round(self.env.now, 2),
-            "trucks": self.truck_poses(excavator_poses=ex_poses, layout_data=layout_data),
+            "trucks": tr_poses,
             "excavator": ex_poses[0] if ex_poses else None,
             "excavators": ex_poses,
             "topsoil_ops": self.topsoil_ops_snapshot(),
-            "stats": self.stats(),
+            "stats": st,
             "water_network": self.water_network_state(),
             "blueprint": self.blueprint.snapshot(),
             "layout": layout_data,

@@ -1567,6 +1567,27 @@ function buildLayout(layout) {
       mound.position.copy(toV(moundX, moundY, heightAt(moundX, moundY) + 0.7));
       g.add(mound);
 
+      // V95: Render engineered mid-slope switchback ramp on tall 4-6 lift waste dumps
+      if (dump.ramp_geometry?.switchback && Array.isArray(dump.ramp_geometry.points) && dump.ramp_geometry.points.length >= 4 && dump.tonnes > 0) {
+        const sbPts = dump.ramp_geometry.points;
+        const sbRoadMat = new THREE.MeshStandardMaterial({ color: 0x7c7468, roughness: 0.92, metalness: 0.04 });
+        const sbPadMat = new THREE.MeshStandardMaterial({ color: 0x8f8779, roughness: 0.90, metalness: 0.04 });
+        for (let si = 0; si < sbPts.length - 1; si++) {
+          const [ax, ay, az] = sbPts[si], [bx, by, bz] = sbPts[si + 1];
+          const segL = Math.hypot(bx - ax, by - ay);
+          if (segL < 1.0) continue;
+          const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5, mz = (az + bz) * 0.5;
+          const yaw = Math.atan2(by - ay, bx - ax);
+          const pitch = Math.atan2(bz - az, segL);
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(segL + 1.0, 0.65, 8.5), si === 1 ? sbPadMat : sbRoadMat);
+          strip.position.copy(toV(mx, my, Math.max(mz, heightAt(mx, my)) + 0.35));
+          strip.rotation.order = 'YXZ';
+          strip.rotation.y = yaw;
+          strip.rotation.z = pitch;
+          g.add(strip);
+        }
+      }
+
       // Record ramp & top-deck tipping bays for smooth truck climbing and non-overlapping bays
       S.dumpRamps.push({
         id: dump.id,
@@ -6150,6 +6171,12 @@ function updateHud(state) {
     items.push(`<li><span>EX${Number(ex.id ?? 1)}</span><span class="state st-${escHtml(exClass)}">${escHtml(stateLabel(exState))}</span></li>`);
   }
   $('fleet').innerHTML = items.join('');
+  const ft = s.fleet_traffic;
+  if (ft) {
+    if ($('s-fleet-speed')) $('s-fleet-speed').textContent = `${Number(ft.avg_haul_kmh || 0).toFixed(1)} km/h`;
+    if ($('s-fleet-queue')) $('s-fleet-queue').textContent = `${Number(ft.queue_ratio_pct || 0).toFixed(0)}%`;
+    if ($('s-fleet-yield')) $('s-fleet-yield').textContent = String(Number(ft.yielding_trucks || 0));
+  }
 }
 
 // ---------------------------------------------------------------- console

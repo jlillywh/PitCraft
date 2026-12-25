@@ -495,6 +495,7 @@ class MineLayout:
                     "design_capacity_m3": round(dump.design_capacity_m3, 1),
                     "max_lifts": int(dump.max_lifts),
                     "fill_pct": round(min(1.0, dump.fill_pct) * 100.0, 1),
+                    "ramp_geometry": dump.ramp_geometry(self.tip_points.get(did)),
                     "capacity_state": dump.capacity_state(),
                     "extension_count": int(getattr(dump, "extension_count", 0)),
                     "extension_rects": list(getattr(dump, "extension_rects", [])),
