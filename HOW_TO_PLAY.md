@@ -46,3 +46,10 @@
 
 ## 6. Score & Iterate
 - Click **Campaign → Check Score** to see your **0–3 Star** rating and plain-English *Why* breakdown for every criterion, unlock the next mission, or tweak your layout and replay for 3 stars!
+
+## 5. Advanced Mine Engineering Tools (Milestone 3 & 4)
+- **Pit Cross-Section Profile:** Open **View → Pit Cross-Section Profile…** to slice a live 2D elevation & ore-grade bench profile East–West, North–South, or between any two clicked map points (`P1 → P2`).
+- **Multi-Excavator Independent Pits:** Buy a second excavator (`EX2`) and assign `EX1` to Pit 1 and `EX2` to Pit 2 (`assign_excavator(..., excavator_id=2)`) to run simultaneous zero-collision haul loops.
+- **Live Fleet Traffic Telemetry:** Watch **Haul (km/h)**, **Queue %**, and **Yield** counters right above the Fleet list in the right Dashboard, and click any bottleneck alert pill (`Focus`) to pan directly to the facility.
+- **Stepped Waste Dumps & Tall-Dump Switchbacks:** Waste dumps grow lift-by-lift with `3.5 m` catch berms; expanding a waste dump to 4–6 lifts automatically aligns a mid-slope switchback ramp (`<= 10%` grade).
+- **Millisecond Blast Wave & Drill Rig:** Watch `DR1` paint orange stemming collars on the pit bench and fire a sequential 25 ms echelon detonation wave on manual, strip, or auto blasts.
