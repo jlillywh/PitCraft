@@ -8,14 +8,16 @@ from mine.world import World
 
 ROOT = Path(__file__).resolve().parents[2]
 APP_JS = ROOT / "web" / "static" / "web" / "js" / "app.js"
+EQUIPMENT_MESHES_JS = ROOT / "web" / "static" / "web" / "js" / "equipment_meshes.js"
 
 
 def test_v57_threejs_gpu_hygiene_and_shared_material_protection():
     js = APP_JS.read_text(encoding="utf-8")
+    all_js = js + "\n" + EQUIPMENT_MESHES_JS.read_text(encoding="utf-8")
     # Shared module materials must be tagged and skipped by removeGroup()
-    assert "BEACON_MAT.userData.shared = true;" in js
-    assert "HEADLIGHT_MAT.userData.shared = true;" in js
-    assert "DUST_PUFF_MAT.userData.shared = true;" in js
+    assert "BEACON_MAT.userData.shared = true;" in all_js
+    assert "HEADLIGHT_MAT.userData.shared = true;" in all_js
+    assert "DUST_PUFF_MAT.userData.shared = true;" in all_js
     assert "!o.material.userData?.shared" in js
     assert "!m.userData?.shared" in js
 

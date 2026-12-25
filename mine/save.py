@@ -429,6 +429,7 @@ def _serialize_world(world: World, name: str) -> dict:
                     "seepage_m3": float(wb.seepage_m3),
                     "entrained_m3": float(wb.entrained_m3),
                     "river_discharge_m3": float(wb.river_discharge_m3),
+                    "dust_suppression_m3": float(wb.dust_suppression_m3),
                     "reclaim_m3": float(wb.reclaim_m3),
                     "dewater_to_tsf_m3": float(wb.dewater_to_tsf_m3),
                     "channel_flow_m3": float(wb.channel_flow_m3),
