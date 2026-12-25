@@ -18,7 +18,7 @@
 4. 🔄 **Milestone 4 — Multi-Pit Operations, Blast Waves, Cross-Section Profiling & Pass-2 Modularization (`feat/pitcraft-night-2026-12-24`, ready for merge sign-off):**
    - ✅ **Blast Waves & Dual-Pit Fleet (`459249a`, `1273c5c`):** `V76` rotary drill-rig stemming collars & 25 ms echelon millisecond detonation wave (`last_blast_pattern`); `V84` multi-excavator independent bench face assignment (`EX1 -> Pit 1`, `EX2 -> Pit 2`, 0 collisions, exact mass/volume balance).
    - ✅ **8-Suite Browser Gate & Pass-2 File Splits (`29c69ab`, `1b49152`, `ced443e`, `9fdc4cd`):** `V90` 8/8 headless Chrome regression matrix green (fixed desktop `#blueprint-bar` single-row layout & `e2e_gui` Stage 5 plant build); `V91` extracted `web/static/web/js/equipment_meshes.js` (`-357` lines from `app.js`); `V92` extracted `mine/water_sim.py` (`-598` lines from `haulage.py`); `V93` extracted `mine/tools_blueprint.py` (`-698` lines from `tools.py`).
-   - ✅ **Telemetry, Switchbacks, Cross-Section & Coverage (`8263b0b`, `e4ede73`, `9f08ef9`):** `V94` Fleet Traffic Telemetry Bar (`Haul km/h`, `Queue %`, `Yield`); `V95` tall waste-dump (`max_lifts >= 4`) mid-slope switchback ramps (`<= 10%` grade); `V96` interactive 2D Pit Cross-Section Elevation & Geology modal (`/api/cross_section`); `V97` conveyor & pipeline Click-to-Focus bottleneck alerts; `V98` water multi-pond overflow/dry-clamping/TSF/plant edge-case coverage; `V99` recent-bug regression gates & `HOW_TO_PLAY.md` update.
+   - ✅ **Telemetry, Switchbacks, Cross-Section & Coverage (`8263b0b`, `e4ede73`, `9f08ef9`, `16577b5`):** `V94` Fleet Traffic Telemetry Bar (`Haul km/h`, `Queue %`, `Yield`); `V95` tall waste-dump (`max_lifts >= 4`) mid-slope switchback ramps (`<= 10%` grade); `V96` interactive 2D Pit Cross-Section Elevation & Geology modal (`/api/cross_section`); `V97` conveyor & pipeline Click-to-Focus bottleneck alerts; `V98` water multi-pond overflow/dry-clamping/TSF/plant edge-case coverage; `V99` recent-bug regression gates & `HOW_TO_PLAY.md` update; `V106` independent multi-excavator save/load persistence; `V108` mentor & optimizer coverage across all 3 commodities & Valley DEM.
 5. ⏸️ **Milestone 5 — Cloud Classroom Hosting & Advanced Modes (Parked):** Phase 12 cloud/multi-user hosting, `18B` underground transition, `18C` WebAudio soundscape & PDF classroom report, `18D` shareable classroom challenge codes, and GoldSim/Monte Carlo interchange.
 
 ---
@@ -30,11 +30,12 @@
 4. **V103 — Multi-Pit Inspector & EX1/EX2 Assignment Selector UI:** Add a clean dropdown in the Pit Inspector so students can assign individual excavators (`EX1`, `EX2`, …) to separate pits directly by clicking.
 5. **V104 — Interactive Cross-Section Drag Line on 3D Canvas:** Draw a live dashed slice line across the 3D terrain when the Pit Cross-Section Profile modal is open so students see the exact cut plane.
 6. **V105 — Tall-Dump Switchback Truck Climbing Path Integration:** Route trucks visually along `dump.ramp_geometry.points` switchback legs when climbing 4–6 lift waste dumps with zero overlaps.
-7. **V106 — Save/Load Parity Gate for Independent Multi-Excavator Assignments:** Persist per-excavator `(pit_id, dump_id, stockpile_id, paf_dump_id)` overrides in `mine/save.py` with bit-exact reload parity tests.
-8. **V107 — Dust-Suppression Water Cart Consumption Ledger:** Couple `WT1` active road spraying to minor contact-pond/makeup water draw (`0.0 m³` closure error) and haul-road dust factor.
-9. **V108 — Expanded Unit Coverage on `mine/mentor.py` & `mine/optimize.py`:** Cover every AI Mentor finding rule, one-tap fix dispatch, and Lane cutoff / pit-shell edge cases on rolling DEMs.
-10. **V109 — Interactive Millisecond Blast Delay Selector (`17 ms / 25 ms / 42 ms`):** Let students tune echelon detonation timing & preview blast-vibration PPV estimates at the site office.
-11. **V110 — Refresh `README.md` Hero & Cross-Section Visuals after Milestone 4 Merge:** Re-capture fresh media showing dual-pit operations, millisecond blast wave, and 2D cross-section modal.
+7. **V107 — Dust-Suppression Water Cart Consumption Ledger:** Couple `WT1` active road spraying to minor contact-pond/makeup water draw (`0.0 m³` closure error) and haul-road dust factor.
+8. **V109 — Interactive Millisecond Blast Delay Selector (`17 ms / 25 ms / 42 ms`):** Let students tune echelon detonation timing & preview blast-vibration PPV estimates at the site office.
+9. **V110 — Refresh `README.md` Hero & Cross-Section Visuals after Milestone 4 Merge:** Re-capture fresh media showing dual-pit operations, millisecond blast wave, and 2D cross-section modal.
+10. **V111 — Post-GoldSim Full Pytest & Preview Refresh Gate on Milestone 4:** Re-run full pytest (~570 tests) + mobile/WCAG/3D browser audits + preview sync once GoldSim DP run completes.
+11. **V112 — Multi-Pit Blast-Safety Exclusion Zones:** Isolate blast clearance holds per pit so blasting Pit 1 never unnecessarily halts `EX2` & trucks working in Pit 2.
+12. **V113 — Ore Stockpile Reclaim Belt Grade-Blending Telemetry:** Display live head-grade trend (`g/t Au`, `% Cu`, `% Fe`) and oxide/sulfide blend ratio inside the Processing Plant Inspector.
 
 ---
 
