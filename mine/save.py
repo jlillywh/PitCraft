@@ -335,6 +335,17 @@ def _serialize_world(world: World, name: str) -> dict:
                 "active_stockpile_id": sim.active_stockpile_id,
                 "active_paf_dump_id": sim.active_paf_dump_id,
                 "excavator_count": int(sim.excavator_count),
+                "excavator_assignments": [
+                    {
+                        "id": int(s["id"]),
+                        "pit_id": s.get("pit_id"),
+                        "dump_id": s.get("dump_id"),
+                        "stockpile_id": s.get("stockpile_id"),
+                        "paf_dump_id": s.get("paf_dump_id"),
+                        "busy_s": float(s.get("busy_s", 0.0)),
+                    }
+                    for s in sim._excavator_slots
+                ],
                 "bucket_upgrade_level": int(sim.bucket_upgrade_level),
                 "equipment_capex_usd": float(sim.equipment_capex_usd),
                 "earthworks_cut_m3": float(sim.earthworks_cut_m3),
@@ -812,6 +823,20 @@ def _restore_world(world: World, data: dict) -> None:
                 paf_dump_id=int(sd["active_paf_dump_id"]) if sd.get("active_paf_dump_id") is not None else None,
                 spawn_trucks=False,
             )
+
+        for ea in sd.get("excavator_assignments") or []:
+            ex_id = int(ea.get("id", 0))
+            if 1 <= ex_id <= len(sim._excavator_slots):
+                sim._excavator_slots[ex_id - 1]["busy_s"] = float(ea.get("busy_s", 0.0))
+                if ea.get("pit_id") is not None and ea.get("dump_id") is not None:
+                    sim.assign_excavator(
+                        int(ea["pit_id"]),
+                        int(ea["dump_id"]),
+                        stockpile_id=int(ea["stockpile_id"]) if ea.get("stockpile_id") is not None else None,
+                        paf_dump_id=int(ea["paf_dump_id"]) if ea.get("paf_dump_id") is not None else None,
+                        spawn_trucks=False,
+                        excavator_id=ex_id,
+                    )
 
         sim._next_id = int(sd["next_truck_id"])
         for td_tr in sd["trucks"]:
