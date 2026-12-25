@@ -1163,8 +1163,10 @@ class Pit:
         """Blast the next in-situ bank volume in dig order (whole cells, current bench first)."""
         want = float(volume_m3)
         if want <= 0.0 or self.complete:
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         blasted_total = 0.0
+        newly_blasted: list[np.ndarray] = []
         for b in range(self.bench, self.n_benches):
             if blasted_total >= want - EPS:
                 break
@@ -1182,7 +1184,10 @@ class Pit:
             was_zero = self.bench_blasted[b][chosen_ks] <= EPS
             self.bench_blasted[b][chosen_ks] += chosen_vols
             blasted_total += float(chosen_vols.sum())
-            self._mark_cells_blasted(self.bench_orders[b][chosen_ks[was_zero]])
+            chosen_cells = self.bench_orders[b][chosen_ks]
+            newly_blasted.append(chosen_cells)
+            self._mark_cells_blasted(chosen_cells[was_zero])
+        self.last_blasted_cells = np.concatenate(newly_blasted) if newly_blasted else np.empty(0, dtype=np.int64)
         self.blasted_bank_m3 += blasted_total
         return blasted_total
 
@@ -1190,24 +1195,30 @@ class Pit:
         """Blast current-bench in-situ cells whose centres fall inside the rectangle."""
         w_f, l_f = float(w), float(l)
         if w_f <= 0.0 or l_f <= 0.0 or self.complete:
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         rect_cells = self.terrain.cells_in_rect(float(x), float(y), w_f, l_f)
         if rect_cells.size == 0:
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         b = self.bench
         idx_arr = self.bench_orders[b]
         in_rect = np.isin(idx_arr, rect_cells)
         if not np.any(in_rect):
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         in_situ = self._bench_in_situ_volumes(b)
         chosen_ks = np.flatnonzero(in_rect & (in_situ > EPS))
         if chosen_ks.size == 0:
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         chosen_vols = in_situ[chosen_ks]
         was_zero = self.bench_blasted[b][chosen_ks] <= EPS
         self.bench_blasted[b][chosen_ks] += chosen_vols
         blasted_total = float(chosen_vols.sum())
-        self._mark_cells_blasted(idx_arr[chosen_ks[was_zero]])
+        chosen_cells = idx_arr[chosen_ks]
+        self.last_blasted_cells = chosen_cells.copy()
+        self._mark_cells_blasted(chosen_cells[was_zero])
         self.blasted_bank_m3 += blasted_total
         return blasted_total
 

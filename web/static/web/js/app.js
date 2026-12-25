@@ -279,7 +279,7 @@ const S = {
   deposit: 'gold', gradeUnit: 'g/t', defaultRoute: 'cil', cutoffGrade: 0.8,
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
-  blastEffects: [],
+  blastEffects: [], lastBlastSeq: 0, lastBlastPattern: null,
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null, excavators: new Map(),
@@ -683,7 +683,7 @@ function updateLocalTerrainNormals(geo, idx) {
   return { minK, maxK };
 }
 
-function applyTerrainDiff(diff) {
+function applyTerrainDiff(diff, blastPattern = null) {
   if (!diff || !S.terrain) return;
   const idx = diff.idx || [];
   const blasted = diff.blasted || [];
@@ -753,8 +753,14 @@ function applyTerrainDiff(diff) {
   }
   _setAttrPartialUpdate(geo.attributes.color, minCol, maxCol, nCells);
   clampAllEquipmentAboveGround();
-  if (blasted.length && (S.lastSimDt || 0) <= 600) {
-    triggerBlastPlume(blasted);
+  const pat = blastPattern || S.lastBlastPattern;
+  const newSeq = pat && Number(pat.seq || 0) > (S.lastBlastSeq || 0);
+  if (newSeq) {
+    S.lastBlastSeq = Number(pat.seq);
+    S.lastBlastPattern = pat;
+  }
+  if ((blasted.length || newSeq) && (S.lastSimDt || 0) <= 600) {
+    triggerBlastPlume(blasted, newSeq ? pat : null);
   }
 }
 
@@ -767,15 +773,16 @@ function clampAllEquipmentAboveGround() {
   for (const tr of S.topsoilTrucks.values()) clampAboveGround(tr.obj.position, 0.22);
 }
 
-// ---------------------------------------------------------------- blast VFX
-function triggerBlastPlume(cellIndices) {
-  if (!cellIndices.length || !S.heights) return;
+// ---------------------------------------------------------------- blast VFX (V76 millisecond wave)
+function triggerBlastPlume(cellIndices, blastPattern = null) {
+  if ((!cellIndices || !cellIndices.length) && !(blastPattern?.holes?.length)) return;
+  if (!S.heights) return;
   // Compute centroid, ground elevation, and horizontal spread of newly blasted cells.
   let sumX = 0, sumY = 0, sumZ = 0;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   const nCells = S.nx * S.ny;
   let count = 0;
-  for (const k of cellIndices) {
+  for (const k of (cellIndices || [])) {
     if (k < 0 || k >= nCells) continue;
     const i = k % S.nx;
     const j = Math.floor(k / S.nx);
@@ -785,6 +792,15 @@ function triggerBlastPlume(cellIndices) {
     if (x < minX) minX = x; if (x > maxX) maxX = x;
     if (y < minY) minY = y; if (y > maxY) maxY = y;
     count++;
+  }
+  const rawHoles = Array.isArray(blastPattern?.holes) ? blastPattern.holes : [];
+  if (!count && rawHoles.length) {
+    for (const h of rawHoles) {
+      sumX += h.x; sumY += h.y; sumZ += h.z;
+      if (h.x < minX) minX = h.x; if (h.x > maxX) maxX = h.x;
+      if (h.y < minY) minY = h.y; if (h.y > maxY) maxY = h.y;
+      count++;
+    }
   }
   if (!count) return;
   const cx = sumX / count, cy = sumY / count, cz = sumZ / count;
@@ -796,28 +812,69 @@ function triggerBlastPlume(cellIndices) {
     removeGroup(old.group);
   }
 
+  // Clear drilled collar cones once the shot detonates
+  if (S.drillRig?.collarCones) {
+    for (const c of S.drillRig.collarCones) c.visible = false;
+  }
+
   const group = new THREE.Group();
   const basePos = toV(cx, cy, cz);
 
-  // 1. Brief subterranean flash disc at the blast bench
+  // 1. Millisecond sequential echelon hole detonation wave (V76)
+  const waveHoles = [];
+  const maxDelayMs = Math.max(25, Number(blastPattern?.duration_ms || 0), rawHoles.reduce((m, h) => Math.max(m, Number(h.delay_ms || 0)), 0));
+  const waveWindowSec = 0.85;
+  const sparkGeo = new THREE.SphereGeometry(0.95, 8, 6);
+  const jetGeo = new THREE.ConeGeometry(0.65, 3.6, 8);
+  const holeSource = rawHoles.length
+    ? rawHoles
+    : Array.from({ length: 9 }, (_, idx) => {
+        const r = Math.floor(idx / 3), c = idx % 3;
+        const hx = minX + ((r + 0.5) / 3) * Math.max(6, maxX - minX);
+        const hy = minY + ((c + 0.5) / 3) * Math.max(6, maxY - minY);
+        return { x: hx, y: hy, z: heightAt(hx, hy), delay_ms: r * 25 + c * 8 };
+      });
+  for (const h of holeSource.slice(0, 28)) {
+    const pos = toV(h.x, h.y, h.z);
+    const fireAt = (Number(h.delay_ms || 0) / maxDelayMs) * waveWindowSec;
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xffd27a, transparent: true, opacity: 0.0, depthWrite: false,
+    });
+    const spark = new THREE.Mesh(sparkGeo, sparkMat);
+    spark.position.set(pos.x, pos.y + 0.7, pos.z);
+    spark.visible = false;
+    group.add(spark);
+
+    const jetMat = new THREE.MeshBasicMaterial({
+      color: 0xe6a85c, transparent: true, opacity: 0.0, depthWrite: false,
+    });
+    const jet = new THREE.Mesh(jetGeo, jetMat);
+    jet.position.set(pos.x, pos.y + 1.8, pos.z);
+    jet.visible = false;
+    group.add(jet);
+
+    waveHoles.push({ spark, sparkMat, jet, jetMat, baseY: pos.y, fireAt });
+  }
+
+  // 2. Brief subterranean flash disc at the blast bench
   const flashMat = new THREE.MeshBasicMaterial({
-    color: 0xffb347, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xffb347, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false,
   });
-  const flash = new THREE.Mesh(new THREE.CircleGeometry(span * 0.42, 20), flashMat);
+  const flash = new THREE.Mesh(new THREE.CircleGeometry(span * 0.40, 20), flashMat);
   flash.rotation.x = -Math.PI / 2;
   flash.position.set(basePos.x, basePos.y + 0.8, basePos.z);
   group.add(flash);
 
-  // 2. Expanding ground dust shockwave ring
+  // 3. Expanding ground dust shockwave ring
   const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xe2b478, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xe2b478, transparent: true, opacity: 0.56, side: THREE.DoubleSide, depthWrite: false,
   });
   const ring = new THREE.Mesh(new THREE.RingGeometry(span * 0.22, span * 0.36, 24), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(basePos.x, basePos.y + 0.9, basePos.z);
   group.add(ring);
 
-  // 3. Light, fast-dissipating translucent mineral dust puffs (low overdraw, never obscures pit for long)
+  // 4. Light, fast-dissipating translucent mineral dust puffs (low overdraw, never obscures pit for long)
   const puffPalette = [0xd6b07c, 0xc49d68, 0xb89a74, 0xa89279, 0x948370];
   const puffGeo = new THREE.SphereGeometry(1, 12, 10);
   const particles = [];
@@ -846,12 +903,12 @@ function triggerBlastPlume(cellIndices) {
       vz: Math.sin(angle) * (2.0 + Math.random() * 3.8) + (Math.random() - 0.5) * 1.4,
       r0,
       grow: 0.55 + Math.random() * 0.65,
-      life: 1.25 + Math.random() * 0.65,
+      life: 1.35 + Math.random() * 0.65,
     });
   }
 
   scene.add(group);
-  S.blastEffects.push({ group, flash, flashMat, ring, ringMat, particles, age: 0, maxAge: 2.2 });
+  S.blastEffects.push({ group, flash, flashMat, ring, ringMat, particles, waveHoles, age: 0, maxAge: 2.4 });
 }
 
 function updateBlastEffects(dt) {
@@ -860,20 +917,38 @@ function updateBlastEffects(dt) {
     fx.age += dt;
     const t = fx.age;
 
+    // Millisecond sequential hole initiation flashes + stemming ejection jets
+    for (const h of (fx.waveHoles || [])) {
+      const localT = t - h.fireAt;
+      if (localT >= 0 && localT < 0.42) {
+        const f = 1 - localT / 0.42;
+        h.spark.visible = true;
+        h.sparkMat.opacity = 0.92 * f;
+        h.spark.scale.setScalar(0.8 + localT * 4.2);
+        h.jet.visible = true;
+        h.jetMat.opacity = 0.78 * f;
+        h.jet.position.y = h.baseY + 1.6 + localT * 18.0;
+        h.jet.scale.set(1 + localT * 1.5, 0.8 + localT * 3.2, 1 + localT * 1.5);
+      } else {
+        h.spark.visible = false;
+        h.jet.visible = false;
+      }
+    }
+
     // Flash fades quickly like a detonation flash
-    if (t < 0.35) {
-      const f = 1 - t / 0.35;
-      fx.flashMat.opacity = 0.78 * f * f;
+    if (t < 0.45) {
+      const f = 1 - t / 0.45;
+      fx.flashMat.opacity = 0.72 * f * f;
       fx.flash.scale.setScalar(1 + t * 1.6);
     } else {
       fx.flash.visible = false;
     }
 
     // Shockwave ring expands outward and dissipates
-    if (t < 1.1) {
-      const f = 1 - t / 1.1;
+    if (t < 1.25) {
+      const f = 1 - t / 1.25;
       fx.ringMat.opacity = 0.52 * f;
-      fx.ring.scale.setScalar(1 + t * 2.0);
+      fx.ring.scale.setScalar(1 + t * 2.1);
     } else {
       fx.ring.visible = false;
     }
@@ -2333,13 +2408,23 @@ function buildLayout(layout) {
       const baseY = py + pl * (dySign < 0 ? 0.28 : 0.72);
       const rig = makeBlastDrillRig();
       g.add(rig.obj);
-      const holes = [
-        [baseX, baseY],
-        [baseX + 7, baseY],
-        [baseX + 7, baseY + 7],
-        [baseX, baseY + 7],
-      ];
-      S.drillRig = { ...rig, holes, phase: 0, holeIdx: 0 };
+      const holes = [];
+      const collarCones = [];
+      const coneGeo = new THREE.ConeGeometry(0.45, 0.85, 7);
+      const coneMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const hx = baseX + r * 5.0 + (c % 2) * 1.5;
+          const hy = baseY + c * 6.0;
+          holes.push([hx, hy]);
+          const cone = new THREE.Mesh(coneGeo, coneMat);
+          cone.position.copy(toV(hx, hy, heightAt(hx, hy) + 0.42));
+          cone.visible = false;
+          g.add(cone);
+          collarCones.push(cone);
+        }
+      }
+      S.drillRig = { ...rig, holes, collarCones, phase: 0, holeIdx: 0 };
     }
   }
 
@@ -8929,7 +9014,7 @@ async function poll(force = false) {
       updateHud(state);
       S.simTime = state.time;
       try {
-        applyTerrainDiff(state.terrain_diff);
+        applyTerrainDiff(state.terrain_diff, state.last_blast_pattern || null);
         updateBlueprintVisuals(state.blueprint);
         updateLayout(state.layout);
         updateClicks(state.clicks);
@@ -9505,6 +9590,11 @@ function updateLivingMineDetails(dt) {
         dr.phase += dt * 0.14;
         if (dr.phase >= 1.0) {
           dr.phase = 0;
+          if (dr.collarCones?.[dr.holeIdx]) {
+            const [chx, chy] = dr.holes[dr.holeIdx];
+            dr.collarCones[dr.holeIdx].position.copy(toV(chx, chy, heightAt(chx, chy) + 0.42));
+            dr.collarCones[dr.holeIdx].visible = true;
+          }
           dr.holeIdx = (dr.holeIdx + 1) % dr.holes.length;
         }
       }
@@ -9821,6 +9911,7 @@ window.__PITCRAFT_AUDIT__ = {
       simTime: S.simTime,
       zRef: S.zRef,
       blastActive: S.blastEffects.length,
+      blastWaveHoles: S.blastEffects.reduce((n, fx) => n + (fx.waveHoles?.length || 0), 0),
       pits,
       excavators,
       trucks,

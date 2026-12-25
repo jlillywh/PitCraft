@@ -268,6 +268,8 @@ class MineSim:
         self.loads_dumped = 0
         self.blasted_bank_m3 = 0.0
         self.explosives_kg = 0.0
+        self._blast_seq = 0
+        self._last_blast_pattern: dict | None = None
         self.topsoil_stripped_m3 = 0.0
         self.topsoil_stripped_t = 0.0
         self.free_dig_bank_m3 = 0.0
@@ -2106,16 +2108,110 @@ class MineSim:
                 if t.state == "parked" and not t.retire:
                     self.env.process(self._truck_cycle(t))
 
-    def _record_blast(self, volume_m3: float) -> tuple[float, float]:
+    def _record_blast(self, volume_m3: float, pit_id: int | None = None, pit: Pit | None = None) -> tuple[float, float]:
         kg = volume_m3 * self.density * self.powder_factor
         self.blasted_bank_m3 += volume_m3
         self.explosives_kg += kg
+        self._blast_seq += 1
+        if pit is not None:
+            self._last_blast_pattern = self._build_blast_pattern(
+                pit_id=int(pit_id if pit_id is not None else (self.active_pit_id or 1)),
+                pit=pit,
+                volume_m3=volume_m3,
+                explosives_kg=kg,
+            )
         return volume_m3, kg
 
-    def _auto_blast(self, pit: Pit) -> float:
+    def _build_blast_pattern(self, pit_id: int, pit: Pit, volume_m3: float, explosives_kg: float) -> dict:
+        """V76: Build a burden x spacing echelon blast-hole initiation pattern with 25 ms millisecond delays."""
+        cells = getattr(pit, "last_blasted_cells", None)
+        burden_m = 5.0
+        spacing_m = 6.0
+        delay_step_ms = 25
+        holes: list[dict] = []
+        if cells is not None and cells.size > 0:
+            nx = self.terrain.nx
+            cell = self.terrain.cell
+            ci = cells % nx
+            cj = cells // nx
+            xs = (ci + 0.5) * cell
+            ys = (cj + 0.5) * cell
+            zs = self.terrain.flat[cells]
+            # Snap cells into a burden x spacing grid (keeping one representative collar per grid cell)
+            lp = self.mine_layout.loading_points.get(pit_id)
+            if lp is None:
+                px, py, pw, pl = pit.rect
+                lp = (px + pw, py + pl * 0.5)
+            # Determine echelon primary axis pointing away from the free face / loading point
+            cx_m = float(xs.mean())
+            cy_m = float(ys.mean())
+            dx = cx_m - float(lp[0])
+            dy = cy_m - float(lp[1])
+            norm = math.hypot(dx, dy)
+            ux, uy = (dx / norm, dy / norm) if norm > 1e-6 else (-1.0, 0.0)
+            vx, vy = -uy, ux
+
+            buckets: dict[tuple[int, int], tuple[float, float, float, float, float]] = {}
+            for k in range(cells.size):
+                x = float(xs[k])
+                y = float(ys[k])
+                z = float(zs[k])
+                along = (x - float(lp[0])) * ux + (y - float(lp[1])) * uy
+                across = (x - float(lp[0])) * vx + (y - float(lp[1])) * vy
+                r_idx = int(math.floor(along / burden_m))
+                c_idx = int(math.floor(across / spacing_m))
+                key = (r_idx, c_idx)
+                if key not in buckets:
+                    buckets[key] = (x, y, z, along, across)
+
+            if buckets:
+                min_r = min(k[0] for k in buckets)
+                min_c = min(k[1] for k in buckets)
+                ordered = sorted(buckets.items(), key=lambda kv: (kv[0][0] - min_r, kv[0][1] - min_c))
+                # Downsample uniformly if a huge shot spans > 28 holes so 3D rendering stays crisp
+                if len(ordered) > 28:
+                    step = len(ordered) / 28.0
+                    ordered = [ordered[int(i * step)] for i in range(28)]
+                for (r_idx, c_idx), (x, y, z, _, _) in ordered:
+                    row = r_idx - min_r
+                    col = c_idx - min_c
+                    delay_ms = int(row * delay_step_ms + col * 8)
+                    holes.append({
+                        "x": round(x, 2),
+                        "y": round(y, 2),
+                        "z": round(z, 2),
+                        "row": int(row),
+                        "col": int(col),
+                        "delay_ms": delay_ms,
+                    })
+                holes.sort(key=lambda h: (h["delay_ms"], h["row"], h["col"]))
+
+        duration_ms = int(holes[-1]["delay_ms"]) if holes else 0
+        return {
+            "seq": int(self._blast_seq),
+            "pit_id": int(pit_id),
+            "bench": int(pit.bench) + 1,
+            "time_s": round(float(self.env.now), 2),
+            "bank_m3": round(float(volume_m3), 1),
+            "explosives_kg": round(float(explosives_kg), 1),
+            "burden_m": burden_m,
+            "spacing_m": spacing_m,
+            "delay_step_ms": delay_step_ms,
+            "duration_ms": duration_ms,
+            "hole_count": len(holes),
+            "holes": holes,
+        }
+
+    def _auto_blast(self, pit: Pit, pit_id: int | None = None) -> float:
         vol = pit.blast(self.default_blast_bank_m3)
         if vol > 0.0:
-            self._record_blast(vol)
+            pid = pit_id
+            if pid is None:
+                for k_id, p_obj in self.mine_layout.pits.items():
+                    if p_obj is pit:
+                        pid = k_id
+                        break
+            self._record_blast(vol, pit_id=pid, pit=pit)
         return vol
 
     def blast_pit(self, pit_id: int, volume_m3: float | None = None) -> tuple[float, float]:
@@ -2133,7 +2229,7 @@ class MineSim:
         vol = pit.blast(target)
         if vol <= 0.0:
             return 0.0, 0.0
-        vol, kg = self._record_blast(vol)
+        vol, kg = self._record_blast(vol, pit_id=pit_id, pit=pit)
         if pit_id == self.active_pit_id:
             self._notify_blast()
         return vol, kg
@@ -2159,7 +2255,7 @@ class MineSim:
         vol = pit.blast_rect(x, y, width, length)
         if vol <= 0.0:
             return 0.0, 0.0
-        vol, kg = self._record_blast(vol)
+        vol, kg = self._record_blast(vol, pit_id=pit_id, pit=pit)
         if pit_id == self.active_pit_id:
             self._notify_blast()
         return vol, kg
@@ -4582,6 +4678,7 @@ class MineSim:
             "water_network": self.water_network_state(),
             "blueprint": self.blueprint.snapshot(),
             "layout": layout_data,
+            "last_blast_pattern": self._last_blast_pattern,
             "terrain_diff": {
                 "idx": idx,
                 "z": z,
