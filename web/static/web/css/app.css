@@ -125,12 +125,13 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   bottom: calc(var(--bottom-offset) + 6px);
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(780px, calc(100vw - var(--left-offset) - var(--right-offset) - 16px));
+  max-width: min(940px, calc(100vw - var(--left-offset) - var(--right-offset) - 16px));
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 5px;
+  padding: 5px 10px;
   border-radius: 8px;
   background: rgba(12, 34, 52, 0.94);
   border: 1px solid rgba(56, 189, 248, 0.6);
@@ -1204,6 +1205,8 @@ body.hide-dh-labels .label-ore { display: none !important; }
     transform: none;
     width: auto;
     max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    overflow-x: visible;
     bottom: calc(var(--bottom-offset) + 6px);
     z-index: 32;
     padding: 6px 8px;
