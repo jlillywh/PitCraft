@@ -409,6 +409,80 @@ class Terrain:
         blasted_off = [i for i in idx if not self.blasted[i]]
         return blasted_on, blasted_off
 
+    def sample_profile(
+        self,
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        *,
+        samples: int = 80,
+        block_model=None,
+        cutoff_gt: float = 0.0,
+    ) -> dict:
+        """V96: Sample a 2D elevation & geology cross-section along (x0, y0) -> (x1, y1)."""
+        n = max(4, min(240, int(samples)))
+        w_m = self.nx * self.cell
+        l_m = self.ny * self.cell
+        ax = max(0.0, min(w_m, float(x0)))
+        ay = max(0.0, min(l_m, float(y0)))
+        bx = max(0.0, min(w_m, float(x1)))
+        by = max(0.0, min(l_m, float(y1)))
+        length_m = math.hypot(bx - ax, by - ay)
+        orig_flat = self.original.reshape(-1)
+        pts: list[dict] = []
+        min_z = float("inf")
+        max_z = float("-inf")
+        max_cut = 0.0
+        max_fill = 0.0
+        unit = getattr(block_model, "unit", "g/t Au") if block_model is not None else "g/t Au"
+        dep = getattr(block_model, "deposit", "gold") if block_model is not None else "gold"
+        for k in range(n):
+            f = k / (n - 1)
+            x = ax + f * (bx - ax)
+            y = ay + f * (by - ay)
+            ci = min(self.nx - 1, max(0, int(x / self.cell)))
+            cj = min(self.ny - 1, max(0, int(y / self.cell)))
+            idx = cj * self.nx + ci
+            cur_z = float(self._flat[idx])
+            org_z = float(orig_flat[idx])
+            dz = cur_z - org_z
+            if dz < -max_cut:
+                max_cut = -dz
+            if dz > max_fill:
+                max_fill = dz
+            min_z = min(min_z, cur_z, org_z)
+            max_z = max(max_z, cur_z, org_z)
+            grade = 0.0
+            is_ore = False
+            if block_model is not None:
+                gm = block_model.element_grades_at(x, y, cur_z - 2.5)
+                grade = float(gm["Cu"] if dep == "copper" else (gm["Fe"] if dep == "iron" else gm["Au"]))
+                is_ore = grade >= float(cutoff_gt)
+            pts.append({
+                "dist_m": round(f * length_m, 2),
+                "x": round(x, 2),
+                "y": round(y, 2),
+                "orig_z": round(org_z, 2),
+                "curr_z": round(cur_z, 2),
+                "delta_z": round(dz, 2),
+                "grade": round(grade, 3),
+                "is_ore": bool(is_ore),
+            })
+        return {
+            "ok": True,
+            "start": [round(ax, 2), round(ay, 2)],
+            "end": [round(bx, 2), round(by, 2)],
+            "length_m": round(length_m, 1),
+            "min_z": round(min_z, 2),
+            "max_z": round(max_z, 2),
+            "max_cut_m": round(max_cut, 2),
+            "max_fill_m": round(max_fill, 2),
+            "unit": str(unit),
+            "cutoff": round(float(cutoff_gt), 3),
+            "points": pts,
+        }
+
 
 def _order_by_distance(terrain: Terrain, cells: np.ndarray, x: float, y: float) -> np.ndarray:
     """Sort cells by distance from a point, ties broken by index (deterministic)."""

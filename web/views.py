@@ -418,3 +418,43 @@ def api_export_student_lab_md(request):
     resp = HttpResponse(md_text, content_type="text/markdown; charset=utf-8")
     resp["Content-Disposition"] = 'attachment; filename="pitcraft_student_lab.md"'
     return resp
+
+
+@require_GET
+def api_cross_section(request):
+    """V96: Return a 2D elevation & geology bench cross-section profile along (x0, y0) -> (x1, y1)."""
+    world = get_world()
+    with world.lock:
+        t = world.sim.terrain
+        q = request.GET
+        if all(k in q for k in ("x0", "y0", "x1", "y1")):
+            try:
+                x0, y0 = float(q["x0"]), float(q["y0"])
+                x1, y1 = float(q["x1"]), float(q["y1"])
+            except ValueError:
+                return HttpResponseBadRequest("Coordinates x0, y0, x1, y1 must be numeric.")
+        else:
+            axis = str(q.get("axis", "ew")).lower()
+            pit = world.sim.pit or (next(iter(world.layout.pits.values())) if world.layout.pits else None)
+            w_m = t.nx * t.cell
+            l_m = t.ny * t.cell
+            if pit is not None:
+                px, py, pw, pl = pit.rect
+                if axis == "ns":
+                    x0 = x1 = px + pw * 0.5
+                    y0 = max(0.0, py - 25.0)
+                    y1 = min(l_m, py + pl + 25.0)
+                else:
+                    y0 = y1 = py + pl * 0.5
+                    x0 = max(0.0, px - 25.0)
+                    x1 = min(w_m, px + pw + 25.0)
+            else:
+                x0, y0, x1, y1 = 0.0, l_m * 0.5, w_m, l_m * 0.5
+        samples = int(q.get("samples", "80")) if str(q.get("samples", "80")).isdigit() else 80
+        prof = t.sample_profile(
+            x0, y0, x1, y1,
+            samples=samples,
+            block_model=world.sim.block_model,
+            cutoff_gt=world.sim.cutoff_grade_gt,
+        )
+    return JsonResponse(prof)

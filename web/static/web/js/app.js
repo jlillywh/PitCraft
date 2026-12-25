@@ -7433,6 +7433,80 @@ $('btn-scorecard-close')?.addEventListener('click', () => {
   if ($('scorecard-panel')) $('scorecard-panel').hidden = true;
 });
 
+// V96: Interactive Pit Cross-Section Elevation & Bench Geology Profile Modal
+function renderCrossSectionProfile(data) {
+  const panel = $('xsec-panel');
+  const bodyEl = $('xsec-body');
+  const badge = $('xsec-badge');
+  if (!panel || !bodyEl || !data || !Array.isArray(data.points) || data.points.length < 2) return;
+  const pts = data.points;
+  const W = 620, H = 220, padL = 44, padR = 16, padT = 16, padB = 28;
+  const maxD = Math.max(1, Number(data.length_m || 1));
+  const zMin = Number(data.min_z) - 4;
+  const zMax = Number(data.max_z) + 4;
+  const zSpan = Math.max(4, zMax - zMin);
+  const sx = (d) => padL + (d / maxD) * (W - padL - padR);
+  const sy = (z) => padT + (1 - (z - zMin) / zSpan) * (H - padT - padB);
+
+  const origPath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.dist_m).toFixed(1)},${sy(p.orig_z).toFixed(1)}`).join(' ');
+  const currLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.dist_m).toFixed(1)},${sy(p.curr_z).toFixed(1)}`).join(' ');
+  const currFill = `${currLine} L${sx(maxD).toFixed(1)},${(H - padB).toFixed(1)} L${padL},${(H - padB).toFixed(1)} Z`;
+  const oreSegs = pts.filter((p) => p.is_ore).map((p) => {
+    const x = sx(p.dist_m), y = sy(p.curr_z);
+    return `<rect x="${(x - 3).toFixed(1)}" y="${(y + 2).toFixed(1)}" width="6" height="6" rx="1" fill="#eab308" opacity="0.9"/>`;
+  }).join('');
+
+  if (badge) badge.textContent = `${data.length_m} m · Cut ${data.max_cut_m} m · Fill ${data.max_fill_m} m`;
+  bodyEl.innerHTML = `
+    <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">
+      Section (${data.start[0]}, ${data.start[1]}) → (${data.end[0]}, ${data.end[1]}) ·
+      <span style="color:#94a3b8;">-- Original ground</span> ·
+      <span style="color:#38bdf8;">━ Current benches/lifts</span> ·
+      <span style="color:#eab308;">■ Ore &ge; ${data.cutoff} ${escHtml(data.unit || '')}</span>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" height="220" role="img" aria-label="2D Pit Cross-Section Elevation Profile">
+      <rect x="0" y="0" width="${W}" height="${H}" rx="6" fill="rgba(15,23,42,0.55)"/>
+      <path d="${currFill}" fill="rgba(56,189,248,0.18)"/>
+      <path d="${origPath}" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="5 4"/>
+      <path d="${currLine}" fill="none" stroke="#38bdf8" stroke-width="2.4"/>
+      ${oreSegs}
+      <text x="6" y="${padT + 8}" fill="#cbd5e1" font-size="10">${zMax.toFixed(0)} m</text>
+      <text x="6" y="${H - padB}" fill="#cbd5e1" font-size="10">${zMin.toFixed(0)} m</text>
+      <text x="${padL}" y="${H - 8}" fill="#94a3b8" font-size="10">0 m</text>
+      <text x="${W - padR - 36}" y="${H - 8}" fill="#94a3b8" font-size="10">${maxD.toFixed(0)} m</text>
+    </svg>
+  `;
+  panel.hidden = false;
+  positionPanelBelowFeedback(panel);
+}
+
+async function openCrossSection(query = 'axis=ew') {
+  const panel = $('xsec-panel');
+  const bodyEl = $('xsec-body');
+  if (panel && bodyEl) {
+    panel.hidden = false;
+    bodyEl.textContent = 'Sampling elevation & bench geology profile…';
+    positionPanelBelowFeedback(panel);
+  }
+  const r = await fetch(`/api/cross_section?${query}`).then((res) => res.json()).catch(() => null);
+  if (r?.ok) renderCrossSectionProfile(r);
+}
+$('menu-cross-section')?.addEventListener('click', () => openCrossSection('axis=ew'));
+$('btn-xsec-ew')?.addEventListener('click', () => openCrossSection('axis=ew'));
+$('btn-xsec-ns')?.addEventListener('click', () => openCrossSection('axis=ns'));
+$('btn-xsec-pts')?.addEventListener('click', () => {
+  const pts = S.lastClicks || [];
+  if (pts.length >= 2) {
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    openCrossSection(`x0=${encodeURIComponent(a[0])}&y0=${encodeURIComponent(a[1])}&x1=${encodeURIComponent(b[0])}&y1=${encodeURIComponent(b[1])}`);
+  } else {
+    log('Click 2 map points (P1 and P2) first to slice a custom cross-section line.');
+  }
+});
+$('btn-xsec-close')?.addEventListener('click', () => {
+  if ($('xsec-panel')) $('xsec-panel').hidden = true;
+});
+
 // Stage V62: Click-to-Focus Bottleneck Advisor Alerts
 function focusFeedbackAlert(alertObj) {
   if (!alertObj) return false;
