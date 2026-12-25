@@ -219,6 +219,7 @@ def resolve_fleet_poses(
     sim: Any,
     excavator_poses: list[dict],
     wall_ramp: dict | None = None,
+    wall_ramps_by_pit: dict[int, dict] | None = None,
 ) -> list[dict]:
     """Compute collision-free, lane-aligned 3D poses for every truck in `sim.trucks`."""
     if not sim.trucks:
@@ -311,6 +312,23 @@ def resolve_fleet_poses(
                 prev_s = eff_s
                 ramp_lane_s[t.id] = eff_s
 
+    ramp_cache: dict[int, tuple[list[list[float]] | None, list[float] | None, float, float]] = {}
+    if wall_ramps_by_pit:
+        for pid_r, wr_r in wall_ramps_by_pit.items():
+            if wr_r and wr_r.get("drop_m", 0.0) > 0.35 and len(wr_r.get("points", [])) >= 2:
+                pts_r = wr_r["points"]
+                cum_r = _polyline_cum_dist(pts_r)
+                w_r = float(wr_r.get("width_m", 12.0))
+                ramp_cache[int(pid_r)] = (pts_r, cum_r, cum_r[-1], min(RAMP_LANE_OFFSET_M, max(2.5, w_r * 0.22)))
+
+    def _ramp_for_truck(tr: Any):
+        ex_p = ex_by_slot.get(int(tr.excavator_slot))
+        if ex_p is not None and ex_p.get("pit_id") is not None:
+            rc = ramp_cache.get(int(ex_p["pit_id"]))
+            if rc is not None:
+                return rc
+        return ramp_pts, ramp_cum, ramp_total, ramp_lane
+
     # 3. Compute nominal lane-aligned pose for each truck
     poses_by_id: dict[int, dict] = {}
     for item in raw_items:
@@ -320,22 +338,23 @@ def resolve_fleet_poses(
         L = max(float(route.length), 1.0)
         on_elevated_ramp = False
         yielded = False
+        t_rpts, t_rcum, t_rtot, t_rlane = _ramp_for_truck(t)
 
-        if t.state == "ramp_down" and ramp_pts is not None and ramp_cum is not None:
-            s_dir = ramp_lane_s.get(t.id, frac * ramp_total)
+        if t.state == "ramp_down" and t_rpts is not None and t_rcum is not None:
+            s_dir = ramp_lane_s.get(t.id, frac * t_rtot)
             if s_dir >= 0.0:
-                x, y, z, heading = sample_wall_ramp_3d(ramp_pts, ramp_cum, s_dir, right_lane_offset=ramp_lane)
+                x, y, z, heading = sample_wall_ramp_3d(t_rpts, t_rcum, min(s_dir, t_rtot), right_lane_offset=t_rlane)
                 on_elevated_ramp = True
             else:
                 # Overflow / yielding at rim portal: stage cleanly on incoming return lane
                 x, y, heading = _road_point_in_lane(route, min(L, -s_dir), reverse=True)
                 z = sim.terrain.height_at(x, y)
                 yielded = True
-        elif t.state == "ramp_up" and ramp_pts is not None and ramp_cum is not None:
-            s_dir = ramp_lane_s.get(t.id, frac * ramp_total)
-            dist_from_start = max(0.0, ramp_total - max(0.0, s_dir))
+        elif t.state == "ramp_up" and t_rpts is not None and t_rcum is not None:
+            s_dir = ramp_lane_s.get(t.id, frac * t_rtot)
+            dist_from_start = max(0.0, t_rtot - max(0.0, s_dir))
             # Travel is uphill (opposite of points order), so right-hand uphill lane is -ramp_lane in forward frame
-            x, y, z, fwd_hdg = sample_wall_ramp_3d(ramp_pts, ramp_cum, dist_from_start, right_lane_offset=-ramp_lane)
+            x, y, z, fwd_hdg = sample_wall_ramp_3d(t_rpts, t_rcum, dist_from_start, right_lane_offset=-t_rlane)
             heading = math.atan2(-math.sin(fwd_hdg), -math.cos(fwd_hdg))
             on_elevated_ramp = True
         elif t.state in ("ramp_down", "ramp_up") and t.ramp_rim is not None and t.ramp_ex is not None:

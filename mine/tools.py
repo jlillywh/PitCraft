@@ -1808,13 +1808,15 @@ def assign_excavator(
     dump_id: int,
     stockpile_id: int | None = None,
     paf_dump_id: int | None = None,
+    excavator_id: int | None = None,
 ) -> dict:
-    """Assign the excavator to dig pit_id and haul waste to dump_id (plus optional stockpile / PAF dump)."""
+    """Assign an excavator (or the whole fleet when excavator_id is None) to dig pit_id and haul to dump_id."""
     try:
         pid = _to_int(pit_id, "pit_id")
         did = _to_int(dump_id, "dump_id")
         sid = None if stockpile_id is None else _to_int(stockpile_id, "stockpile_id")
         paf_id = None if paf_dump_id is None else _to_int(paf_dump_id, "paf_dump_id")
+        ex_id = None if excavator_id is None else _to_int(excavator_id, "excavator_id")
     except ValueError as e:
         return {"ok": False, "message": str(e)}
 
@@ -1894,7 +1896,9 @@ def assign_excavator(
                 layout.set_tip_point(paf_id, ptp)
 
         try:
-            route = world.sim.assign_excavator(pid, did, stockpile_id=sid, paf_dump_id=paf_id)
+            route = world.sim.assign_excavator(
+                pid, did, stockpile_id=sid, paf_dump_id=paf_id, excavator_id=ex_id
+            )
         except ValueError as e:
             return {"ok": False, "message": str(e)}
 

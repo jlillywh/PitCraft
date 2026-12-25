@@ -229,8 +229,12 @@ class MineSim:
         self._excavator_pool: simpy.Store = simpy.Store(self.env)
         self._excavator_pool.put(0)
         self._excavator_slots: list[dict] = [
-            {"id": 1, "state": "idle", "busy_s": 0.0, "truck_id": None}
+            {
+                "id": 1, "state": "idle", "busy_s": 0.0, "truck_id": None,
+                "pit_id": None, "dump_id": None, "stockpile_id": None, "paf_dump_id": None,
+            }
         ]
+        self._slot_resources: dict[int, simpy.Resource] = {}
         self.excavator_state = "idle"
         self.excavator_busy_s = 0.0
         self.load_queue: list[Truck] = []
@@ -383,6 +387,41 @@ class MineSim:
             return None
         return self.mine_layout.route_between(self.active_pit_id, self.active_paf_dump_id)
 
+    def _slot_resource(self, slot_idx: int) -> simpy.Resource:
+        res = self._slot_resources.get(slot_idx)
+        if res is None:
+            res = simpy.Resource(self.env, capacity=1)
+            self._slot_resources[slot_idx] = res
+        return res
+
+    def _has_independent_excavators(self) -> bool:
+        return any(s.get("pit_id") is not None for s in self._excavator_slots)
+
+    def _slot_assignment(self, slot_idx: int):
+        """Return (pit_id, pit, dump_id, dump, sp_id, sp, paf_id, paf, r_waste, r_ore, r_paf) for slot_idx."""
+        slot = self._excavator_slots[slot_idx] if 0 <= slot_idx < len(self._excavator_slots) else {}
+        pid = slot.get("pit_id") if slot.get("pit_id") is not None else self.active_pit_id
+        did = slot.get("dump_id") if slot.get("dump_id") is not None else self.active_dump_id
+        sid = slot.get("stockpile_id") if slot.get("pit_id") is not None else self.active_stockpile_id
+        paf_id = slot.get("paf_dump_id") if slot.get("pit_id") is not None else self.active_paf_dump_id
+        pit = self.mine_layout.pits.get(pid) if pid is not None else None
+        dump = self.mine_layout.dumps.get(did) if did is not None else None
+        sp = self.mine_layout.dumps.get(sid) if sid is not None else None
+        paf = self.mine_layout.dumps.get(paf_id) if paf_id is not None else None
+        r_waste = self.mine_layout.route_between(pid, did) if (pid is not None and did is not None) else None
+        r_ore = self.mine_layout.route_between(pid, sid) if (pid is not None and sid is not None) else None
+        r_paf = self.mine_layout.route_between(pid, paf_id) if (pid is not None and paf_id is not None) else None
+        return pid, pit, did, dump, sid, sp, paf_id, paf, r_waste, r_ore, r_paf
+
+    def _active_assigned_slots(self) -> list[int]:
+        """Indices of excavator slots with valid, non-complete pit+dump+route assignments."""
+        out: list[int] = []
+        for idx in range(len(self._excavator_slots)):
+            _, pit, _, dump, _, _, _, _, r_w, _, _ = self._slot_assignment(idx)
+            if pit is not None and dump is not None and r_w is not None and not pit.complete:
+                out.append(idx)
+        return out
+
     def assign_excavator(
         self,
         pit_id: int,
@@ -390,8 +429,9 @@ class MineSim:
         stockpile_id: int | None = None,
         paf_dump_id: int | None = None,
         spawn_trucks: bool = True,
+        excavator_id: int | None = None,
     ) -> Route:
-        """Assign the excavator to dig pit_id and haul waste to dump_id (and ore/PAF if given)."""
+        """Assign an excavator (or the whole fleet when excavator_id is None) to dig pit_id and haul to dump_id."""
         if pit_id not in self.mine_layout.pits:
             raise ValueError(f"Unknown pit id {pit_id}")
         if dump_id not in self.mine_layout.dumps:
@@ -426,20 +466,50 @@ class MineSim:
                 raise ValueError(f"No road connects pit {pit_id} to PAF dump {paf_dump_id}")
             paf_dump = cand_p
 
-        self.active_pit_id = pit_id
-        self.active_dump_id = dump_id
-        self.active_stockpile_id = stockpile_id
-        self.active_paf_dump_id = paf_dump_id
-        self.pit = self.mine_layout.pits[pit_id]
-        self.dump = self.mine_layout.dumps[dump_id]
-        self.stockpile = stockpile
-        self.paf_dump = paf_dump
-        self.route = route
-        self.route_ore = route_ore
-        self.route_paf = route_paf
-        # Align pit's active loading portal & dig start order to the assigned haul road entrance
-        # (so an earlier topsoil-only road on the opposite side never pulls excavators/trucks across uncut ground)
-        if self.pit.removed_bank_m3 <= EPS:
+        pit_obj = self.mine_layout.pits[pit_id]
+        if excavator_id is not None:
+            ex_i = int(excavator_id)
+            if not (1 <= ex_i <= len(self._excavator_slots)):
+                raise ValueError(
+                    f"Unknown excavator_id {ex_i}; you currently own {len(self._excavator_slots)} excavator(s)."
+                )
+            slot = self._excavator_slots[ex_i - 1]
+            slot["pit_id"] = pit_id
+            slot["dump_id"] = dump_id
+            slot["stockpile_id"] = stockpile_id
+            slot["paf_dump_id"] = paf_dump_id
+            self._slot_resource(ex_i - 1)
+            if ex_i == 1 or self.pit is None:
+                self.active_pit_id = pit_id
+                self.active_dump_id = dump_id
+                self.active_stockpile_id = stockpile_id
+                self.active_paf_dump_id = paf_dump_id
+                self.pit = pit_obj
+                self.dump = self.mine_layout.dumps[dump_id]
+                self.stockpile = stockpile
+                self.paf_dump = paf_dump
+                self.route = route
+                self.route_ore = route_ore
+                self.route_paf = route_paf
+        else:
+            for s in self._excavator_slots:
+                s["pit_id"] = None
+                s["dump_id"] = None
+                s["stockpile_id"] = None
+                s["paf_dump_id"] = None
+            self.active_pit_id = pit_id
+            self.active_dump_id = dump_id
+            self.active_stockpile_id = stockpile_id
+            self.active_paf_dump_id = paf_dump_id
+            self.pit = pit_obj
+            self.dump = self.mine_layout.dumps[dump_id]
+            self.stockpile = stockpile
+            self.paf_dump = paf_dump
+            self.route = route
+            self.route_ore = route_ore
+            self.route_paf = route_paf
+
+        if pit_obj.removed_bank_m3 <= EPS:
             self.mine_layout.set_loading_point(pit_id, route.start)
         if spawn_trucks and self.active_trucks == 0:
             for _ in range(int(self.cfg["trucks"]["count"])):
@@ -2230,7 +2300,7 @@ class MineSim:
         if vol <= 0.0:
             return 0.0, 0.0
         vol, kg = self._record_blast(vol, pit_id=pit_id, pit=pit)
-        if pit_id == self.active_pit_id:
+        if pit_id == self.active_pit_id or any(s.get("pit_id") == pit_id for s in self._excavator_slots):
             self._notify_blast()
         return vol, kg
 
@@ -2256,7 +2326,7 @@ class MineSim:
         if vol <= 0.0:
             return 0.0, 0.0
         vol, kg = self._record_blast(vol, pit_id=pit_id, pit=pit)
-        if pit_id == self.active_pit_id:
+        if pit_id == self.active_pit_id or any(s.get("pit_id") == pit_id for s in self._excavator_slots):
             self._notify_blast()
         return vol, kg
 
@@ -2949,9 +3019,13 @@ class MineSim:
         self.excavator_count = n
         self._excavator_pool = simpy.Store(self.env)
         self._excavator_slots = []
+        self._slot_resources = {}
         for idx in range(n):
             self._excavator_pool.put(idx)
-            self._excavator_slots.append({"id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None})
+            self._excavator_slots.append({
+                "id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None,
+                "pit_id": None, "dump_id": None, "stockpile_id": None, "paf_dump_id": None,
+            })
         self._sync_excavator_state()
 
     def add_excavator(self) -> int:
@@ -2959,7 +3033,10 @@ class MineSim:
             raise ValueError("Maximum fleet of 6 excavators reached")
         idx = self.excavator_count
         self.excavator_count += 1
-        self._excavator_slots.append({"id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None})
+        self._excavator_slots.append({
+            "id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None,
+            "pit_id": None, "dump_id": None, "stockpile_id": None, "paf_dump_id": None,
+        })
         self._excavator_pool.put(idx)
         return self.excavator_count
 
@@ -3216,13 +3293,33 @@ class MineSim:
             if truck.retire and truck.payload_t <= EPS:
                 self.trucks.remove(truck)
                 return
-            pit, dump = self.pit, self.dump
-            route = self._resolve_route()
+
+            indep_mode = self._has_independent_excavators()
+            if indep_mode:
+                active_slots = self._active_assigned_slots()
+                if not active_slots and truck.payload_t <= EPS:
+                    self._park(truck)
+                    return
+                chosen_slot = active_slots[(truck.id - 1) % len(active_slots)] if active_slots else 0
+                pid_c, pit, did_c, dump, sid_c, sp_c, paf_id_c, paf_c, route, r_ore_c, r_paf_c = self._slot_assignment(chosen_slot)
+                local_idx = sum(1 for k in range(chosen_slot) if self._slot_assignment(k)[0] == pid_c)
+            else:
+                chosen_slot = 0
+                local_idx = 0
+                pit, dump = self.pit, self.dump
+                sp_c, paf_c = self.stockpile, self.paf_dump
+                route = self._resolve_route()
+                r_ore_c = self._resolve_ore_route()
+                r_paf_c = self._resolve_paf_route()
+
             if pit is None or dump is None or route is None or (pit.complete and truck.payload_t <= EPS):
                 self._park(truck)
                 return
-            self.route = route
+            if not indep_mode:
+                self.route = route
             truck.route = route
+            if indep_mode:
+                truck.excavator_slot = chosen_slot
 
             resumed_loaded = truck.payload_t > EPS
             if resumed_loaded:
@@ -3232,7 +3329,7 @@ class MineSim:
                 # Drive down the in-pit ramp (empty, rim -> excavator) for ramp-enabled pits
                 if pit.ramp:
                     rim_xyz = self._rim_xyz(route)
-                    ex_xyz = self._excavator_xyz(pit, route)
+                    ex_xyz = self._excavator_xyz(pit, route, local_idx if indep_mode else 0)
                     truck.in_pit = True
                     truck.ramp_rim = rim_xyz
                     truck.ramp_ex = ex_xyz
@@ -3248,14 +3345,26 @@ class MineSim:
                 truck.set("queue", env.now)
                 self.load_queue.append(truck)
                 t_arrive = env.now
-                slot_idx = yield self._excavator_pool.get()
+                slot_req = None
+                if indep_mode:
+                    slot_idx = chosen_slot
+                    slot_res = self._slot_resource(slot_idx)
+                    slot_req = slot_res.request()
+                    yield slot_req
+                else:
+                    slot_idx = yield self._excavator_pool.get()
                 slot = self._excavator_slots[slot_idx]
                 truck.excavator_slot = slot_idx
                 slot["truck_id"] = truck.id
                 try:
                     while True:
-                        pit, dump = self.pit, self.dump
-                        route = self._resolve_route()
+                        if indep_mode:
+                            pid_c, pit, did_c, dump, sid_c, sp_c, paf_id_c, paf_c, route, r_ore_c, r_paf_c = self._slot_assignment(slot_idx)
+                            local_idx = sum(1 for k in range(slot_idx) if self._slot_assignment(k)[0] == pid_c)
+                        else:
+                            pit, dump = self.pit, self.dump
+                            route = self._resolve_route()
+                            local_idx = slot_idx
                         if pit is None or dump is None or route is None or pit.complete:
                             self.load_queue.remove(truck)
                             truck.queue_time_s += env.now - t_arrive
@@ -3281,7 +3390,7 @@ class MineSim:
                         if pit.has_blasted_on_current_bench():
                             break
                         if self.auto_blast:
-                            if self._auto_blast(pit) > EPS:
+                            if self._auto_blast(pit, pit_id=(pid_c if indep_mode else self.active_pit_id)) > EPS:
                                 break
                             self.load_queue.remove(truck)
                             truck.queue_time_s += env.now - t_arrive
@@ -3293,14 +3402,15 @@ class MineSim:
 
                     self.load_queue.remove(truck)
                     truck.queue_time_s += env.now - t_arrive
-                    self.route = route
+                    if not indep_mode:
+                        self.route = route
                     truck.route = route
 
                     in_pit_load = pit.ramp
                     truck.in_pit = in_pit_load
                     if in_pit_load:
                         truck.ramp_rim = self._rim_xyz(route)
-                        truck.ramp_ex = self._excavator_xyz(pit, route, slot_idx)
+                        truck.ramp_ex = self._excavator_xyz(pit, route, local_idx)
                     else:
                         truck.ramp_rim = None
                         truck.ramp_ex = None
@@ -3319,13 +3429,13 @@ class MineSim:
                     while truck.payload_t < self.payload_t - 0.5 * self.bucket_t:
                         if in_pit_load and not pit.complete:
                             prev_bench = pit.bench
-                            cur_ex = self._excavator_xyz(pit, route, slot_idx)
+                            cur_ex = self._excavator_xyz(pit, route, local_idx)
                         got_m3, got_m, got_d, got_paf = self._dig_bucket_geology(pit, self.bucket_t / self.density)
                         if got_m3 <= 0:
                             break
                         if in_pit_load:
                             if not pit.complete and pit.bench == prev_bench:
-                                truck.ramp_ex = self._excavator_xyz(pit, route, slot_idx)
+                                truck.ramp_ex = self._excavator_xyz(pit, route, local_idx)
                             else:
                                 truck.ramp_ex = cur_ex
                         got_t = got_m3 * self.density
@@ -3354,40 +3464,52 @@ class MineSim:
                     if slot["state"] in ("loading", "waiting"):
                         slot["state"] = "idle"
                         self._sync_excavator_state()
-                    self._excavator_pool.put(slot_idx)
+                    if indep_mode and slot_req is not None:
+                        self._slot_resource(slot_idx).release(slot_req)
+                    else:
+                        self._excavator_pool.put(slot_idx)
 
                 if truck.payload_t <= 0:
-                    if self.pit is None or self.pit.complete:
+                    if not indep_mode and (self.pit is None or self.pit.complete):
+                        self._park(truck)
+                        return
+                    if indep_mode and not self._active_assigned_slots():
                         self._park(truck)
                         return
                     continue
 
             # Classify load as ore, PAF waste, or NAF waste and pick destination & haul route
-            route_waste = self._resolve_route() or truck.route
-            self.route = route_waste
-            route_ore = self._resolve_ore_route()
-            self.route_ore = route_ore
-            route_paf = self._resolve_paf_route()
-            self.route_paf = route_paf
+            if indep_mode:
+                _, _, _, dump_now, _, sp_now, _, paf_now, route_waste, route_ore, route_paf = self._slot_assignment(truck.excavator_slot)
+                route_waste = route_waste or truck.route
+                dump = dump_now or dump
+            else:
+                route_waste = self._resolve_route() or truck.route
+                self.route = route_waste
+                route_ore = self._resolve_ore_route()
+                self.route_ore = route_ore
+                route_paf = self._resolve_paf_route()
+                self.route_paf = route_paf
+                sp_now, paf_now = self.stockpile, self.paf_dump
             load_grade_gt = self._truck_cutoff_grade(truck)
             if (
-                self.stockpile is not None
+                sp_now is not None
                 and route_ore is not None
                 and load_grade_gt >= self.cutoff_grade_gt - EPS
             ):
                 truck.material = "ore"
-                dest_dump = self.stockpile
+                dest_dump = sp_now
                 haul_route = route_ore
                 if not resumed_loaded:
                     self.ore_dug_t += truck.payload_t
             elif (
-                self.paf_dump is not None
+                paf_now is not None
                 and route_paf is not None
                 and truck.paf_t >= 0.25 * truck.payload_t - EPS
                 and truck.paf_t > EPS
             ):
                 truck.material = "paf"
-                dest_dump = self.paf_dump
+                dest_dump = paf_now
                 haul_route = route_paf
                 if not resumed_loaded:
                     self.waste_dug_t += truck.payload_t
@@ -4093,13 +4215,17 @@ class MineSim:
         }
 
     def excavator_poses(self) -> list[dict]:
-        if self.pit is None or self.route is None:
-            return []
-        lx, ly = self.route.start
         poses = []
+        seen_by_pit: dict[int, int] = {}
         for idx, slot in enumerate(self._excavator_slots):
-            x, y, z = self._excavator_xyz(self.pit, self.route, idx)
-            st = "done" if self.pit.complete and slot["state"] != "loading" else slot["state"]
+            pid, pit_obj, did, _, sid, _, _, _, r_w, _, _ = self._slot_assignment(idx)
+            if pit_obj is None or r_w is None:
+                continue
+            local_idx = seen_by_pit.get(int(pid), 0)
+            seen_by_pit[int(pid)] = local_idx + 1
+            lx, ly = r_w.start
+            x, y, z = self._excavator_xyz(pit_obj, r_w, local_idx)
+            st = "done" if pit_obj.complete and slot["state"] != "loading" else slot["state"]
             poses.append({
                 "id": slot["id"],
                 "slot": idx,
@@ -4113,7 +4239,9 @@ class MineSim:
                     1,
                 ) if self.env.now > EPS else 0.0,
                 "bucket_t": round(float(self.bucket_t), 1),
-                "pit_id": self.active_pit_id,
+                "pit_id": pid,
+                "dump_id": did,
+                "stockpile_id": sid,
             })
         return poses
 
@@ -4654,14 +4782,26 @@ class MineSim:
         """Return collision-free, lane-aligned, ramp-following poses for the full truck fleet."""
         ex_poses = self.excavator_poses() if excavator_poses is None else excavator_poses
         wall_ramp = None
+        wall_ramps_by_pit: dict[int, dict] = {}
         if layout_data is not None:
             for p in layout_data.get("pits", []):
-                if p.get("id") == self.active_pit_id and p.get("wall_ramp"):
-                    wall_ramp = p["wall_ramp"]
-                    break
-        elif self.pit is not None and self.active_pit_id is not None:
-            wall_ramp = self.build_pit_wall_ramp(self.pit, self.active_pit_id)
-        return resolve_fleet_poses(self, ex_poses, wall_ramp=wall_ramp)
+                if p.get("wall_ramp"):
+                    wall_ramps_by_pit[int(p["id"])] = p["wall_ramp"]
+                    if p.get("id") == self.active_pit_id:
+                        wall_ramp = p["wall_ramp"]
+        else:
+            for pid, p_obj in self.mine_layout.pits.items():
+                wr = self.build_pit_wall_ramp(p_obj, pid)
+                if wr:
+                    wall_ramps_by_pit[int(pid)] = wr
+                    if pid == self.active_pit_id:
+                        wall_ramp = wr
+        return resolve_fleet_poses(
+            self,
+            ex_poses,
+            wall_ramp=wall_ramp,
+            wall_ramps_by_pit=wall_ramps_by_pit,
+        )
 
     def snapshot(self) -> dict:
         idx, z = self.terrain.pop_dirty()
