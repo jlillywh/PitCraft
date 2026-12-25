@@ -99,6 +99,7 @@
           <div class="menu-sep"></div>
           <div class="menu-group-lbl">Classroom Lab</div>
           <button id="menu-compare-scenarios" class="menu-action" type="button" role="menuitem" title="Benchmark Gold Heap Leach, Copper Flotation &amp; Iron Beneficiation side by side">Compare 3 Scenarios Scorecard…</button>
+          <button id="menu-cross-section" class="menu-action" type="button" role="menuitem" title="Slice a live 2D elevation and bench geology cross-section across your pit or dump">Pit Cross-Section Profile…</button>
         </div>
       </div>
 
@@ -232,6 +233,19 @@
     </div>
     <div id="scorecard-summary" class="mentor-summary">Side-by-side 24 h benchmark of Gold Heap Leach, Copper Flotation, and Iron Beneficiation starter mines.</div>
     <div id="scorecard-body" class="bp-cmp-body"></div>
+  </section>
+
+  <section id="xsec-panel" class="panel mentor-panel" hidden role="dialog" aria-modal="false" aria-label="Pit Cross-Section Elevation Profile">
+    <div class="panel-head sub-header">
+      <h2>Pit Cross-Section <span id="xsec-badge" class="wb-badge">2D Profile</span></h2>
+      <div class="head-btns">
+        <button id="btn-xsec-ew" type="button" class="sm-btn" title="Slice East-West across active pit">Pit E–W</button>
+        <button id="btn-xsec-ns" type="button" class="sm-btn" title="Slice North-South across active pit">Pit N–S</button>
+        <button id="btn-xsec-pts" type="button" class="sm-btn" title="Slice between clicked map points P1 and P2">Clicked P1→P2</button>
+        <button id="btn-xsec-close" type="button" aria-label="Close Cross-Section" title="Close Cross-Section">×</button>
+      </div>
+    </div>
+    <div id="xsec-body" class="bp-cmp-body">Loading cross-section elevation profile…</div>
   </section>
 
   <section id="bp-schedule-panel" class="panel bp-schedule-panel" hidden role="dialog" aria-modal="false" aria-label="Blueprint and Construction Schedule">
@@ -727,6 +741,11 @@
             <strong id="s-truck-count">0</strong>
             <button id="btn-truck-plus" type="button" aria-label="Add one haul truck" title="Add a haul truck to increase hauling rate">+</button>
           </div>
+        </div>
+        <div id="fleet-traffic-bar" class="fleet-traffic-bar" aria-label="Fleet Traffic Telemetry">
+          <span>Haul <strong id="s-fleet-speed">0 km/h</strong></span>
+          <span>Queue <strong id="s-fleet-queue">0%</strong></span>
+          <span>Yield <strong id="s-fleet-yield">0</strong></span>
         </div>
         <ul id="fleet"></ul>
       </details>

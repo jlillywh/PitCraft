@@ -134,6 +134,10 @@ TOOL_SPECS: list[dict] = [
                     "type": "integer",
                     "description": "Optional ID of an engineered PAF waste dump for Potentially Acid Forming sulfide waste.",
                 },
+                "excavator_id": {
+                    "type": "integer",
+                    "description": "Optional 1-based excavator ID (e.g., 1 for EX1, 2 for EX2) to assign independently to its own pit/dump loop.",
+                },
             },
             "required": ["pit_id", "dump_id"],
         },

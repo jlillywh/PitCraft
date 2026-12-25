@@ -616,11 +616,13 @@ async function main() {
     const rateBefore = stDay3.stats.plant_rate_tpd;
     await clickEl('#btn-buy-plant-exp');
     await waitFor(
-      `document.getElementById('s-plant-state').textContent.includes('${Math.round(rateBefore + 2000).toLocaleString()}')`,
-      'Plant expanded by +2,000 t/d'
+      `!document.getElementById('btn-bp-approve')?.hidden`,
+      'Stage 5 Plant expansion drafted in Blueprint bar'
     );
+    await clickEl('#btn-bp-approve');
+    await sleep(300);
 
-    // Run live briefly with 2 parallel excavators, then leap another +1d
+    // Run live briefly with 2 parallel excavators, then leap another +1d to finish Stage 5 plant build
     await clickEl('#btn-play');
     await sleep(1200);
     await snap('02-running-two-excavators.png');
@@ -628,6 +630,10 @@ async function main() {
 
     await skipAhead('1 d');
     await waitFor(`document.getElementById('clock').textContent.includes('Day 4')`, 'Clock advanced to Day 4');
+    await waitFor(
+      `document.getElementById('s-plant-state').textContent.includes('${Math.round(rateBefore + 2000).toLocaleString()}')`,
+      'Plant expanded by +2,000 t/d after Stage 5 build'
+    );
     await checkNoTopbarOverlap('final-state');
     await snap('03-final-mine.png');
 

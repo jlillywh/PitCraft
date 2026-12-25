@@ -16,6 +16,14 @@ import {
   ptToSegmentDist,
   ptToPolylineDist,
 } from './geometry_utils.js';
+import {
+  mat, YELLOW, DARK, GREY,
+  WASTE_LOAD, ORE_LOAD, PAF_LOAD, TOPSOIL_LOAD,
+  BEACON_MAT, HEADLIGHT_MAT, DUST_PUFF_MAT, UNIT_BOX_GEO,
+  addSafetyBeacon, box,
+  makeTruckMesh, makeWaterTruckMesh, makeBlastDrillRigMesh,
+  makeDozer, makeWheelLoader, solveExcavatorIK, makeExcavatorMesh,
+} from './equipment_meshes.js';
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 100;
@@ -279,7 +287,7 @@ const S = {
   deposit: 'gold', gradeUnit: 'g/t', defaultRoute: 'cil', cutoffGrade: 0.8,
   clicksGroup: null, clicksKey: '',
   pendingGroup: null, pendingKey: '',
-  blastEffects: [],
+  blastEffects: [], lastBlastSeq: 0, lastBlastPattern: null,
   tool: 'orbit', dragStart: null, dragGroup: null,
   roadDraft: [], roadGroup: null, hoverPt: null,
   trucks: new Map(), excavator: null, excavators: new Map(),
@@ -683,7 +691,7 @@ function updateLocalTerrainNormals(geo, idx) {
   return { minK, maxK };
 }
 
-function applyTerrainDiff(diff) {
+function applyTerrainDiff(diff, blastPattern = null) {
   if (!diff || !S.terrain) return;
   const idx = diff.idx || [];
   const blasted = diff.blasted || [];
@@ -753,8 +761,14 @@ function applyTerrainDiff(diff) {
   }
   _setAttrPartialUpdate(geo.attributes.color, minCol, maxCol, nCells);
   clampAllEquipmentAboveGround();
-  if (blasted.length && (S.lastSimDt || 0) <= 600) {
-    triggerBlastPlume(blasted);
+  const pat = blastPattern || S.lastBlastPattern;
+  const newSeq = pat && Number(pat.seq || 0) > (S.lastBlastSeq || 0);
+  if (newSeq) {
+    S.lastBlastSeq = Number(pat.seq);
+    S.lastBlastPattern = pat;
+  }
+  if ((blasted.length || newSeq) && (S.lastSimDt || 0) <= 600) {
+    triggerBlastPlume(blasted, newSeq ? pat : null);
   }
 }
 
@@ -767,15 +781,16 @@ function clampAllEquipmentAboveGround() {
   for (const tr of S.topsoilTrucks.values()) clampAboveGround(tr.obj.position, 0.22);
 }
 
-// ---------------------------------------------------------------- blast VFX
-function triggerBlastPlume(cellIndices) {
-  if (!cellIndices.length || !S.heights) return;
+// ---------------------------------------------------------------- blast VFX (V76 millisecond wave)
+function triggerBlastPlume(cellIndices, blastPattern = null) {
+  if ((!cellIndices || !cellIndices.length) && !(blastPattern?.holes?.length)) return;
+  if (!S.heights) return;
   // Compute centroid, ground elevation, and horizontal spread of newly blasted cells.
   let sumX = 0, sumY = 0, sumZ = 0;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   const nCells = S.nx * S.ny;
   let count = 0;
-  for (const k of cellIndices) {
+  for (const k of (cellIndices || [])) {
     if (k < 0 || k >= nCells) continue;
     const i = k % S.nx;
     const j = Math.floor(k / S.nx);
@@ -785,6 +800,15 @@ function triggerBlastPlume(cellIndices) {
     if (x < minX) minX = x; if (x > maxX) maxX = x;
     if (y < minY) minY = y; if (y > maxY) maxY = y;
     count++;
+  }
+  const rawHoles = Array.isArray(blastPattern?.holes) ? blastPattern.holes : [];
+  if (!count && rawHoles.length) {
+    for (const h of rawHoles) {
+      sumX += h.x; sumY += h.y; sumZ += h.z;
+      if (h.x < minX) minX = h.x; if (h.x > maxX) maxX = h.x;
+      if (h.y < minY) minY = h.y; if (h.y > maxY) maxY = h.y;
+      count++;
+    }
   }
   if (!count) return;
   const cx = sumX / count, cy = sumY / count, cz = sumZ / count;
@@ -796,28 +820,69 @@ function triggerBlastPlume(cellIndices) {
     removeGroup(old.group);
   }
 
+  // Clear drilled collar cones once the shot detonates
+  if (S.drillRig?.collarCones) {
+    for (const c of S.drillRig.collarCones) c.visible = false;
+  }
+
   const group = new THREE.Group();
   const basePos = toV(cx, cy, cz);
 
-  // 1. Brief subterranean flash disc at the blast bench
+  // 1. Millisecond sequential echelon hole detonation wave (V76)
+  const waveHoles = [];
+  const maxDelayMs = Math.max(25, Number(blastPattern?.duration_ms || 0), rawHoles.reduce((m, h) => Math.max(m, Number(h.delay_ms || 0)), 0));
+  const waveWindowSec = 0.85;
+  const sparkGeo = new THREE.SphereGeometry(0.95, 8, 6);
+  const jetGeo = new THREE.ConeGeometry(0.65, 3.6, 8);
+  const holeSource = rawHoles.length
+    ? rawHoles
+    : Array.from({ length: 9 }, (_, idx) => {
+        const r = Math.floor(idx / 3), c = idx % 3;
+        const hx = minX + ((r + 0.5) / 3) * Math.max(6, maxX - minX);
+        const hy = minY + ((c + 0.5) / 3) * Math.max(6, maxY - minY);
+        return { x: hx, y: hy, z: heightAt(hx, hy), delay_ms: r * 25 + c * 8 };
+      });
+  for (const h of holeSource.slice(0, 28)) {
+    const pos = toV(h.x, h.y, h.z);
+    const fireAt = (Number(h.delay_ms || 0) / maxDelayMs) * waveWindowSec;
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xffd27a, transparent: true, opacity: 0.0, depthWrite: false,
+    });
+    const spark = new THREE.Mesh(sparkGeo, sparkMat);
+    spark.position.set(pos.x, pos.y + 0.7, pos.z);
+    spark.visible = false;
+    group.add(spark);
+
+    const jetMat = new THREE.MeshBasicMaterial({
+      color: 0xe6a85c, transparent: true, opacity: 0.0, depthWrite: false,
+    });
+    const jet = new THREE.Mesh(jetGeo, jetMat);
+    jet.position.set(pos.x, pos.y + 1.8, pos.z);
+    jet.visible = false;
+    group.add(jet);
+
+    waveHoles.push({ spark, sparkMat, jet, jetMat, baseY: pos.y, fireAt });
+  }
+
+  // 2. Brief subterranean flash disc at the blast bench
   const flashMat = new THREE.MeshBasicMaterial({
-    color: 0xffb347, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xffb347, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false,
   });
-  const flash = new THREE.Mesh(new THREE.CircleGeometry(span * 0.42, 20), flashMat);
+  const flash = new THREE.Mesh(new THREE.CircleGeometry(span * 0.40, 20), flashMat);
   flash.rotation.x = -Math.PI / 2;
   flash.position.set(basePos.x, basePos.y + 0.8, basePos.z);
   group.add(flash);
 
-  // 2. Expanding ground dust shockwave ring
+  // 3. Expanding ground dust shockwave ring
   const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xe2b478, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xe2b478, transparent: true, opacity: 0.56, side: THREE.DoubleSide, depthWrite: false,
   });
   const ring = new THREE.Mesh(new THREE.RingGeometry(span * 0.22, span * 0.36, 24), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(basePos.x, basePos.y + 0.9, basePos.z);
   group.add(ring);
 
-  // 3. Light, fast-dissipating translucent mineral dust puffs (low overdraw, never obscures pit for long)
+  // 4. Light, fast-dissipating translucent mineral dust puffs (low overdraw, never obscures pit for long)
   const puffPalette = [0xd6b07c, 0xc49d68, 0xb89a74, 0xa89279, 0x948370];
   const puffGeo = new THREE.SphereGeometry(1, 12, 10);
   const particles = [];
@@ -846,12 +911,12 @@ function triggerBlastPlume(cellIndices) {
       vz: Math.sin(angle) * (2.0 + Math.random() * 3.8) + (Math.random() - 0.5) * 1.4,
       r0,
       grow: 0.55 + Math.random() * 0.65,
-      life: 1.25 + Math.random() * 0.65,
+      life: 1.35 + Math.random() * 0.65,
     });
   }
 
   scene.add(group);
-  S.blastEffects.push({ group, flash, flashMat, ring, ringMat, particles, age: 0, maxAge: 2.2 });
+  S.blastEffects.push({ group, flash, flashMat, ring, ringMat, particles, waveHoles, age: 0, maxAge: 2.4 });
 }
 
 function updateBlastEffects(dt) {
@@ -860,20 +925,38 @@ function updateBlastEffects(dt) {
     fx.age += dt;
     const t = fx.age;
 
+    // Millisecond sequential hole initiation flashes + stemming ejection jets
+    for (const h of (fx.waveHoles || [])) {
+      const localT = t - h.fireAt;
+      if (localT >= 0 && localT < 0.42) {
+        const f = 1 - localT / 0.42;
+        h.spark.visible = true;
+        h.sparkMat.opacity = 0.92 * f;
+        h.spark.scale.setScalar(0.8 + localT * 4.2);
+        h.jet.visible = true;
+        h.jetMat.opacity = 0.78 * f;
+        h.jet.position.y = h.baseY + 1.6 + localT * 18.0;
+        h.jet.scale.set(1 + localT * 1.5, 0.8 + localT * 3.2, 1 + localT * 1.5);
+      } else {
+        h.spark.visible = false;
+        h.jet.visible = false;
+      }
+    }
+
     // Flash fades quickly like a detonation flash
-    if (t < 0.35) {
-      const f = 1 - t / 0.35;
-      fx.flashMat.opacity = 0.78 * f * f;
+    if (t < 0.45) {
+      const f = 1 - t / 0.45;
+      fx.flashMat.opacity = 0.72 * f * f;
       fx.flash.scale.setScalar(1 + t * 1.6);
     } else {
       fx.flash.visible = false;
     }
 
     // Shockwave ring expands outward and dissipates
-    if (t < 1.1) {
-      const f = 1 - t / 1.1;
+    if (t < 1.25) {
+      const f = 1 - t / 1.25;
       fx.ringMat.opacity = 0.52 * f;
-      fx.ring.scale.setScalar(1 + t * 2.0);
+      fx.ring.scale.setScalar(1 + t * 2.1);
     } else {
       fx.ring.visible = false;
     }
@@ -1483,6 +1566,27 @@ function buildLayout(layout) {
       mound.scale.set(moundScale, moundScale, moundScale);
       mound.position.copy(toV(moundX, moundY, heightAt(moundX, moundY) + 0.7));
       g.add(mound);
+
+      // V95: Render engineered mid-slope switchback ramp on tall 4-6 lift waste dumps
+      if (dump.ramp_geometry?.switchback && Array.isArray(dump.ramp_geometry.points) && dump.ramp_geometry.points.length >= 4 && dump.tonnes > 0) {
+        const sbPts = dump.ramp_geometry.points;
+        const sbRoadMat = new THREE.MeshStandardMaterial({ color: 0x7c7468, roughness: 0.92, metalness: 0.04 });
+        const sbPadMat = new THREE.MeshStandardMaterial({ color: 0x8f8779, roughness: 0.90, metalness: 0.04 });
+        for (let si = 0; si < sbPts.length - 1; si++) {
+          const [ax, ay, az] = sbPts[si], [bx, by, bz] = sbPts[si + 1];
+          const segL = Math.hypot(bx - ax, by - ay);
+          if (segL < 1.0) continue;
+          const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5, mz = (az + bz) * 0.5;
+          const yaw = Math.atan2(by - ay, bx - ax);
+          const pitch = Math.atan2(bz - az, segL);
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(segL + 1.0, 0.65, 8.5), si === 1 ? sbPadMat : sbRoadMat);
+          strip.position.copy(toV(mx, my, Math.max(mz, heightAt(mx, my)) + 0.35));
+          strip.rotation.order = 'YXZ';
+          strip.rotation.y = yaw;
+          strip.rotation.z = pitch;
+          g.add(strip);
+        }
+      }
 
       // Record ramp & top-deck tipping bays for smooth truck climbing and non-overlapping bays
       S.dumpRamps.push({
@@ -2333,13 +2437,23 @@ function buildLayout(layout) {
       const baseY = py + pl * (dySign < 0 ? 0.28 : 0.72);
       const rig = makeBlastDrillRig();
       g.add(rig.obj);
-      const holes = [
-        [baseX, baseY],
-        [baseX + 7, baseY],
-        [baseX + 7, baseY + 7],
-        [baseX, baseY + 7],
-      ];
-      S.drillRig = { ...rig, holes, phase: 0, holeIdx: 0 };
+      const holes = [];
+      const collarCones = [];
+      const coneGeo = new THREE.ConeGeometry(0.45, 0.85, 7);
+      const coneMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const hx = baseX + r * 5.0 + (c % 2) * 1.5;
+          const hy = baseY + c * 6.0;
+          holes.push([hx, hy]);
+          const cone = new THREE.Mesh(coneGeo, coneMat);
+          cone.position.copy(toV(hx, hy, heightAt(hx, hy) + 0.42));
+          cone.visible = false;
+          g.add(cone);
+          collarCones.push(cone);
+        }
+      }
+      S.drillRig = { ...rig, holes, collarCones, phase: 0, holeIdx: 0 };
     }
   }
 
@@ -3645,113 +3759,9 @@ function updatePending(pending) {
   S.pendingGroup = g;
 }
 
-// ---------------------------------------------------------------- equipment
-const mat = (c, roughness = 0.52, metalness = 0.18) => new THREE.MeshStandardMaterial({ color: c, roughness, metalness });
-const YELLOW = mat(0xf2b632, 0.36, 0.24), DARK = mat(0x282c32, 0.86, 0.12), GREY = mat(0x8894a0, 0.42, 0.35);
-const WASTE_LOAD = mat(0x8a6a4a, 0.95, 0.02), ORE_LOAD = mat(0xe8bd42, 0.78, 0.15), PAF_LOAD = mat(0x8b3fd9, 0.85, 0.08), TOPSOIL_LOAD = mat(0x4b3621, 0.96, 0.02);
-const BEACON_MAT = new THREE.MeshStandardMaterial({ color: 0xffb300, emissive: 0xff8f00, emissiveIntensity: 1.4, roughness: 0.2, metalness: 0.1 });
-const HEADLIGHT_MAT = new THREE.MeshStandardMaterial({ color: 0xfffde7, emissive: 0xfff5c0, emissiveIntensity: 1.2, roughness: 0.15, metalness: 0.1 });
-const DUST_PUFF_MAT = new THREE.MeshBasicMaterial({ color: 0xc2b29a, transparent: true, opacity: 0.34, depthWrite: false });
-BEACON_MAT.userData.shared = true;
-HEADLIGHT_MAT.userData.shared = true;
-DUST_PUFF_MAT.userData.shared = true;
-
-function addSafetyBeacon(parent, x, y, z) {
-  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.42, 8), BEACON_MAT);
-  b.position.set(x, y, z);
-  parent.add(b);
-  return b;
-}
-
-const UNIT_BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
-UNIT_BOX_GEO.userData.shared = true;
-
-function box(w, h, d, m, x, y, z) {
-  const b = new THREE.Mesh(UNIT_BOX_GEO, m);
-  b.scale.set(w, h, d);
-  b.position.set(x, y, z);
-  b.castShadow = true;
-  b.receiveShadow = true;
-  return b;
-}
-
+// ---------------------------------------------------------------- equipment (factories in ./equipment_meshes.js)
 function makeTruck(id, labelPrefix = 'T') {
-  // Built facing +X (the sim's heading 0 = east). About a 90 t rigid hauler with hydraulic tipping bed.
-  const g = new THREE.Group();
-  g.add(box(9.5, 1.0, 4.6, DARK, 0, 1.6, 0));
-  for (const [x, z] of [[3.2, 2.4], [3.2, -2.4], [-2.8, 2.4], [-2.8, -2.4]]) {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 1.0, 16), DARK);
-    w.rotation.x = Math.PI / 2;
-    w.position.set(x, 1.4, z);
-    w.castShadow = true;
-    g.add(w);
-  }
-  // Cab & hood (fixed on chassis) + headlights + amber roof safety beacon
-  g.add(box(2.4, 2.2, 5.2, YELLOW, 3.4, 3.0, 0));
-  g.add(box(1.6, 1.4, 1.8, GREY, 3.6, 4.6, 1.5));
-  g.add(box(0.22, 0.42, 0.65, HEADLIGHT_MAT, 4.65, 2.45, -1.65));
-  g.add(box(0.22, 0.42, 0.65, HEADLIGHT_MAT, 4.65, 2.45, 1.65));
-  addSafetyBeacon(g, 3.6, 5.52, 1.5);
-
-  // Subtle trailing haul-road dust puffs (pre-allocated, zero GC churn)
-  const dustPuffs = [];
-  for (let di = 0; di < 3; di++) {
-    const p = new THREE.Mesh(new THREE.SphereGeometry(0.95, 7, 6), DUST_PUFF_MAT.clone());
-    p.visible = false;
-    g.add(p);
-    dustPuffs.push({ mesh: p, offset: di / 3 });
-  }
-
-  // Hinged dump bed pivoted at rear tailgate hinge (-4.2, 2.1, 0)
-  const bedPivot = new THREE.Group();
-  bedPivot.position.set(-4.2, 2.1, 0);
-  bedPivot.add(box(6.6, 2.4, 5.4, YELLOW, 2.9, 1.2, 0));
-  // Canopy visor over cab
-  bedPivot.add(box(1.8, 0.3, 5.2, YELLOW, 6.2, 2.45, 0));
-  const load = new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.6, 4.8), WASTE_LOAD);
-  load.position.set(2.9, 2.5, 0);
-  load.castShadow = true;
-  load.receiveShadow = true;
-  load.visible = false;
-  bedPivot.add(load);
-  g.add(bedPivot);
-
-  // Twin hydraulic lift cylinders beneath the dump bed
-  const cylMat = mat(0xd1d5db);
-  const cyls = [];
-  for (const cz of [-1.4, 1.4]) {
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 1.0, 8), cylMat);
-    c.position.set(0.2, 2.1, cz);
-    c.visible = false;
-    g.add(c);
-    cyls.push(c);
-  }
-
-  // Falling rock stream pouring off rear tailgate while dumping
-  const dumpStream = new THREE.Group();
-  dumpStream.position.set(-4.6, 2.2, 0);
-  dumpStream.visible = false;
-  const streamChunks = [];
-  for (let i = 0; i < 6; i++) {
-    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.65, 0.75), WASTE_LOAD);
-    ch.position.set(-0.3 - (i % 3) * 0.45, -i * 0.35, ((i % 2) - 0.5) * 2.2);
-    dumpStream.add(ch);
-    streamChunks.push(ch);
-  }
-  g.add(dumpStream);
-
-  g.userData.load = load;
-  g.userData.bedPivot = bedPivot;
-  g.userData.cyls = cyls;
-  g.userData.dumpStream = dumpStream;
-  g.userData.streamChunks = streamChunks;
-  g.userData.dustPuffs = dustPuffs;
-  g.userData.bedAngle = 0;
-  g.userData.dumpPhase = 0;
-
-  const tag = label(`${labelPrefix}${id}`);
-  tag.position.set(0, 8, 0);
-  g.add(tag);
+  const g = makeTruckMesh(id, labelPrefix, label);
   scene.add(g);
   return { obj: g, target: null };
 }
@@ -3992,271 +4002,10 @@ function buildSiteSupportProps(g, layout, roads) {
   }
 }
 
-function makeWaterTruck() {
-  // Mine haul-road dust-suppression water cart (WT1) facing +X with rear spray bar & translucent mist fan
-  const g = new THREE.Group();
-  const whiteMat = mat(0xf1f5f9, 0.32, 0.16);
-  const blueStripeMat = mat(0x0284c7, 0.35, 0.22);
-  const mistMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
-  g.add(box(8.0, 0.85, 3.8, DARK, 0, 1.35, 0));
-  for (const [x, z] of [[2.7, 2.0], [2.7, -2.0], [-2.5, 2.0], [-2.5, -2.0]]) {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.8, 14), DARK);
-    w.rotation.x = Math.PI / 2;
-    w.position.set(x, 1.15, z);
-    w.castShadow = true;
-    g.add(w);
-  }
-  g.add(box(2.1, 2.0, 3.8, whiteMat, 2.8, 2.75, 0));
-  g.add(box(1.5, 1.2, 2.6, GREY, 2.8, 4.15, 0));
-  g.add(box(0.2, 0.36, 0.55, HEADLIGHT_MAT, 3.9, 2.25, -1.2));
-  g.add(box(0.2, 0.36, 0.55, HEADLIGHT_MAT, 3.9, 2.25, 1.2));
-  addSafetyBeacon(g, 2.8, 4.95, 0);
-  // Cylindrical pressurized water tank with blue hazard band
-  const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 5.2, 16), whiteMat);
-  tank.rotation.z = Math.PI / 2;
-  tank.position.set(-1.1, 3.15, 0);
-  tank.castShadow = true;
-  g.add(tank);
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(1.58, 1.58, 1.1, 16), blueStripeMat);
-  band.rotation.z = Math.PI / 2;
-  band.position.set(-1.1, 3.15, 0);
-  g.add(band);
-  // Rear spray bar + translucent fan of water mist
-  g.add(box(0.3, 0.25, 4.6, GREY, -4.1, 1.45, 0));
-  const sprayFan = new THREE.Mesh(new THREE.ConeGeometry(4.2, 5.8, 12, 1, true), mistMat);
-  sprayFan.rotation.z = -Math.PI / 2.25;
-  sprayFan.position.set(-6.8, 0.9, 0);
-  sprayFan.visible = false;
-  g.add(sprayFan);
-  const tag = label('WT1', 'label label-facility');
-  tag.position.set(0, 6.8, 0);
-  g.add(tag);
-  return { obj: g, sprayFan };
-}
-
-function makeBlastDrillRig() {
-  // Tracked rotary blast-hole drill rig (DR1) working on pit bench ahead of blasting
-  const g = new THREE.Group();
-  const trackMat = mat(0x1f2937, 0.85, 0.15);
-  const steelMat = mat(0x64748b, 0.42, 0.55);
-  const mastMat = mat(0xd97706, 0.42, 0.30);
-  for (const tz of [-1.45, 1.45]) {
-    g.add(box(5.0, 0.95, 0.75, trackMat, 0, 0.48, tz));
-  }
-  g.add(box(4.8, 1.5, 2.5, YELLOW, -0.3, 1.65, 0));
-  g.add(box(1.9, 1.6, 2.0, GREY, 1.5, 2.95, 0.4));
-  addSafetyBeacon(g, 1.5, 3.95, 0.4);
-  // Tall vertical rotary lattice mast at rear/drill end
-  g.add(box(0.42, 12.5, 0.42, mastMat, -2.4, 6.8, -0.75));
-  g.add(box(0.42, 12.5, 0.42, mastMat, -2.4, 6.8, 0.75));
-  g.add(box(0.35, 0.45, 1.9, mastMat, -2.4, 13.0, 0));
-  // Rotating drill string rod & sliding rotary drive head
-  const drillRod = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 11.5, 8), steelMat);
-  drillRod.position.set(-2.4, 5.8, 0);
-  g.add(drillRod);
-  const rotaryHead = box(1.0, 1.1, 1.1, YELLOW, -2.4, 9.5, 0);
-  g.add(rotaryHead);
-  // Subtle rock-chip dust collar at the drill bit
-  const collarDust = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.4, 0.7, 10), DUST_PUFF_MAT.clone());
-  collarDust.position.set(-2.4, 0.35, 0);
-  collarDust.visible = false;
-  g.add(collarDust);
-  const tag = label('DR1', 'label label-facility');
-  tag.position.set(0, 14.5, 0);
-  g.add(tag);
-  return { obj: g, drillRod, rotaryHead, collarDust };
-}
-
-function makeDozer(loadMat) {
-  // Large mining crawler dozer (CAT D11 class) facing +X, spreading dumped lifts
-  const g = new THREE.Group();
-  const trackMat = mat(0x1f2937);
-  const steelMat = mat(0x475569);
-  // Twin steel crawler tracks
-  for (const tz of [-1.8, 1.8]) {
-    g.add(box(5.4, 1.1, 0.9, trackMat, 0, 0.55, tz));
-    g.add(box(4.8, 0.45, 0.7, YELLOW, 0, 1.15, tz));
-  }
-  // Main chassis, hood, cab, exhaust stack, rear single-shank ripper + roof safety beacon
-  g.add(box(4.6, 1.4, 2.8, YELLOW, -0.1, 1.6, 0));
-  g.add(box(2.2, 1.5, 2.2, GREY, -0.7, 2.95, 0));
-  g.add(box(2.3, 0.25, 2.3, YELLOW, -0.7, 3.8, 0));
-  addSafetyBeacon(g, -0.7, 4.12, 0);
-  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.6, 8), trackMat);
-  stack.position.set(1.2, 3.0, 0.6);
-  g.add(stack);
-  g.add(box(0.8, 1.3, 0.45, steelMat, -2.8, 0.9, 0));
-
-  // Pivoting hydraulic push arms & curved SU-blade at front (+X)
-  const bladePivot = new THREE.Group();
-  bladePivot.position.set(0.8, 1.0, 0);
-  bladePivot.add(box(2.4, 0.3, 0.3, YELLOW, 1.2, 0.0, -2.1));
-  bladePivot.add(box(2.4, 0.3, 0.3, YELLOW, 1.2, 0.0, 2.1));
-  bladePivot.add(box(0.55, 2.1, 5.4, YELLOW, 2.6, 0.45, 0));
-  bladePivot.add(box(0.35, 0.35, 5.5, steelMat, 2.85, -0.45, 0));
-  // Dynamic material wedge pushed in front of the blade
-  const wedge = new THREE.Mesh(new THREE.ConeGeometry(2.1, 1.7, 8), loadMat || WASTE_LOAD);
-  wedge.scale.set(0.75, 1.0, 1.8);
-  wedge.position.set(3.7, 0.05, 0);
-  wedge.visible = false;
-  bladePivot.add(wedge);
-  g.add(bladePivot);
-
-  return { obj: g, bladePivot, wedge };
-}
-
-function makeWheelLoader(loadMat = ORE_LOAD) {
-  // Large mining front-end wheel loader (CAT 992 class) facing +X, feeding ore to reclaim hopper
-  const g = new THREE.Group();
-  const tyreMat = mat(0x1e242b);
-  const rimMat = mat(0xf2b632);
-  const steelMat = mat(0x475569);
-  // Chassis & 4 oversized mining tyres
-  g.add(box(7.2, 1.1, 3.0, YELLOW, -0.4, 1.7, 0));
-  for (const [wx, wz] of [[2.1, 1.9], [2.1, -1.9], [-2.5, 1.9], [-2.5, -1.9]]) {
-    const tyre = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 0.95, 16), tyreMat);
-    tyre.rotation.x = Math.PI / 2;
-    tyre.position.set(wx, 1.45, wz);
-    g.add(tyre);
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 1.0, 12), rimMat);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.set(wx, 1.45, wz);
-    g.add(rim);
-  }
-  // Rear engine house, counterweight & operator cab + roof safety beacon
-  g.add(box(3.4, 2.0, 3.1, YELLOW, -2.3, 3.0, 0));
-  g.add(box(2.0, 1.7, 2.2, GREY, 0.3, 3.5, 0));
-  g.add(box(2.1, 0.25, 2.3, YELLOW, 0.3, 4.45, 0));
-  addSafetyBeacon(g, 0.3, 4.78, 0);
-
-  // Pivoting lift boom arms (+X)
-  const boomPivot = new THREE.Group();
-  boomPivot.position.set(1.2, 2.6, 0);
-  boomPivot.add(box(4.6, 0.48, 0.38, YELLOW, 2.3, 0, -1.25));
-  boomPivot.add(box(4.6, 0.48, 0.38, YELLOW, 2.3, 0, 1.25));
-  boomPivot.add(box(0.55, 0.55, 2.6, steelMat, 2.4, 0, 0));
-
-  // Articulated front rock bucket at tip of boom
-  const bucketPivot = new THREE.Group();
-  bucketPivot.position.set(4.6, 0, 0);
-  bucketPivot.add(box(2.2, 0.32, 4.2, steelMat, 1.1, -0.75, 0)); // floor
-  bucketPivot.add(box(0.32, 1.9, 4.2, steelMat, 0.1, 0.05, 0));  // backplate
-  bucketPivot.add(box(2.1, 1.6, 0.28, steelMat, 1.0, 0.0, -2.0));
-  bucketPivot.add(box(2.1, 1.6, 0.28, steelMat, 1.0, 0.0, 2.0));
-  const bucketLoad = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.15, 3.6), loadMat);
-  bucketLoad.position.set(1.1, 0.05, 0);
-  bucketLoad.visible = false;
-  bucketPivot.add(bucketLoad);
-  boomPivot.add(bucketPivot);
-  g.add(boomPivot);
-
-  // Pouring chunks falling from bucket
-  const pourStream = new THREE.Group();
-  pourStream.visible = false;
-  const pourChunks = [];
-  for (let i = 0; i < 6; i++) {
-    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.55, 0.6), loadMat);
-    ch.position.set((i % 2 - 0.5) * 0.5, -i * 0.4, ((i % 3) - 1) * 1.0);
-    pourStream.add(ch);
-    pourChunks.push(ch);
-  }
-  g.add(pourStream);
-
-  return { obj: g, boomPivot, bucketPivot, bucketLoad, pourStream, pourChunks };
-}
-
-const EX_SHOULDER_R = 1.8;
-const EX_SHOULDER_Y = 3.4;
-const EX_BOOM_LEN = 7.2;
-const EX_STICK_LEN = 5.4;
-
-function solveExcavatorIK(rTarget, yTarget) {
-  const dx = rTarget - EX_SHOULDER_R;
-  const dy = yTarget - EX_SHOULDER_Y;
-  const minD = Math.abs(EX_BOOM_LEN - EX_STICK_LEN) + 0.3;
-  const maxD = EX_BOOM_LEN + EX_STICK_LEN - 0.15;
-  const dist = Math.min(maxD, Math.max(minD, Math.hypot(dx, dy)));
-  const baseAngle = Math.atan2(dy, dx);
-  const cosAlpha = Math.min(1, Math.max(-1,
-    (EX_BOOM_LEN * EX_BOOM_LEN + dist * dist - EX_STICK_LEN * EX_STICK_LEN) / (2 * EX_BOOM_LEN * dist)));
-  const cosBeta = Math.min(1, Math.max(-1,
-    (EX_BOOM_LEN * EX_BOOM_LEN + EX_STICK_LEN * EX_STICK_LEN - dist * dist) / (2 * EX_BOOM_LEN * EX_STICK_LEN)));
-  const boomAngle = baseAngle + Math.acos(cosAlpha);
-  const stickAngle = -(Math.PI - Math.acos(cosBeta));
-  return { boomAngle, stickAngle };
-}
-
+function makeWaterTruck() { return makeWaterTruckMesh(label); }
+function makeBlastDrillRig() { return makeBlastDrillRigMesh(label); }
 function makeExcavator(id = 1) {
-  const g = new THREE.Group();
-  // Undercarriage tracks + slew ring
-  g.add(box(7.0, 1.4, 1.6, DARK, 0, 0.7, 2.4));
-  g.add(box(7.0, 1.4, 1.6, DARK, 0, 0.7, -2.4));
-  g.add(box(5.0, 0.8, 3.2, GREY, 0, 1.6, 0));
-
-  // Revolving upper house + cab
-  const upper = new THREE.Group();
-  upper.position.y = 2.0;
-  upper.add(box(6.4, 2.6, 4.6, YELLOW, -0.9, 1.3, 0));
-  upper.add(box(1.4, 2.2, 4.4, DARK, -3.9, 1.2, 0)); // counterweight
-  upper.add(box(2.2, 2.1, 1.8, GREY, 1.2, 3.2, 1.4)); // operator cab
-  addSafetyBeacon(upper, 1.2, 4.46, 1.4);
-
-  // Articulated boom -> stick -> bucket hierarchy
-  const boomPivot = new THREE.Group();
-  boomPivot.position.set(EX_SHOULDER_R, EX_SHOULDER_Y - 2.0, 0);
-  boomPivot.add(box(EX_BOOM_LEN, 1.1, 1.1, YELLOW, EX_BOOM_LEN * 0.5, 0, 0));
-  boomPivot.add(box(3.4, 0.45, 0.45, GREY, 2.0, 0.75, 0)); // hydraulic ram accent
-
-  const stickPivot = new THREE.Group();
-  stickPivot.position.set(EX_BOOM_LEN, 0, 0);
-  stickPivot.add(box(EX_STICK_LEN, 0.85, 0.85, YELLOW, EX_STICK_LEN * 0.5, 0, 0));
-
-  const bucketPivot = new THREE.Group();
-  bucketPivot.position.set(EX_STICK_LEN, 0, 0);
-  // Open scoop bucket geometry
-  bucketPivot.add(box(2.0, 0.32, 2.5, DARK, 1.0, -0.95, 0));  // floor
-  bucketPivot.add(box(0.32, 1.7, 2.5, DARK, 0.15, -0.15, 0)); // back wall
-  bucketPivot.add(box(1.8, 1.4, 0.25, DARK, 0.9, -0.25, 1.15)); // left cheek
-  bucketPivot.add(box(1.8, 1.4, 0.25, DARK, 0.9, -0.25, -1.15)); // right cheek
-  const bucketLoad = box(1.5, 1.1, 2.0, WASTE_LOAD, 1.0, -0.2, 0);
-  bucketLoad.visible = false;
-  bucketPivot.add(bucketLoad);
-
-  // Falling rock/ore stream visible right beneath bucket while dumping into truck bed
-  const dumpStream = new THREE.Group();
-  const streamChunks = [];
-  for (let i = 0; i < 4; i++) {
-    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.65, 0.75), WASTE_LOAD);
-    ch.position.set((i % 2 ? 0.35 : -0.35), -i * 0.65, (i < 2 ? 0.35 : -0.35));
-    dumpStream.add(ch);
-    streamChunks.push(ch);
-  }
-  dumpStream.visible = false;
-  g.add(dumpStream);
-
-  stickPivot.add(bucketPivot);
-  boomPivot.add(stickPivot);
-  upper.add(boomPivot);
-  g.add(upper);
-
-  g.userData.upper = upper;
-  g.userData.boomPivot = boomPivot;
-  g.userData.stickPivot = stickPivot;
-  g.userData.bucketPivot = bucketPivot;
-  g.userData.bucketLoad = bucketLoad;
-  g.userData.dumpStream = dumpStream;
-  g.userData.streamChunks = streamChunks;
-  g.userData.animPhase = 0;
-  g.userData.lastSimTime = null;
-
-  const rest = solveExcavatorIK(8.5, 4.5);
-  boomPivot.rotation.z = rest.boomAngle;
-  stickPivot.rotation.z = rest.stickAngle;
-  bucketPivot.rotation.z = -0.3;
-
-  const tag = label(`EX${id}`);
-  tag.position.set(0, 10.5, 0);
-  g.add(tag);
+  const g = makeExcavatorMesh(id, label);
   scene.add(g);
   return { id, obj: g, target: null };
 }
@@ -6422,6 +6171,12 @@ function updateHud(state) {
     items.push(`<li><span>EX${Number(ex.id ?? 1)}</span><span class="state st-${escHtml(exClass)}">${escHtml(stateLabel(exState))}</span></li>`);
   }
   $('fleet').innerHTML = items.join('');
+  const ft = s.fleet_traffic;
+  if (ft) {
+    if ($('s-fleet-speed')) $('s-fleet-speed').textContent = `${Number(ft.avg_haul_kmh || 0).toFixed(1)} km/h`;
+    if ($('s-fleet-queue')) $('s-fleet-queue').textContent = `${Number(ft.queue_ratio_pct || 0).toFixed(0)}%`;
+    if ($('s-fleet-yield')) $('s-fleet-yield').textContent = String(Number(ft.yielding_trucks || 0));
+  }
 }
 
 // ---------------------------------------------------------------- console
@@ -7678,6 +7433,80 @@ $('btn-scorecard-close')?.addEventListener('click', () => {
   if ($('scorecard-panel')) $('scorecard-panel').hidden = true;
 });
 
+// V96: Interactive Pit Cross-Section Elevation & Bench Geology Profile Modal
+function renderCrossSectionProfile(data) {
+  const panel = $('xsec-panel');
+  const bodyEl = $('xsec-body');
+  const badge = $('xsec-badge');
+  if (!panel || !bodyEl || !data || !Array.isArray(data.points) || data.points.length < 2) return;
+  const pts = data.points;
+  const W = 620, H = 220, padL = 44, padR = 16, padT = 16, padB = 28;
+  const maxD = Math.max(1, Number(data.length_m || 1));
+  const zMin = Number(data.min_z) - 4;
+  const zMax = Number(data.max_z) + 4;
+  const zSpan = Math.max(4, zMax - zMin);
+  const sx = (d) => padL + (d / maxD) * (W - padL - padR);
+  const sy = (z) => padT + (1 - (z - zMin) / zSpan) * (H - padT - padB);
+
+  const origPath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.dist_m).toFixed(1)},${sy(p.orig_z).toFixed(1)}`).join(' ');
+  const currLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.dist_m).toFixed(1)},${sy(p.curr_z).toFixed(1)}`).join(' ');
+  const currFill = `${currLine} L${sx(maxD).toFixed(1)},${(H - padB).toFixed(1)} L${padL},${(H - padB).toFixed(1)} Z`;
+  const oreSegs = pts.filter((p) => p.is_ore).map((p) => {
+    const x = sx(p.dist_m), y = sy(p.curr_z);
+    return `<rect x="${(x - 3).toFixed(1)}" y="${(y + 2).toFixed(1)}" width="6" height="6" rx="1" fill="#eab308" opacity="0.9"/>`;
+  }).join('');
+
+  if (badge) badge.textContent = `${data.length_m} m · Cut ${data.max_cut_m} m · Fill ${data.max_fill_m} m`;
+  bodyEl.innerHTML = `
+    <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">
+      Section (${data.start[0]}, ${data.start[1]}) → (${data.end[0]}, ${data.end[1]}) ·
+      <span style="color:#94a3b8;">-- Original ground</span> ·
+      <span style="color:#38bdf8;">━ Current benches/lifts</span> ·
+      <span style="color:#eab308;">■ Ore &ge; ${data.cutoff} ${escHtml(data.unit || '')}</span>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" height="220" role="img" aria-label="2D Pit Cross-Section Elevation Profile">
+      <rect x="0" y="0" width="${W}" height="${H}" rx="6" fill="rgba(15,23,42,0.55)"/>
+      <path d="${currFill}" fill="rgba(56,189,248,0.18)"/>
+      <path d="${origPath}" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="5 4"/>
+      <path d="${currLine}" fill="none" stroke="#38bdf8" stroke-width="2.4"/>
+      ${oreSegs}
+      <text x="6" y="${padT + 8}" fill="#cbd5e1" font-size="10">${zMax.toFixed(0)} m</text>
+      <text x="6" y="${H - padB}" fill="#cbd5e1" font-size="10">${zMin.toFixed(0)} m</text>
+      <text x="${padL}" y="${H - 8}" fill="#94a3b8" font-size="10">0 m</text>
+      <text x="${W - padR - 36}" y="${H - 8}" fill="#94a3b8" font-size="10">${maxD.toFixed(0)} m</text>
+    </svg>
+  `;
+  panel.hidden = false;
+  positionPanelBelowFeedback(panel);
+}
+
+async function openCrossSection(query = 'axis=ew') {
+  const panel = $('xsec-panel');
+  const bodyEl = $('xsec-body');
+  if (panel && bodyEl) {
+    panel.hidden = false;
+    bodyEl.textContent = 'Sampling elevation & bench geology profile…';
+    positionPanelBelowFeedback(panel);
+  }
+  const r = await fetch(`/api/cross_section?${query}`).then((res) => res.json()).catch(() => null);
+  if (r?.ok) renderCrossSectionProfile(r);
+}
+$('menu-cross-section')?.addEventListener('click', () => openCrossSection('axis=ew'));
+$('btn-xsec-ew')?.addEventListener('click', () => openCrossSection('axis=ew'));
+$('btn-xsec-ns')?.addEventListener('click', () => openCrossSection('axis=ns'));
+$('btn-xsec-pts')?.addEventListener('click', () => {
+  const pts = S.lastClicks || [];
+  if (pts.length >= 2) {
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    openCrossSection(`x0=${encodeURIComponent(a[0])}&y0=${encodeURIComponent(a[1])}&x1=${encodeURIComponent(b[0])}&y1=${encodeURIComponent(b[1])}`);
+  } else {
+    log('Click 2 map points (P1 and P2) first to slice a custom cross-section line.');
+  }
+});
+$('btn-xsec-close')?.addEventListener('click', () => {
+  if ($('xsec-panel')) $('xsec-panel').hidden = true;
+});
+
 // Stage V62: Click-to-Focus Bottleneck Advisor Alerts
 function focusFeedbackAlert(alertObj) {
   if (!alertObj) return false;
@@ -8929,7 +8758,7 @@ async function poll(force = false) {
       updateHud(state);
       S.simTime = state.time;
       try {
-        applyTerrainDiff(state.terrain_diff);
+        applyTerrainDiff(state.terrain_diff, state.last_blast_pattern || null);
         updateBlueprintVisuals(state.blueprint);
         updateLayout(state.layout);
         updateClicks(state.clicks);
@@ -9505,6 +9334,11 @@ function updateLivingMineDetails(dt) {
         dr.phase += dt * 0.14;
         if (dr.phase >= 1.0) {
           dr.phase = 0;
+          if (dr.collarCones?.[dr.holeIdx]) {
+            const [chx, chy] = dr.holes[dr.holeIdx];
+            dr.collarCones[dr.holeIdx].position.copy(toV(chx, chy, heightAt(chx, chy) + 0.42));
+            dr.collarCones[dr.holeIdx].visible = true;
+          }
           dr.holeIdx = (dr.holeIdx + 1) % dr.holes.length;
         }
       }
@@ -9821,6 +9655,7 @@ window.__PITCRAFT_AUDIT__ = {
       simTime: S.simTime,
       zRef: S.zRef,
       blastActive: S.blastEffects.length,
+      blastWaveHoles: S.blastEffects.reduce((n, fx) => n + (fx.waveHoles?.length || 0), 0),
       pits,
       excavators,
       trucks,

@@ -173,6 +173,7 @@ default_channel_m3_day = 15000.0 # default gravity drainage channel flow capacit
 ard_rate_kg_t_day = 0.004   # ARD acidity load per tonne exposed unsegregated PAF waste per day (kg CaCO3 eq)
 paf_cover_efficiency = 0.90 # fraction of ARD load prevented by engineered PAF dump encapsulation
 lime_stoich_ratio = 0.74    # kg hydrated lime Ca(OH)2 per kg CaCO3-eq acidity neutralized
+dust_suppression_m3_per_km_day = 180.0 # WT1 haul-road dust-suppression water cart spray rate (m3/day per km of active haul road; suspended during heavy rain >= 10 mm/day)
 ard_treatment_on = true     # automatically dose lime to neutralize ARD acidity
 step_s = 300.0              # continuous water balance step interval (seconds)
 

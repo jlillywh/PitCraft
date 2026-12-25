@@ -31,6 +31,7 @@ from .plant import (
 from .route import Route
 from .terrain import EPS, Dump, Pit, Terrain
 from .traffic import resolve_fleet_poses
+from .water_sim import advance_water, build_water_network_state, compute_water_balance
 from .water import (
     CLIMATE_PROFILES,
     TailingsFacility,
@@ -229,8 +230,12 @@ class MineSim:
         self._excavator_pool: simpy.Store = simpy.Store(self.env)
         self._excavator_pool.put(0)
         self._excavator_slots: list[dict] = [
-            {"id": 1, "state": "idle", "busy_s": 0.0, "truck_id": None}
+            {
+                "id": 1, "state": "idle", "busy_s": 0.0, "truck_id": None,
+                "pit_id": None, "dump_id": None, "stockpile_id": None, "paf_dump_id": None,
+            }
         ]
+        self._slot_resources: dict[int, simpy.Resource] = {}
         self.excavator_state = "idle"
         self.excavator_busy_s = 0.0
         self.load_queue: list[Truck] = []
@@ -268,6 +273,8 @@ class MineSim:
         self.loads_dumped = 0
         self.blasted_bank_m3 = 0.0
         self.explosives_kg = 0.0
+        self._blast_seq = 0
+        self._last_blast_pattern: dict | None = None
         self.topsoil_stripped_m3 = 0.0
         self.topsoil_stripped_t = 0.0
         self.free_dig_bank_m3 = 0.0
@@ -342,6 +349,7 @@ class MineSim:
         self.ard_rate_kg_t_day = float(wt.get("ard_rate_kg_t_day", 0.004))
         self.paf_cover_efficiency = float(wt.get("paf_cover_efficiency", 0.90))
         self.lime_stoich_ratio = float(wt.get("lime_stoich_ratio", 0.74))
+        self.dust_suppression_m3_per_km_day = max(0.0, float(wt.get("dust_suppression_m3_per_km_day", 180.0)))
         self.ard_treatment_on = bool(wt.get("ard_treatment_on", True))
         self.water_step_s = float(wt.get("step_s", 300.0))
         self.water = WaterBalance()
@@ -381,6 +389,41 @@ class MineSim:
             return None
         return self.mine_layout.route_between(self.active_pit_id, self.active_paf_dump_id)
 
+    def _slot_resource(self, slot_idx: int) -> simpy.Resource:
+        res = self._slot_resources.get(slot_idx)
+        if res is None:
+            res = simpy.Resource(self.env, capacity=1)
+            self._slot_resources[slot_idx] = res
+        return res
+
+    def _has_independent_excavators(self) -> bool:
+        return any(s.get("pit_id") is not None for s in self._excavator_slots)
+
+    def _slot_assignment(self, slot_idx: int):
+        """Return (pit_id, pit, dump_id, dump, sp_id, sp, paf_id, paf, r_waste, r_ore, r_paf) for slot_idx."""
+        slot = self._excavator_slots[slot_idx] if 0 <= slot_idx < len(self._excavator_slots) else {}
+        pid = slot.get("pit_id") if slot.get("pit_id") is not None else self.active_pit_id
+        did = slot.get("dump_id") if slot.get("dump_id") is not None else self.active_dump_id
+        sid = slot.get("stockpile_id") if slot.get("pit_id") is not None else self.active_stockpile_id
+        paf_id = slot.get("paf_dump_id") if slot.get("pit_id") is not None else self.active_paf_dump_id
+        pit = self.mine_layout.pits.get(pid) if pid is not None else None
+        dump = self.mine_layout.dumps.get(did) if did is not None else None
+        sp = self.mine_layout.dumps.get(sid) if sid is not None else None
+        paf = self.mine_layout.dumps.get(paf_id) if paf_id is not None else None
+        r_waste = self.mine_layout.route_between(pid, did) if (pid is not None and did is not None) else None
+        r_ore = self.mine_layout.route_between(pid, sid) if (pid is not None and sid is not None) else None
+        r_paf = self.mine_layout.route_between(pid, paf_id) if (pid is not None and paf_id is not None) else None
+        return pid, pit, did, dump, sid, sp, paf_id, paf, r_waste, r_ore, r_paf
+
+    def _active_assigned_slots(self) -> list[int]:
+        """Indices of excavator slots with valid, non-complete pit+dump+route assignments."""
+        out: list[int] = []
+        for idx in range(len(self._excavator_slots)):
+            _, pit, _, dump, _, _, _, _, r_w, _, _ = self._slot_assignment(idx)
+            if pit is not None and dump is not None and r_w is not None and not pit.complete:
+                out.append(idx)
+        return out
+
     def assign_excavator(
         self,
         pit_id: int,
@@ -388,8 +431,9 @@ class MineSim:
         stockpile_id: int | None = None,
         paf_dump_id: int | None = None,
         spawn_trucks: bool = True,
+        excavator_id: int | None = None,
     ) -> Route:
-        """Assign the excavator to dig pit_id and haul waste to dump_id (and ore/PAF if given)."""
+        """Assign an excavator (or the whole fleet when excavator_id is None) to dig pit_id and haul to dump_id."""
         if pit_id not in self.mine_layout.pits:
             raise ValueError(f"Unknown pit id {pit_id}")
         if dump_id not in self.mine_layout.dumps:
@@ -424,20 +468,50 @@ class MineSim:
                 raise ValueError(f"No road connects pit {pit_id} to PAF dump {paf_dump_id}")
             paf_dump = cand_p
 
-        self.active_pit_id = pit_id
-        self.active_dump_id = dump_id
-        self.active_stockpile_id = stockpile_id
-        self.active_paf_dump_id = paf_dump_id
-        self.pit = self.mine_layout.pits[pit_id]
-        self.dump = self.mine_layout.dumps[dump_id]
-        self.stockpile = stockpile
-        self.paf_dump = paf_dump
-        self.route = route
-        self.route_ore = route_ore
-        self.route_paf = route_paf
-        # Align pit's active loading portal & dig start order to the assigned haul road entrance
-        # (so an earlier topsoil-only road on the opposite side never pulls excavators/trucks across uncut ground)
-        if self.pit.removed_bank_m3 <= EPS:
+        pit_obj = self.mine_layout.pits[pit_id]
+        if excavator_id is not None:
+            ex_i = int(excavator_id)
+            if not (1 <= ex_i <= len(self._excavator_slots)):
+                raise ValueError(
+                    f"Unknown excavator_id {ex_i}; you currently own {len(self._excavator_slots)} excavator(s)."
+                )
+            slot = self._excavator_slots[ex_i - 1]
+            slot["pit_id"] = pit_id
+            slot["dump_id"] = dump_id
+            slot["stockpile_id"] = stockpile_id
+            slot["paf_dump_id"] = paf_dump_id
+            self._slot_resource(ex_i - 1)
+            if ex_i == 1 or self.pit is None:
+                self.active_pit_id = pit_id
+                self.active_dump_id = dump_id
+                self.active_stockpile_id = stockpile_id
+                self.active_paf_dump_id = paf_dump_id
+                self.pit = pit_obj
+                self.dump = self.mine_layout.dumps[dump_id]
+                self.stockpile = stockpile
+                self.paf_dump = paf_dump
+                self.route = route
+                self.route_ore = route_ore
+                self.route_paf = route_paf
+        else:
+            for s in self._excavator_slots:
+                s["pit_id"] = None
+                s["dump_id"] = None
+                s["stockpile_id"] = None
+                s["paf_dump_id"] = None
+            self.active_pit_id = pit_id
+            self.active_dump_id = dump_id
+            self.active_stockpile_id = stockpile_id
+            self.active_paf_dump_id = paf_dump_id
+            self.pit = pit_obj
+            self.dump = self.mine_layout.dumps[dump_id]
+            self.stockpile = stockpile
+            self.paf_dump = paf_dump
+            self.route = route
+            self.route_ore = route_ore
+            self.route_paf = route_paf
+
+        if pit_obj.removed_bank_m3 <= EPS:
             self.mine_layout.set_loading_point(pit_id, route.start)
         if spawn_trucks and self.active_trucks == 0:
             for _ in range(int(self.cfg["trucks"]["count"])):
@@ -1086,422 +1160,7 @@ class MineSim:
         return rem
 
     def _advance_water(self, dt: float) -> None:
-        if dt <= EPS:
-            return
-        built_tsfs = [
-            (tid, tsf) for tid, tsf in sorted(self.mine_layout.tsfs.items())
-            if self.blueprint.is_built(f"tsf:{tid}")
-        ]
-        built_ponds = [
-            (wpid, wp) for wpid, wp in sorted(self.mine_layout.water_ponds.items())
-            if self.blueprint.is_built(f"pond:{wpid}")
-        ]
-        built_dumps = [
-            (did, d) for did, d in sorted(self.mine_layout.dumps.items())
-            if self.blueprint.is_built(f"dump:{did}")
-        ]
-        built_plants = [
-            (pid_pl, pl) for pid_pl, pl in sorted(self.mine_layout.plants.items())
-            if self.blueprint.is_built(f"plant:{pid_pl}")
-        ]
-        built_channels = [
-            (cid, ch) for cid, ch in sorted(self.mine_layout.channels.items())
-            if self.blueprint.is_built(f"channel:{cid}")
-        ]
-        built_pipes = [
-            (pipe_id, wp) for pipe_id, wp in sorted(self.mine_layout.water_pipes.items())
-            if self.blueprint.is_built(f"water_pipe:{pipe_id}")
-        ]
-        built_pumps = [
-            pm for pmid, pm in sorted(self.mine_layout.pumps.items())
-            if self.blueprint.is_built(f"pump:{pmid}")
-        ]
-        has_tsf = bool(built_tsfs)
-        has_ponds = bool(built_ponds)
-        has_dumps = bool(built_dumps)
-        has_plants = bool(built_plants)
-        all_pits = [
-            p for pid, p in sorted(self.mine_layout.pits.items())
-            if self.blueprint.is_built(f"pit:{pid}")
-        ]
-        excavated_pits = [p for p in all_pits if p.removed_bank_m3 > EPS]
-        has_paf = (self.water.paf_waste_unsegregated_t + self.water.paf_waste_segregated_t) > EPS
-        if not (has_tsf or has_ponds or has_dumps or has_plants or excavated_pits or has_paf):
-            return
-
-        dt_days = dt / 86400.0
-        t1_s = float(self.env.now)
-        t0_s = max(0.0, t1_s - dt)
-        eff_rain_mm_day, eff_evap_mm_day, storm_mm_day = self.effective_climate_rates(t0_s, t1_s)
-        rain_m = (eff_rain_mm_day / 1000.0) * dt_days
-        evap_m = (eff_evap_mm_day / 1000.0) * dt_days
-
-        # Track step deltas for GoldSim-style instantaneous m3/day link rates
-        w_rain0 = self.water.rainfall_m3
-        w_evap0 = self.water.evaporation_m3
-        w_gw0 = self.water.groundwater_m3
-        w_runoff0 = self.water.runoff_in_m3
-        w_div0 = self.water.diverted_runoff_m3
-        w_seep0 = self.water.seepage_m3
-        w_dewater0 = self.water.dewater_to_tsf_m3
-        w_pump0 = self.water.pump_transfer_m3
-        w_river0 = self.water.river_discharge_m3
-
-        for ch in self.mine_layout.channels.values():
-            ch["last_flow_m3_day"] = 0.0
-        for wp in self.mine_layout.water_pipes.values():
-            wp["last_flow_m3_day"] = 0.0
-        for pm in self.mine_layout.pumps.values():
-            pm["last_flow_m3_day"] = 0.0
-
-        # 1. Direct rainfall, evaporation & seepage on TSFs
-        for _, tsf in built_tsfs:
-            rain = rain_m * tsf.area_m2
-            tsf.pond_volume_m3 += rain
-            tsf.flux["rain_in_m3"] += rain
-            self.water.rainfall_m3 += rain
-
-            eff_evap_area = tsf.effective_evap_area_m2(
-                self.tsf_beach_evap_factor,
-                self.tsf_full_pool_depth_m,
-            )
-            evap = min(tsf.pond_volume_m3, evap_m * eff_evap_area)
-            tsf.pond_volume_m3 -= evap
-            tsf.flux["evap_out_m3"] += evap
-            self.water.evaporation_m3 += evap
-
-            seep = min(tsf.pond_volume_m3, self.tsf_seepage_m3_day * dt_days)
-            tsf.pond_volume_m3 -= seep
-            tsf.flux["seepage_out_m3"] += seep
-            self.water.seepage_m3 += seep
-
-        # 2. Direct rainfall, evaporation & seepage on Water Management Ponds
-        for _, wp in built_ponds:
-            wp.last_overflow_m3_day = 0.0
-            rain = rain_m * wp.area_m2
-            wp.volume_m3 += rain
-            self.water.rainfall_m3 += rain
-
-            evap = min(wp.volume_m3, evap_m * wp.area_m2 * float(wp.spec["evap_factor"]))
-            wp.volume_m3 -= evap
-            self.water.evaporation_m3 += evap
-
-            seep_rate = float(wp.spec.get("seepage_m3_day", 0.0))
-            if seep_rate > EPS:
-                seep = min(wp.volume_m3, seep_rate * dt_days)
-                wp.volume_m3 -= seep
-                self.water.seepage_m3 += seep
-
-        # 3. Direct rainfall, groundwater inflow & pit-lake evaporation on Pits
-        for pit in excavated_pits:
-            pit_area = float(pit.cells.size * self.terrain.cell_area)
-            pit_depth = max(0.0, float(pit.surface.mean()) - pit.floor_elevation())
-            gw = self.pit_inflow_m3_day_per_m * pit_depth * dt_days
-            self.water.pit_water_m3 += gw
-            self.water.groundwater_m3 += gw
-
-            rain_p = rain_m * pit_area
-            self.water.pit_water_m3 += rain_p
-            self.water.rainfall_m3 += rain_p
-
-            evap_p = min(self.water.pit_water_m3, evap_m * pit_area)
-            self.water.pit_water_m3 -= evap_p
-            self.water.evaporation_m3 += evap_p
-
-        # 4. Zero-discharge surface runoff from dumps, stockpiles, topsoil piles & plant pads
-        has_diversion = any(ch.get("kind") == "diversion" for _, ch in built_channels)
-        div_frac = self.diversion_reduction if has_diversion else 0.0
-        if rain_m > EPS and (has_dumps or has_plants):
-            pad_sources: list[tuple[str, float, float]] = []
-            for did, d in built_dumps:
-                area = float(d.rect[2] * d.rect[3])
-                c_r = self.runoff_coeff_topsoil if d.kind == "topsoil" else self.runoff_coeff_pad
-                pad_sources.append((f"dump:{did}", area, c_r))
-            for pid_pl, pl in built_plants:
-                area = float(pl.rect[2] * pl.rect[3])
-                pad_sources.append((f"plant:{pid_pl}", area, self.runoff_coeff_pad))
-
-            drainage_chans = [
-                ch for _, ch in built_channels
-                if ch.get("kind") == "drainage"
-            ]
-            for src_key, area, c_r in pad_sources:
-                gross = rain_m * area * c_r
-                if gross <= EPS:
-                    continue
-                diverted = gross * div_frac
-                net = gross - diverted
-                self.water.diverted_runoff_m3 += diverted
-                self.water.runoff_in_m3 += net
-
-                rem = net
-                # Prefer drainage channel specifically connected to this pad
-                for ch in drainage_chans:
-                    if ch.get("source") == src_key and ch.get("dest"):
-                        cap_rem = max(0.0, float(ch["capacity_m3_day"]) * dt_days - float(ch["last_flow_m3_day"]) * dt_days)
-                        spare = self._water_node_spare(ch["dest"])
-                        flow = min(rem, cap_rem, spare)
-                        if flow > EPS:
-                            dk, did_s = ch["dest"].split(":", 1)
-                            did_i = int(did_s)
-                            if dk == "pond" and did_i in self.mine_layout.water_ponds:
-                                self.mine_layout.water_ponds[did_i].volume_m3 += flow
-                            elif dk == "tsf" and did_i in self.mine_layout.tsfs:
-                                self.mine_layout.tsfs[did_i].pond_volume_m3 += flow
-                                self.mine_layout.tsfs[did_i].flux["runoff_in_m3"] += flow
-                            else:
-                                self.water.pit_water_m3 += flow
-                            self.water.channel_flow_m3 += flow
-                            ch["last_flow_m3_day"] = round(float(ch["last_flow_m3_day"]) + flow / dt_days, 1)
-                            rem -= flow
-                        if rem <= EPS:
-                            break
-                if rem > EPS:
-                    # Capture in any available Contact / Sediment Pond, else route into Mine Pit (zero discharge!)
-                    self._deposit_to_pond_or_pit(
-                        rem, preferred_kinds=("contact_pond", "sediment_pond"), dt_days=dt_days,
-                    )
-
-        # 5. Active gravity Drainage Channels between storage nodes (pond/tsf -> pond/tsf)
-        for _, ch in built_channels:
-            if ch.get("kind") != "drainage":
-                continue
-            src, dst = ch.get("source"), ch.get("dest")
-            if not src or not dst or not src.startswith(("pond:", "tsf:")):
-                continue
-            avail = self._water_node_avail(src)
-            if avail <= EPS:
-                continue
-            cap = float(ch.get("capacity_m3_day", self.default_channel_m3_day)) * dt_days
-            moved = self._water_node_transfer(src, dst, min(avail * 0.5, cap))
-            if moved > EPS:
-                self.water.channel_flow_m3 += moved
-                ch["last_flow_m3_day"] = round(float(ch["last_flow_m3_day"]) + moved / dt_days, 1)
-
-        # 6. Pressurized Water Pipes & Pump Stations (respects Phase 11.1 operator water-level setpoints!)
-        pumped_from_node: dict[str, float] = {}
-        for pipe_id, wp in built_pipes:
-            src, dst = wp.get("source"), wp.get("dest")
-            if not src or not dst:
-                continue
-            attached_pumps = [
-                pm for pm in built_pumps
-                if pm.get("active", True) and (pm.get("pipe_id") == pipe_id or (src and pm.get("node") == src))
-            ]
-            if attached_pumps:
-                rate_m3_day = sum(float(pm.get("capacity_m3_day", self.default_pump_m3_day)) for pm in attached_pumps)
-            elif src.startswith("pit:"):
-                rate_m3_day = self.dewatering_capacity_m3_day if self.dewatering_on else 0.0
-            else:
-                rate_m3_day = float(wp.get("capacity_m3_day", self.default_pump_m3_day)) * 0.35
-            if rate_m3_day <= EPS:
-                continue
-            want_move = rate_m3_day * dt_days
-            # Respect operator water-level setpoint on source pond or TSF
-            sk, sid_s = src.split(":", 1) if ":" in src else ("", "")
-            sid_i = int(sid_s) if sid_s.isdigit() else -1
-            if sk == "pond" and sid_i in self.mine_layout.water_ponds:
-                src_p = self.mine_layout.water_ponds[sid_i]
-                if src_p.target_depth_m is not None:
-                    excess = max(0.0, (src_p.water_depth_m - src_p.target_depth_m) * src_p.area_m2)
-                    want_move = min(want_move, excess)
-            elif sk == "tsf" and sid_i in self.mine_layout.tsfs:
-                src_t = self.mine_layout.tsfs[sid_i]
-                if src_t.target_freeboard_m is not None:
-                    excess = max(0.0, min(src_t.pond_volume_m3, (src_t.target_freeboard_m - src_t.freeboard_m) * src_t.area_m2))
-                    want_move = min(want_move, excess)
-            if want_move <= EPS:
-                continue
-            moved = self._water_node_transfer(src, dst, want_move)
-            if moved > EPS:
-                self.water.pump_transfer_m3 += moved
-                pumped_from_node[src] = pumped_from_node.get(src, 0.0) + moved
-                flow_day = moved / dt_days
-                wp["last_flow_m3_day"] = round(flow_day, 1)
-                if attached_pumps:
-                    per_p = flow_day / len(attached_pumps)
-                    for pm in attached_pumps:
-                        pm["last_flow_m3_day"] = round(float(pm["last_flow_m3_day"]) + per_p, 1)
-
-        # 6b. Phase 11.1 Active Water-Level Setpoint Status & Permitted Discharge Drawdown
-        for pid_wp, wp_pond in built_ponds:
-            if wp_pond.target_depth_m is None:
-                wp_pond.setpoint_status = "none"
-                continue
-            key = f"pond:{pid_wp}"
-            excess = max(0.0, (wp_pond.water_depth_m - wp_pond.target_depth_m) * wp_pond.area_m2)
-            moved_out = pumped_from_node.get(key, 0.0)
-            if excess > EPS and not self.zero_discharge:
-                p_pumps = [pm for pm in built_pumps if pm.get("active", True) and pm.get("node") == key]
-                if p_pumps:
-                    cap_m3 = sum(float(pm.get("capacity_m3_day", self.default_pump_m3_day)) for pm in p_pumps) * dt_days
-                    dis = min(excess, cap_m3)
-                    if dis > EPS:
-                        wp_pond.volume_m3 -= dis
-                        self.water.river_discharge_m3 += dis
-                        moved_out += dis
-                        excess -= dis
-                        per_p = (dis / dt_days) / len(p_pumps)
-                        for pm in p_pumps:
-                            pm["last_flow_m3_day"] = round(float(pm["last_flow_m3_day"]) + per_p, 1)
-            if excess <= 1.0:
-                wp_pond.setpoint_status = "holding"
-            elif moved_out > EPS:
-                wp_pond.setpoint_status = "pumping"
-            else:
-                wp_pond.setpoint_status = "blocked"
-
-        for tid, tsf in built_tsfs:
-            if tsf.target_freeboard_m is None:
-                tsf.setpoint_status = "none"
-                continue
-            key = f"tsf:{tid}"
-            excess = max(0.0, min(tsf.pond_volume_m3, (tsf.target_freeboard_m - tsf.freeboard_m) * tsf.area_m2))
-            moved_out = pumped_from_node.get(key, 0.0)
-            if excess > EPS and not self.zero_discharge:
-                t_pumps = [pm for pm in built_pumps if pm.get("active", True) and pm.get("node") == key]
-                if t_pumps:
-                    cap_m3 = sum(float(pm.get("capacity_m3_day", self.default_pump_m3_day)) for pm in t_pumps) * dt_days
-                    dis = min(excess, cap_m3)
-                    if dis > EPS:
-                        tsf.pond_volume_m3 -= dis
-                        tsf.flux["discharge_out_m3"] += dis
-                        self.water.river_discharge_m3 += dis
-                        moved_out += dis
-                        excess -= dis
-                        per_p = (dis / dt_days) / len(t_pumps)
-                        for pm in t_pumps:
-                            pm["last_flow_m3_day"] = round(float(pm["last_flow_m3_day"]) + per_p, 1)
-            if excess <= 1.0:
-                tsf.setpoint_status = "holding"
-            elif moved_out > EPS:
-                tsf.setpoint_status = "pumping"
-            else:
-                tsf.setpoint_status = "blocked"
-
-        # 6c. Phase 11.3 Staged TSF Embankment Raise Construction (progressive earthworks over simulated time)
-        for _, tsf in built_tsfs:
-            tsf.advance_embankment_raise(dt)
-
-        # 7. Automatic pit sump dewatering (when dewatering is ON)
-        if self.dewatering_on and self.water.pit_water_m3 > EPS:
-            pit_pumps = [
-                pm for pm in built_pumps
-                if pm.get("active", True) and str(pm.get("node") or "").startswith("pit:")
-            ]
-            extra_cap = sum(float(pm.get("capacity_m3_day", 0.0)) for pm in pit_pumps)
-            pump_cap = (self.dewatering_capacity_m3_day + extra_cap) * dt_days
-            want = min(self.water.pit_water_m3, pump_cap)
-            if want > EPS:
-                # Prefer Evaporation / Contact Ponds with spare capacity, then primary built TSF
-                rem = want
-                for kind in ("evap_pond", "contact_pond", "sediment_pond"):
-                    for _, wp_pond in built_ponds:
-                        if wp_pond.kind != kind:
-                            continue
-                        spare = max(0.0, wp_pond.usable_capacity_m3 - wp_pond.volume_m3)
-                        take = min(rem, spare)
-                        if take > EPS:
-                            self.water.pit_water_m3 -= take
-                            wp_pond.volume_m3 += take
-                            self.water.pump_transfer_m3 += take
-                            rem -= take
-                        if rem <= EPS:
-                            break
-                    if rem <= EPS:
-                        break
-                if rem > EPS:
-                    tsf = built_tsfs[0][1] if built_tsfs else None
-                    if tsf is not None:
-                        spare_tsf = max(0.0, tsf.max_pond_volume_m3 - tsf.pond_volume_m3)
-                        take = min(rem, spare_tsf) if self.zero_discharge else rem
-                        if take > EPS:
-                            self.water.pit_water_m3 -= take
-                            tsf.pond_volume_m3 += take
-                            tsf.flux["dewater_in_m3"] += take
-                            self.water.dewater_to_tsf_m3 += take
-                            rem -= take
-                    elif not self.zero_discharge:
-                        self.water.pit_water_m3 -= rem
-                        self.water.river_discharge_m3 += rem
-                        rem = 0.0
-                # Under zero_discharge with no spare pond or TSF space, remaining water stays in pit!
-
-        # 8. Freeboard enforcement on Water Ponds and TSFs (zero-discharge overflows to Evap Pond -> Mine Pit)
-        for pid_wp, wp_pond in built_ponds:
-            excess = wp_pond.volume_m3 - wp_pond.usable_capacity_m3
-            if excess > EPS:
-                wp_pond.volume_m3 -= excess
-                wp_pond.overflow_m3 += excess
-                if dt_days > EPS:
-                    wp_pond.last_overflow_m3_day += excess / dt_days
-                if self.zero_discharge:
-                    self._deposit_to_pond_or_pit(
-                        excess,
-                        preferred_kinds=("evap_pond", "contact_pond", "sediment_pond"),
-                        exclude_pond_id=pid_wp,
-                        allow_tsf=True,
-                    )
-                else:
-                    self.water.river_discharge_m3 += excess
-
-        for _, tsf in built_tsfs:
-            excess = tsf.pond_volume_m3 - tsf.max_pond_volume_m3
-            if excess > EPS:
-                tsf.pond_volume_m3 -= excess
-                if self.zero_discharge:
-                    tsf.flux["overflow_out_m3"] += excess
-                    self._deposit_to_pond_or_pit(
-                        excess,
-                        preferred_kinds=("evap_pond", "contact_pond", "sediment_pond"),
-                        allow_tsf=False,
-                    )
-                else:
-                    tsf.flux["discharge_out_m3"] += excess
-                    self.water.river_discharge_m3 += excess
-
-        # 9. Acid Rock Drainage (ARD) generation from exposed PAF waste & lime neutralization
-        if has_paf:
-            rain_factor = max(0.1, eff_rain_mm_day / 2.5)
-            unseg_acid = self.water.paf_waste_unsegregated_t * self.ard_rate_kg_t_day * rain_factor * dt_days
-            seg_acid = (
-                self.water.paf_waste_segregated_t
-                * self.ard_rate_kg_t_day
-                * (1.0 - self.paf_cover_efficiency)
-                * rain_factor
-                * dt_days
-            )
-            acid = unseg_acid + seg_acid
-            if acid > EPS:
-                self.water.ard_acidity_kg += acid
-                if self.ard_treatment_on:
-                    self.water.ard_neutralized_kg += acid
-                    self.water.lime_consumed_kg += acid * self.lime_stoich_ratio
-                else:
-                    self.water.ard_untreated_kg += acid
-
-        # Record instantaneous m3/day rates for Phase 13A GoldSim-style Water Balance Diagram
-        if dt_days > EPS:
-            self.last_water_rates.update({
-                "eff_rain_mm_day": round(eff_rain_mm_day, 2),
-                "eff_evap_mm_day": round(eff_evap_mm_day, 2),
-                "storm_mm_day": round(storm_mm_day, 2),
-                "rain_m3_day": round((self.water.rainfall_m3 - w_rain0) / dt_days, 1),
-                "evap_m3_day": round((self.water.evaporation_m3 - w_evap0) / dt_days, 1),
-                "gw_m3_day": round((self.water.groundwater_m3 - w_gw0) / dt_days, 1),
-                "runoff_m3_day": round((self.water.runoff_in_m3 - w_runoff0) / dt_days, 1),
-                "diverted_m3_day": round((self.water.diverted_runoff_m3 - w_div0) / dt_days, 1),
-                "seepage_m3_day": round((self.water.seepage_m3 - w_seep0) / dt_days, 1),
-                "dewater_m3_day": round((self.water.dewater_to_tsf_m3 - w_dewater0) / dt_days, 1),
-                "pump_m3_day": round((self.water.pump_transfer_m3 - w_pump0) / dt_days, 1),
-                "river_m3_day": round((self.water.river_discharge_m3 - w_river0) / dt_days, 1),
-            })
-
-        # Expire completed storm event cleanly
-        if self.active_storm is not None:
-            end_s = float(self.active_storm["start_s"]) + float(self.active_storm["duration_s"])
-            if t1_s >= end_s - EPS:
-                self.active_storm = None
+        advance_water(self, dt)
 
     def _water_loop(self):
         step = max(1.0, self.water_step_s)
@@ -1593,195 +1252,11 @@ class MineSim:
         return ev.to_dict(now_s)
 
     def water_balance(self) -> dict:
-        tsf_pond = sum(t.pond_volume_m3 for t in self.mine_layout.tsfs.values())
-        tsf_solids = sum(t.solids_t for t in self.mine_layout.tsfs.values())
-        water_ponds = sum(wp.volume_m3 for wp in self.mine_layout.water_ponds.values())
-        return self.water.check(
-            tsf_pond,
-            tsf_solids,
-            self.tailings_solids_t,
-            waste_dumped_t=self.waste_dumped_t,
-            water_ponds_m3=water_ponds,
-        )
+        return compute_water_balance(self)
 
     def water_network_state(self) -> dict:
         """Phase 13A: GoldSim-style node-link water balance schematic data with live rates & closure."""
-        wb = self.water_balance()
-        rates = self.last_water_rates
-        eff_r, eff_e, storm_r = self.effective_climate_rates()
-        now_s = float(self.env.now)
-        day_of_year = (now_s / 86400.0) % 365.0
-        month_idx = int((day_of_year / 365.0) * 12.0) % 12
-        storm = self.active_storm
-        storm_rem_h = 0.0
-        storm_active = False
-        if storm is not None:
-            end_s = float(storm["start_s"]) + float(storm["duration_s"])
-            if now_s < end_s - EPS:
-                storm_active = True
-                storm_rem_h = round(max(0.0, (end_s - now_s) / 3600.0), 1)
-
-        if self.climate_profile == "steady":
-            m_rain = [round(self.rainfall_mm_day, 2)] * 12
-            m_evap = [round(self.evaporation_mm_day, 2)] * 12
-        elif self.climate_profile == "custom" and self.custom_monthly_rain and self.custom_monthly_evap:
-            m_rain = [round(v, 2) for v in self.custom_monthly_rain]
-            m_evap = [round(v, 2) for v in self.custom_monthly_evap]
-        else:
-            spec = CLIMATE_PROFILES.get(self.climate_profile, CLIMATE_PROFILES["steady"])
-            m_rain = list(spec["monthly_rain_mm_day"] or [self.rainfall_mm_day] * 12)
-            m_evap = list(spec["monthly_evap_mm_day"] or [self.evaporation_mm_day] * 12)
-
-        nodes: list[dict] = []
-        pit_for_geo = self.pit or (next(iter(self.mine_layout.pits.values())) if self.mine_layout.pits else None)
-        pit_id = self.active_pit_id or (min(self.mine_layout.pits) if self.mine_layout.pits else None)
-        if pit_for_geo is not None:
-            p_area = max(100.0, float(pit_for_geo.rect[2] * pit_for_geo.rect[3]))
-            p_water = self._pit_water_share_m3(pit_for_geo)
-            p_depth = p_water / p_area
-            flood_lim = self._feedback_cfg("pit_flood_depth_m", 1.0)
-            p_cap = flood_lim * p_area
-            p_status = "crit" if p_depth >= flood_lim else ("warn" if p_depth >= flood_lim * 0.5 else "ok")
-            nodes.append({
-                "id": f"pit:{pit_id}",
-                "kind": "pit",
-                "target_id": pit_id,
-                "label": f"Pit {pit_id} Sump",
-                "storage_m3": round(p_water, 1),
-                "capacity_m3": round(p_cap, 1),
-                "fill_pct": round(min(100.0, (p_depth / max(flood_lim, EPS)) * 100.0), 1),
-                "depth_m": round(p_depth, 2),
-                "freeboard_m": None,
-                "target_m": None,
-                "setpoint_status": "on" if self.dewatering_on else "off",
-                "status": p_status,
-            })
-
-        for wpid, wp in sorted(self.mine_layout.water_ponds.items()):
-            pct = wp.fill_pct
-            st = (
-                "crit"
-                if (wp.last_overflow_m3_day > 0.5 or wp.freeboard_m < wp.min_freeboard_m * 0.5)
-                else ("warn" if pct >= 80.0 else "ok")
-            )
-            nodes.append({
-                "id": f"pond:{wpid}",
-                "kind": "water_pond",
-                "pond_kind": wp.kind,
-                "target_id": wpid,
-                "label": f"{wp.label.replace(' Water ', ' ')} {wpid}",
-                "storage_m3": round(wp.volume_m3, 1),
-                "capacity_m3": round(wp.usable_capacity_m3, 1),
-                "fill_pct": round(pct, 1),
-                "depth_m": round(wp.water_depth_m, 2),
-                "freeboard_m": round(wp.freeboard_m, 2),
-                "overflow_m3": round(wp.overflow_m3, 1),
-                "last_overflow_m3_day": round(wp.last_overflow_m3_day, 1),
-                "target_m": None if wp.target_depth_m is None else round(wp.target_depth_m, 2),
-                "setpoint_status": wp.setpoint_status,
-                "status": st,
-            })
-
-        fb_halt = self._feedback_cfg("tsf_halt_freeboard_m", 0.5)
-        fb_thr = self._feedback_cfg("tsf_throttle_freeboard_m", 2.0)
-        for tid, tsf in sorted(self.mine_layout.tsfs.items()):
-            cap = max(1.0, tsf.max_pond_volume_m3)
-            pct = min(100.0, (tsf.pond_volume_m3 / cap) * 100.0)
-            st = "crit" if tsf.freeboard_m < fb_halt else ("warn" if tsf.freeboard_m < fb_thr else "ok")
-            nodes.append({
-                "id": f"tsf:{tid}",
-                "kind": "tsf",
-                "target_id": tid,
-                "label": f"TSF {tid}",
-                "storage_m3": round(tsf.pond_volume_m3, 1),
-                "capacity_m3": round(cap, 1),
-                "fill_pct": round(pct, 1),
-                "depth_m": round(tsf.pond_depth_m, 2),
-                "freeboard_m": round(tsf.freeboard_m, 2),
-                "target_m": None if tsf.target_freeboard_m is None else round(tsf.target_freeboard_m, 2),
-                "setpoint_status": tsf.setpoint_status,
-                "status": st,
-            })
-
-        for plid, pl in sorted(self.mine_layout.plants.items()):
-            st = "ok" if pl.state == "running" else ("crit" if "halt" in pl.state else "warn")
-            nodes.append({
-                "id": f"plant:{plid}",
-                "kind": "plant",
-                "target_id": plid,
-                "label": f"Plant {plid} ({pl.route_spec['label']})",
-                "storage_m3": 0.0,
-                "capacity_m3": 0.0,
-                "fill_pct": 0.0,
-                "depth_m": None,
-                "freeboard_m": None,
-                "target_m": None,
-                "setpoint_status": pl.state,
-                "status": st,
-            })
-
-        links: list[dict] = [
-            {"id": "rain", "from": "atmosphere", "to": "site", "label": "Rainfall", "flow_m3_day": float(rates.get("rain_m3_day", 0.0)), "cumulative_m3": round(wb["rainfall_m3"], 1), "kind": "inflow"},
-            {"id": "runoff", "from": "catchment", "to": "ponds", "label": "Pad Runoff", "flow_m3_day": float(rates.get("runoff_m3_day", 0.0)), "cumulative_m3": round(wb["runoff_in_m3"], 1), "kind": "inflow"},
-            {"id": "gw", "from": "groundwater", "to": f"pit:{pit_id}" if pit_id else "site", "label": "Groundwater", "flow_m3_day": float(rates.get("gw_m3_day", 0.0)), "cumulative_m3": round(wb["groundwater_m3"], 1), "kind": "inflow"},
-            {"id": "makeup", "from": "makeup_source", "to": "plant", "label": "Fresh Makeup", "flow_m3_day": float(rates.get("makeup_m3_day", 0.0)), "cumulative_m3": round(wb["makeup_m3"], 1), "kind": "inflow"},
-            {"id": "slurry", "from": "plant", "to": "tsf", "label": "Slurry Water", "flow_m3_day": float(rates.get("slurry_m3_day", 0.0)), "cumulative_m3": round(wb["reclaim_m3"] + wb["makeup_m3"], 1), "kind": "internal"},
-            {"id": "reclaim", "from": "tsf", "to": "plant", "label": "TSF Reclaim", "flow_m3_day": float(rates.get("reclaim_m3_day", 0.0)), "cumulative_m3": round(wb["reclaim_m3"], 1), "kind": "internal"},
-            {"id": "dewater", "from": "pit", "to": "ponds", "label": "Pit Dewatering", "flow_m3_day": float(rates.get("pump_m3_day", 0.0)) + float(rates.get("dewater_m3_day", 0.0)), "cumulative_m3": round(wb["pump_transfer_m3"] + wb["dewater_to_tsf_m3"], 1), "kind": "internal"},
-            {"id": "evap", "from": "site", "to": "atmosphere", "label": "Evaporation", "flow_m3_day": float(rates.get("evap_m3_day", 0.0)), "cumulative_m3": round(wb["evaporation_m3"], 1), "kind": "outflow"},
-            {"id": "seepage", "from": "tsf", "to": "groundwater", "label": "Basal Seepage", "flow_m3_day": float(rates.get("seepage_m3_day", 0.0)), "cumulative_m3": round(wb["seepage_m3"], 1), "kind": "outflow"},
-            {"id": "entrained", "from": "tsf", "to": "beach_pores", "label": "Beach Entrained", "flow_m3_day": float(rates.get("entrained_m3_day", 0.0)), "cumulative_m3": round(wb["entrained_m3"], 1), "kind": "outflow"},
-            {"id": "river", "from": "site", "to": "river", "label": "River Discharge", "flow_m3_day": float(rates.get("river_m3_day", 0.0)), "cumulative_m3": round(wb["river_discharge_m3"], 1), "kind": "outflow"},
-        ]
-
-        for pipe_id, wp_pipe in sorted(self.mine_layout.water_pipes.items()):
-            links.append({
-                "id": f"water_pipe:{pipe_id}",
-                "from": str(wp_pipe.get("source") or "site"),
-                "to": str(wp_pipe.get("dest") or "site"),
-                "label": f"Water Pipe {pipe_id}",
-                "flow_m3_day": float(wp_pipe.get("last_flow_m3_day", 0.0)),
-                "cumulative_m3": round(wb["pump_transfer_m3"], 1),
-                "kind": "pipe",
-            })
-
-        for ch_id, ch in sorted(self.mine_layout.channels.items()):
-            links.append({
-                "id": f"channel:{ch_id}",
-                "from": str(ch.get("source") or "catchment"),
-                "to": str(ch.get("dest") or "ponds"),
-                "label": f"{str(ch.get('kind', 'channel')).title()} Ch {ch_id}",
-                "flow_m3_day": float(ch.get("last_flow_m3_day", 0.0)),
-                "cumulative_m3": round(wb["channel_flow_m3"], 1),
-                "kind": "channel",
-            })
-
-        return {
-            "climate": {
-                "profile": self.climate_profile,
-                "label": CLIMATE_PROFILES.get(self.climate_profile, CLIMATE_PROFILES["steady"])["label"],
-                "day_of_year": round(day_of_year, 1),
-                "month_index": month_idx,
-                "eff_rain_mm_day": round(eff_r, 2),
-                "eff_evap_mm_day": round(eff_e, 2),
-                "storm_active": storm_active,
-                "storm_label": storm["label"] if storm_active and storm else None,
-                "storm_remaining_h": storm_rem_h,
-                "storm_mm_day": round(storm_r, 1),
-                "monthly_rain": m_rain,
-                "monthly_evap": m_evap,
-            },
-            "nodes": nodes,
-            "links": links,
-            "totals": {
-                "inflows_m3": round(wb["inflows_m3"], 1),
-                "outflows_m3": round(wb["outflows_m3"], 1),
-                "storage_m3": round(wb["storage_m3"], 1),
-                "diverted_runoff_m3": round(wb["diverted_runoff_m3"], 1),
-                "water_balance_error_m3": wb["water_balance_error_m3"],
-                "zero_discharge": self.zero_discharge,
-            },
-        }
+        return build_water_network_state(self)
 
     def _advance_plant(self, dt: float) -> None:
         if dt <= EPS or not self.mine_layout.plants:
@@ -2106,16 +1581,110 @@ class MineSim:
                 if t.state == "parked" and not t.retire:
                     self.env.process(self._truck_cycle(t))
 
-    def _record_blast(self, volume_m3: float) -> tuple[float, float]:
+    def _record_blast(self, volume_m3: float, pit_id: int | None = None, pit: Pit | None = None) -> tuple[float, float]:
         kg = volume_m3 * self.density * self.powder_factor
         self.blasted_bank_m3 += volume_m3
         self.explosives_kg += kg
+        self._blast_seq += 1
+        if pit is not None:
+            self._last_blast_pattern = self._build_blast_pattern(
+                pit_id=int(pit_id if pit_id is not None else (self.active_pit_id or 1)),
+                pit=pit,
+                volume_m3=volume_m3,
+                explosives_kg=kg,
+            )
         return volume_m3, kg
 
-    def _auto_blast(self, pit: Pit) -> float:
+    def _build_blast_pattern(self, pit_id: int, pit: Pit, volume_m3: float, explosives_kg: float) -> dict:
+        """V76: Build a burden x spacing echelon blast-hole initiation pattern with 25 ms millisecond delays."""
+        cells = getattr(pit, "last_blasted_cells", None)
+        burden_m = 5.0
+        spacing_m = 6.0
+        delay_step_ms = 25
+        holes: list[dict] = []
+        if cells is not None and cells.size > 0:
+            nx = self.terrain.nx
+            cell = self.terrain.cell
+            ci = cells % nx
+            cj = cells // nx
+            xs = (ci + 0.5) * cell
+            ys = (cj + 0.5) * cell
+            zs = self.terrain.flat[cells]
+            # Snap cells into a burden x spacing grid (keeping one representative collar per grid cell)
+            lp = self.mine_layout.loading_points.get(pit_id)
+            if lp is None:
+                px, py, pw, pl = pit.rect
+                lp = (px + pw, py + pl * 0.5)
+            # Determine echelon primary axis pointing away from the free face / loading point
+            cx_m = float(xs.mean())
+            cy_m = float(ys.mean())
+            dx = cx_m - float(lp[0])
+            dy = cy_m - float(lp[1])
+            norm = math.hypot(dx, dy)
+            ux, uy = (dx / norm, dy / norm) if norm > 1e-6 else (-1.0, 0.0)
+            vx, vy = -uy, ux
+
+            buckets: dict[tuple[int, int], tuple[float, float, float, float, float]] = {}
+            for k in range(cells.size):
+                x = float(xs[k])
+                y = float(ys[k])
+                z = float(zs[k])
+                along = (x - float(lp[0])) * ux + (y - float(lp[1])) * uy
+                across = (x - float(lp[0])) * vx + (y - float(lp[1])) * vy
+                r_idx = int(math.floor(along / burden_m))
+                c_idx = int(math.floor(across / spacing_m))
+                key = (r_idx, c_idx)
+                if key not in buckets:
+                    buckets[key] = (x, y, z, along, across)
+
+            if buckets:
+                min_r = min(k[0] for k in buckets)
+                min_c = min(k[1] for k in buckets)
+                ordered = sorted(buckets.items(), key=lambda kv: (kv[0][0] - min_r, kv[0][1] - min_c))
+                # Downsample uniformly if a huge shot spans > 28 holes so 3D rendering stays crisp
+                if len(ordered) > 28:
+                    step = len(ordered) / 28.0
+                    ordered = [ordered[int(i * step)] for i in range(28)]
+                for (r_idx, c_idx), (x, y, z, _, _) in ordered:
+                    row = r_idx - min_r
+                    col = c_idx - min_c
+                    delay_ms = int(row * delay_step_ms + col * 8)
+                    holes.append({
+                        "x": round(x, 2),
+                        "y": round(y, 2),
+                        "z": round(z, 2),
+                        "row": int(row),
+                        "col": int(col),
+                        "delay_ms": delay_ms,
+                    })
+                holes.sort(key=lambda h: (h["delay_ms"], h["row"], h["col"]))
+
+        duration_ms = int(holes[-1]["delay_ms"]) if holes else 0
+        return {
+            "seq": int(self._blast_seq),
+            "pit_id": int(pit_id),
+            "bench": int(pit.bench) + 1,
+            "time_s": round(float(self.env.now), 2),
+            "bank_m3": round(float(volume_m3), 1),
+            "explosives_kg": round(float(explosives_kg), 1),
+            "burden_m": burden_m,
+            "spacing_m": spacing_m,
+            "delay_step_ms": delay_step_ms,
+            "duration_ms": duration_ms,
+            "hole_count": len(holes),
+            "holes": holes,
+        }
+
+    def _auto_blast(self, pit: Pit, pit_id: int | None = None) -> float:
         vol = pit.blast(self.default_blast_bank_m3)
         if vol > 0.0:
-            self._record_blast(vol)
+            pid = pit_id
+            if pid is None:
+                for k_id, p_obj in self.mine_layout.pits.items():
+                    if p_obj is pit:
+                        pid = k_id
+                        break
+            self._record_blast(vol, pit_id=pid, pit=pit)
         return vol
 
     def blast_pit(self, pit_id: int, volume_m3: float | None = None) -> tuple[float, float]:
@@ -2133,8 +1702,8 @@ class MineSim:
         vol = pit.blast(target)
         if vol <= 0.0:
             return 0.0, 0.0
-        vol, kg = self._record_blast(vol)
-        if pit_id == self.active_pit_id:
+        vol, kg = self._record_blast(vol, pit_id=pit_id, pit=pit)
+        if pit_id == self.active_pit_id or any(s.get("pit_id") == pit_id for s in self._excavator_slots):
             self._notify_blast()
         return vol, kg
 
@@ -2159,8 +1728,8 @@ class MineSim:
         vol = pit.blast_rect(x, y, width, length)
         if vol <= 0.0:
             return 0.0, 0.0
-        vol, kg = self._record_blast(vol)
-        if pit_id == self.active_pit_id:
+        vol, kg = self._record_blast(vol, pit_id=pit_id, pit=pit)
+        if pit_id == self.active_pit_id or any(s.get("pit_id") == pit_id for s in self._excavator_slots):
             self._notify_blast()
         return vol, kg
 
@@ -2853,9 +2422,13 @@ class MineSim:
         self.excavator_count = n
         self._excavator_pool = simpy.Store(self.env)
         self._excavator_slots = []
+        self._slot_resources = {}
         for idx in range(n):
             self._excavator_pool.put(idx)
-            self._excavator_slots.append({"id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None})
+            self._excavator_slots.append({
+                "id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None,
+                "pit_id": None, "dump_id": None, "stockpile_id": None, "paf_dump_id": None,
+            })
         self._sync_excavator_state()
 
     def add_excavator(self) -> int:
@@ -2863,7 +2436,10 @@ class MineSim:
             raise ValueError("Maximum fleet of 6 excavators reached")
         idx = self.excavator_count
         self.excavator_count += 1
-        self._excavator_slots.append({"id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None})
+        self._excavator_slots.append({
+            "id": idx + 1, "state": "idle", "busy_s": 0.0, "truck_id": None,
+            "pit_id": None, "dump_id": None, "stockpile_id": None, "paf_dump_id": None,
+        })
         self._excavator_pool.put(idx)
         return self.excavator_count
 
@@ -3120,13 +2696,33 @@ class MineSim:
             if truck.retire and truck.payload_t <= EPS:
                 self.trucks.remove(truck)
                 return
-            pit, dump = self.pit, self.dump
-            route = self._resolve_route()
+
+            indep_mode = self._has_independent_excavators()
+            if indep_mode:
+                active_slots = self._active_assigned_slots()
+                if not active_slots and truck.payload_t <= EPS:
+                    self._park(truck)
+                    return
+                chosen_slot = active_slots[(truck.id - 1) % len(active_slots)] if active_slots else 0
+                pid_c, pit, did_c, dump, sid_c, sp_c, paf_id_c, paf_c, route, r_ore_c, r_paf_c = self._slot_assignment(chosen_slot)
+                local_idx = sum(1 for k in range(chosen_slot) if self._slot_assignment(k)[0] == pid_c)
+            else:
+                chosen_slot = 0
+                local_idx = 0
+                pit, dump = self.pit, self.dump
+                sp_c, paf_c = self.stockpile, self.paf_dump
+                route = self._resolve_route()
+                r_ore_c = self._resolve_ore_route()
+                r_paf_c = self._resolve_paf_route()
+
             if pit is None or dump is None or route is None or (pit.complete and truck.payload_t <= EPS):
                 self._park(truck)
                 return
-            self.route = route
+            if not indep_mode:
+                self.route = route
             truck.route = route
+            if indep_mode:
+                truck.excavator_slot = chosen_slot
 
             resumed_loaded = truck.payload_t > EPS
             if resumed_loaded:
@@ -3136,7 +2732,7 @@ class MineSim:
                 # Drive down the in-pit ramp (empty, rim -> excavator) for ramp-enabled pits
                 if pit.ramp:
                     rim_xyz = self._rim_xyz(route)
-                    ex_xyz = self._excavator_xyz(pit, route)
+                    ex_xyz = self._excavator_xyz(pit, route, local_idx if indep_mode else 0)
                     truck.in_pit = True
                     truck.ramp_rim = rim_xyz
                     truck.ramp_ex = ex_xyz
@@ -3152,14 +2748,26 @@ class MineSim:
                 truck.set("queue", env.now)
                 self.load_queue.append(truck)
                 t_arrive = env.now
-                slot_idx = yield self._excavator_pool.get()
+                slot_req = None
+                if indep_mode:
+                    slot_idx = chosen_slot
+                    slot_res = self._slot_resource(slot_idx)
+                    slot_req = slot_res.request()
+                    yield slot_req
+                else:
+                    slot_idx = yield self._excavator_pool.get()
                 slot = self._excavator_slots[slot_idx]
                 truck.excavator_slot = slot_idx
                 slot["truck_id"] = truck.id
                 try:
                     while True:
-                        pit, dump = self.pit, self.dump
-                        route = self._resolve_route()
+                        if indep_mode:
+                            pid_c, pit, did_c, dump, sid_c, sp_c, paf_id_c, paf_c, route, r_ore_c, r_paf_c = self._slot_assignment(slot_idx)
+                            local_idx = sum(1 for k in range(slot_idx) if self._slot_assignment(k)[0] == pid_c)
+                        else:
+                            pit, dump = self.pit, self.dump
+                            route = self._resolve_route()
+                            local_idx = slot_idx
                         if pit is None or dump is None or route is None or pit.complete:
                             self.load_queue.remove(truck)
                             truck.queue_time_s += env.now - t_arrive
@@ -3185,7 +2793,7 @@ class MineSim:
                         if pit.has_blasted_on_current_bench():
                             break
                         if self.auto_blast:
-                            if self._auto_blast(pit) > EPS:
+                            if self._auto_blast(pit, pit_id=(pid_c if indep_mode else self.active_pit_id)) > EPS:
                                 break
                             self.load_queue.remove(truck)
                             truck.queue_time_s += env.now - t_arrive
@@ -3197,14 +2805,15 @@ class MineSim:
 
                     self.load_queue.remove(truck)
                     truck.queue_time_s += env.now - t_arrive
-                    self.route = route
+                    if not indep_mode:
+                        self.route = route
                     truck.route = route
 
                     in_pit_load = pit.ramp
                     truck.in_pit = in_pit_load
                     if in_pit_load:
                         truck.ramp_rim = self._rim_xyz(route)
-                        truck.ramp_ex = self._excavator_xyz(pit, route, slot_idx)
+                        truck.ramp_ex = self._excavator_xyz(pit, route, local_idx)
                     else:
                         truck.ramp_rim = None
                         truck.ramp_ex = None
@@ -3223,13 +2832,13 @@ class MineSim:
                     while truck.payload_t < self.payload_t - 0.5 * self.bucket_t:
                         if in_pit_load and not pit.complete:
                             prev_bench = pit.bench
-                            cur_ex = self._excavator_xyz(pit, route, slot_idx)
+                            cur_ex = self._excavator_xyz(pit, route, local_idx)
                         got_m3, got_m, got_d, got_paf = self._dig_bucket_geology(pit, self.bucket_t / self.density)
                         if got_m3 <= 0:
                             break
                         if in_pit_load:
                             if not pit.complete and pit.bench == prev_bench:
-                                truck.ramp_ex = self._excavator_xyz(pit, route, slot_idx)
+                                truck.ramp_ex = self._excavator_xyz(pit, route, local_idx)
                             else:
                                 truck.ramp_ex = cur_ex
                         got_t = got_m3 * self.density
@@ -3258,40 +2867,52 @@ class MineSim:
                     if slot["state"] in ("loading", "waiting"):
                         slot["state"] = "idle"
                         self._sync_excavator_state()
-                    self._excavator_pool.put(slot_idx)
+                    if indep_mode and slot_req is not None:
+                        self._slot_resource(slot_idx).release(slot_req)
+                    else:
+                        self._excavator_pool.put(slot_idx)
 
                 if truck.payload_t <= 0:
-                    if self.pit is None or self.pit.complete:
+                    if not indep_mode and (self.pit is None or self.pit.complete):
+                        self._park(truck)
+                        return
+                    if indep_mode and not self._active_assigned_slots():
                         self._park(truck)
                         return
                     continue
 
             # Classify load as ore, PAF waste, or NAF waste and pick destination & haul route
-            route_waste = self._resolve_route() or truck.route
-            self.route = route_waste
-            route_ore = self._resolve_ore_route()
-            self.route_ore = route_ore
-            route_paf = self._resolve_paf_route()
-            self.route_paf = route_paf
+            if indep_mode:
+                _, _, _, dump_now, _, sp_now, _, paf_now, route_waste, route_ore, route_paf = self._slot_assignment(truck.excavator_slot)
+                route_waste = route_waste or truck.route
+                dump = dump_now or dump
+            else:
+                route_waste = self._resolve_route() or truck.route
+                self.route = route_waste
+                route_ore = self._resolve_ore_route()
+                self.route_ore = route_ore
+                route_paf = self._resolve_paf_route()
+                self.route_paf = route_paf
+                sp_now, paf_now = self.stockpile, self.paf_dump
             load_grade_gt = self._truck_cutoff_grade(truck)
             if (
-                self.stockpile is not None
+                sp_now is not None
                 and route_ore is not None
                 and load_grade_gt >= self.cutoff_grade_gt - EPS
             ):
                 truck.material = "ore"
-                dest_dump = self.stockpile
+                dest_dump = sp_now
                 haul_route = route_ore
                 if not resumed_loaded:
                     self.ore_dug_t += truck.payload_t
             elif (
-                self.paf_dump is not None
+                paf_now is not None
                 and route_paf is not None
                 and truck.paf_t >= 0.25 * truck.payload_t - EPS
                 and truck.paf_t > EPS
             ):
                 truck.material = "paf"
-                dest_dump = self.paf_dump
+                dest_dump = paf_now
                 haul_route = route_paf
                 if not resumed_loaded:
                     self.waste_dug_t += truck.payload_t
@@ -3997,13 +3618,17 @@ class MineSim:
         }
 
     def excavator_poses(self) -> list[dict]:
-        if self.pit is None or self.route is None:
-            return []
-        lx, ly = self.route.start
         poses = []
+        seen_by_pit: dict[int, int] = {}
         for idx, slot in enumerate(self._excavator_slots):
-            x, y, z = self._excavator_xyz(self.pit, self.route, idx)
-            st = "done" if self.pit.complete and slot["state"] != "loading" else slot["state"]
+            pid, pit_obj, did, _, sid, _, _, _, r_w, _, _ = self._slot_assignment(idx)
+            if pit_obj is None or r_w is None:
+                continue
+            local_idx = seen_by_pit.get(int(pid), 0)
+            seen_by_pit[int(pid)] = local_idx + 1
+            lx, ly = r_w.start
+            x, y, z = self._excavator_xyz(pit_obj, r_w, local_idx)
+            st = "done" if pit_obj.complete and slot["state"] != "loading" else slot["state"]
             poses.append({
                 "id": slot["id"],
                 "slot": idx,
@@ -4017,7 +3642,9 @@ class MineSim:
                     1,
                 ) if self.env.now > EPS else 0.0,
                 "bucket_t": round(float(self.bucket_t), 1),
-                "pit_id": self.active_pit_id,
+                "pit_id": pid,
+                "dump_id": did,
+                "stockpile_id": sid,
             })
         return poses
 
@@ -4558,30 +4185,95 @@ class MineSim:
         """Return collision-free, lane-aligned, ramp-following poses for the full truck fleet."""
         ex_poses = self.excavator_poses() if excavator_poses is None else excavator_poses
         wall_ramp = None
+        wall_ramps_by_pit: dict[int, dict] = {}
         if layout_data is not None:
             for p in layout_data.get("pits", []):
-                if p.get("id") == self.active_pit_id and p.get("wall_ramp"):
-                    wall_ramp = p["wall_ramp"]
-                    break
-        elif self.pit is not None and self.active_pit_id is not None:
-            wall_ramp = self.build_pit_wall_ramp(self.pit, self.active_pit_id)
-        return resolve_fleet_poses(self, ex_poses, wall_ramp=wall_ramp)
+                if p.get("wall_ramp"):
+                    wall_ramps_by_pit[int(p["id"])] = p["wall_ramp"]
+                    if p.get("id") == self.active_pit_id:
+                        wall_ramp = p["wall_ramp"]
+        else:
+            for pid, p_obj in self.mine_layout.pits.items():
+                wr = self.build_pit_wall_ramp(p_obj, pid)
+                if wr:
+                    wall_ramps_by_pit[int(pid)] = wr
+                    if pid == self.active_pit_id:
+                        wall_ramp = wr
+        return resolve_fleet_poses(
+            self,
+            ex_poses,
+            wall_ramp=wall_ramp,
+            wall_ramps_by_pit=wall_ramps_by_pit,
+        )
+
+    def fleet_traffic_summary(self, truck_poses: list[dict] | None = None) -> dict:
+        """V94: Live fleet haul speed, queue ratio, and active yielding-truck counter."""
+        poses = self.truck_poses() if truck_poses is None else truck_poses
+        total = len(poses)
+        if total == 0:
+            return {
+                "total_trucks": 0,
+                "moving_trucks": 0,
+                "queued_trucks": 0,
+                "yielding_trucks": 0,
+                "avg_haul_kmh": 0.0,
+                "queue_ratio_pct": 0.0,
+            }
+        v_loaded_kmh = float(self.cfg["trucks"]["speed_loaded_kmh"])
+        v_empty_kmh = float(self.cfg["trucks"]["speed_empty_kmh"])
+        v_ramp_l_kmh = float(self.v_ramp_loaded) * 3.6
+        v_ramp_e_kmh = float(self.v_ramp_empty) * 3.6
+        speeds: list[float] = []
+        moving = 0
+        queued = 0
+        yielding = 0
+        for p in poses:
+            st = str(p.get("state", ""))
+            if p.get("yielded"):
+                yielding += 1
+            if st in ("queue", "dump_queue"):
+                queued += 1
+            elif st == "haul":
+                moving += 1
+                speeds.append(v_loaded_kmh * (0.45 if p.get("yielded") else 1.0))
+            elif st == "return":
+                moving += 1
+                speeds.append(v_empty_kmh * (0.45 if p.get("yielded") else 1.0))
+            elif st == "ramp_up":
+                moving += 1
+                speeds.append(v_ramp_l_kmh)
+            elif st == "ramp_down":
+                moving += 1
+                speeds.append(v_ramp_e_kmh * (0.45 if p.get("yielded") else 1.0))
+        avg_kmh = (sum(speeds) / len(speeds)) if speeds else 0.0
+        return {
+            "total_trucks": total,
+            "moving_trucks": moving,
+            "queued_trucks": queued,
+            "yielding_trucks": yielding,
+            "avg_haul_kmh": round(avg_kmh, 1),
+            "queue_ratio_pct": round((queued / total) * 100.0, 1),
+        }
 
     def snapshot(self) -> dict:
         idx, z = self.terrain.pop_dirty()
         blasted, unblasted = self.terrain.pop_blasted_dirty()
         layout_data = self.layout()
         ex_poses = self.excavator_poses()
+        tr_poses = self.truck_poses(excavator_poses=ex_poses, layout_data=layout_data)
+        st = self.stats()
+        st["fleet_traffic"] = self.fleet_traffic_summary(tr_poses)
         return {
             "time": round(self.env.now, 2),
-            "trucks": self.truck_poses(excavator_poses=ex_poses, layout_data=layout_data),
+            "trucks": tr_poses,
             "excavator": ex_poses[0] if ex_poses else None,
             "excavators": ex_poses,
             "topsoil_ops": self.topsoil_ops_snapshot(),
-            "stats": self.stats(),
+            "stats": st,
             "water_network": self.water_network_state(),
             "blueprint": self.blueprint.snapshot(),
             "layout": layout_data,
+            "last_blast_pattern": self._last_blast_pattern,
             "terrain_diff": {
                 "idx": idx,
                 "z": z,

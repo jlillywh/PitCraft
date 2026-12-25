@@ -409,6 +409,80 @@ class Terrain:
         blasted_off = [i for i in idx if not self.blasted[i]]
         return blasted_on, blasted_off
 
+    def sample_profile(
+        self,
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        *,
+        samples: int = 80,
+        block_model=None,
+        cutoff_gt: float = 0.0,
+    ) -> dict:
+        """V96: Sample a 2D elevation & geology cross-section along (x0, y0) -> (x1, y1)."""
+        n = max(4, min(240, int(samples)))
+        w_m = self.nx * self.cell
+        l_m = self.ny * self.cell
+        ax = max(0.0, min(w_m, float(x0)))
+        ay = max(0.0, min(l_m, float(y0)))
+        bx = max(0.0, min(w_m, float(x1)))
+        by = max(0.0, min(l_m, float(y1)))
+        length_m = math.hypot(bx - ax, by - ay)
+        orig_flat = self.original.reshape(-1)
+        pts: list[dict] = []
+        min_z = float("inf")
+        max_z = float("-inf")
+        max_cut = 0.0
+        max_fill = 0.0
+        unit = getattr(block_model, "unit", "g/t Au") if block_model is not None else "g/t Au"
+        dep = getattr(block_model, "deposit", "gold") if block_model is not None else "gold"
+        for k in range(n):
+            f = k / (n - 1)
+            x = ax + f * (bx - ax)
+            y = ay + f * (by - ay)
+            ci = min(self.nx - 1, max(0, int(x / self.cell)))
+            cj = min(self.ny - 1, max(0, int(y / self.cell)))
+            idx = cj * self.nx + ci
+            cur_z = float(self._flat[idx])
+            org_z = float(orig_flat[idx])
+            dz = cur_z - org_z
+            if dz < -max_cut:
+                max_cut = -dz
+            if dz > max_fill:
+                max_fill = dz
+            min_z = min(min_z, cur_z, org_z)
+            max_z = max(max_z, cur_z, org_z)
+            grade = 0.0
+            is_ore = False
+            if block_model is not None:
+                gm = block_model.element_grades_at(x, y, cur_z - 2.5)
+                grade = float(gm["Cu"] if dep == "copper" else (gm["Fe"] if dep == "iron" else gm["Au"]))
+                is_ore = grade >= float(cutoff_gt)
+            pts.append({
+                "dist_m": round(f * length_m, 2),
+                "x": round(x, 2),
+                "y": round(y, 2),
+                "orig_z": round(org_z, 2),
+                "curr_z": round(cur_z, 2),
+                "delta_z": round(dz, 2),
+                "grade": round(grade, 3),
+                "is_ore": bool(is_ore),
+            })
+        return {
+            "ok": True,
+            "start": [round(ax, 2), round(ay, 2)],
+            "end": [round(bx, 2), round(by, 2)],
+            "length_m": round(length_m, 1),
+            "min_z": round(min_z, 2),
+            "max_z": round(max_z, 2),
+            "max_cut_m": round(max_cut, 2),
+            "max_fill_m": round(max_fill, 2),
+            "unit": str(unit),
+            "cutoff": round(float(cutoff_gt), 3),
+            "points": pts,
+        }
+
 
 def _order_by_distance(terrain: Terrain, cells: np.ndarray, x: float, y: float) -> np.ndarray:
     """Sort cells by distance from a point, ties broken by index (deterministic)."""
@@ -1163,8 +1237,10 @@ class Pit:
         """Blast the next in-situ bank volume in dig order (whole cells, current bench first)."""
         want = float(volume_m3)
         if want <= 0.0 or self.complete:
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         blasted_total = 0.0
+        newly_blasted: list[np.ndarray] = []
         for b in range(self.bench, self.n_benches):
             if blasted_total >= want - EPS:
                 break
@@ -1182,7 +1258,10 @@ class Pit:
             was_zero = self.bench_blasted[b][chosen_ks] <= EPS
             self.bench_blasted[b][chosen_ks] += chosen_vols
             blasted_total += float(chosen_vols.sum())
-            self._mark_cells_blasted(self.bench_orders[b][chosen_ks[was_zero]])
+            chosen_cells = self.bench_orders[b][chosen_ks]
+            newly_blasted.append(chosen_cells)
+            self._mark_cells_blasted(chosen_cells[was_zero])
+        self.last_blasted_cells = np.concatenate(newly_blasted) if newly_blasted else np.empty(0, dtype=np.int64)
         self.blasted_bank_m3 += blasted_total
         return blasted_total
 
@@ -1190,24 +1269,30 @@ class Pit:
         """Blast current-bench in-situ cells whose centres fall inside the rectangle."""
         w_f, l_f = float(w), float(l)
         if w_f <= 0.0 or l_f <= 0.0 or self.complete:
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         rect_cells = self.terrain.cells_in_rect(float(x), float(y), w_f, l_f)
         if rect_cells.size == 0:
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         b = self.bench
         idx_arr = self.bench_orders[b]
         in_rect = np.isin(idx_arr, rect_cells)
         if not np.any(in_rect):
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         in_situ = self._bench_in_situ_volumes(b)
         chosen_ks = np.flatnonzero(in_rect & (in_situ > EPS))
         if chosen_ks.size == 0:
+            self.last_blasted_cells = np.empty(0, dtype=np.int64)
             return 0.0
         chosen_vols = in_situ[chosen_ks]
         was_zero = self.bench_blasted[b][chosen_ks] <= EPS
         self.bench_blasted[b][chosen_ks] += chosen_vols
         blasted_total = float(chosen_vols.sum())
-        self._mark_cells_blasted(idx_arr[chosen_ks[was_zero]])
+        chosen_cells = idx_arr[chosen_ks]
+        self.last_blasted_cells = chosen_cells.copy()
+        self._mark_cells_blasted(chosen_cells[was_zero])
         self.blasted_bank_m3 += blasted_total
         return blasted_total
 
@@ -1599,6 +1684,99 @@ class Dump:
             "old_capacity_m3": round(old_cap, 1),
             "new_capacity_m3": round(new_cap, 1),
             "added_capacity_m3": round(new_cap - old_cap, 1),
+        }
+
+    def ramp_geometry(self, tip_xy: tuple[float, float] | None = None, max_grade: float = 0.10) -> dict:
+        """V95: Engineered gravel haul-ramp centerline (with automatic mid-slope switchback for max_lifts >= 4)."""
+        x0, y0, w, l = self.rect
+        cx, cy = x0 + w * 0.5, y0 + l * 0.5
+        tx, ty = tip_xy if tip_xy is not None else (x0 - 4.0, cy)
+        g_max = max(0.05, min(0.12, float(max_grade)))
+
+        # Pick nearest perimeter edge to tip_xy and compute inward normal (ux, uy) + lateral tangent (lx, ly)
+        ex = max(x0, min(x0 + w, float(tx)))
+        ey = max(y0, min(y0 + l, float(ty)))
+        d_left, d_right = abs(ex - x0), abs(ex - (x0 + w))
+        d_bot, d_top = abs(ey - y0), abs(ey - (y0 + l))
+        m_edge = min(d_left, d_right, d_bot, d_top)
+        if m_edge == d_left:
+            ux, uy, lx, ly = 1.0, 0.0, 0.0, 1.0
+            lateral_span = l
+            inward_span = w
+        elif m_edge == d_right:
+            ux, uy, lx, ly = -1.0, 0.0, 0.0, -1.0
+            lateral_span = l
+            inward_span = w
+        elif m_edge == d_bot:
+            ux, uy, lx, ly = 0.0, 1.0, -1.0, 0.0
+            lateral_span = w
+            inward_span = l
+        else:
+            ux, uy, lx, ly = 0.0, -1.0, 1.0, 0.0
+            lateral_span = w
+            inward_span = l
+
+        base_z = float(self.terrain.height_at(ex, ey))
+        design_peak = float(np.minimum(self.max_lifts * self.lift_height, self._design_max_height).max())
+        built_h = (
+            float((self.terrain.flat[self.order] - self.base).max())
+            if self.placed_loose_m3 > EPS else 0.0
+        )
+        # Active ramp height tracks built lifts (or design peak for tall-dump planning)
+        target_h = max(built_h, min(design_peak, self.max_lifts * self.lift_height)) if self.max_lifts >= 4 else built_h
+        use_switchback = bool(self.kind == "waste" and self.max_lifts >= 4 and target_h > 10.0)
+
+        if not use_switchback:
+            run = max(12.0, min(inward_span * 0.55, target_h / g_max if target_h > EPS else 12.0))
+            p0 = [round(ex - ux * 2.0, 2), round(ey - uy * 2.0, 2), round(base_z, 2)]
+            p1 = [round(ex + ux * run, 2), round(ey + uy * run, 2), round(base_z + target_h, 2)]
+            horiz = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+            grade_pct = (target_h / max(horiz, 1e-6)) * 100.0 if target_h > EPS else 0.0
+            return {
+                "switchback": False,
+                "max_grade_pct": round(grade_pct, 2),
+                "total_length_m": round(horiz, 1),
+                "target_height_m": round(target_h, 2),
+                "points": [p0, p1],
+            }
+
+        # Tall waste dump (4-6 lifts): 2-leg switchback with level mid-slope turning pad so every leg <= max_grade!
+        half_h = target_h * 0.5
+        leg_run_needed = half_h / g_max
+        # Allow ramp to wrap smoothly along the dump flank & back so horizontal leg length ALWAYS >= leg_run_needed
+        lat_avail = max(24.0, lateral_span * 0.72)
+        in_step = max(10.0, min(inward_span * 0.36, math.sqrt(max(1.0, leg_run_needed ** 2 - min(lat_avail, leg_run_needed * 0.85) ** 2))))
+        lat_leg = math.sqrt(max(0.0, leg_run_needed ** 2 - in_step ** 2))
+        turn_pad = 10.0
+        # Start near flank toe, climb Leg 1 to mid-slope switchback pad, level 10m turn, climb Leg 2 back to crest
+        s_x = ex - lx * min(lat_leg * 0.45, lateral_span * 0.32)
+        s_y = ey - ly * min(lat_leg * 0.45, lateral_span * 0.32)
+        m1_x = s_x + ux * in_step + lx * lat_leg
+        m1_y = s_y + uy * in_step + ly * lat_leg
+        m2_x = m1_x + ux * turn_pad
+        m2_y = m1_y + uy * turn_pad
+        top_x = m2_x + ux * in_step - lx * lat_leg
+        top_y = m2_y + uy * in_step - ly * lat_leg
+        pts = [
+            [round(s_x, 2), round(s_y, 2), round(base_z, 2)],
+            [round(m1_x, 2), round(m1_y, 2), round(base_z + half_h, 2)],
+            [round(m2_x, 2), round(m2_y, 2), round(base_z + half_h, 2)],
+            [round(top_x, 2), round(top_y, 2), round(base_z + target_h, 2)],
+        ]
+        max_g = 0.0
+        tot_l = 0.0
+        for a, b in zip(pts, pts[1:]):
+            h_seg = math.hypot(b[0] - a[0], b[1] - a[1])
+            tot_l += h_seg
+            if h_seg > 1e-6:
+                max_g = max(max_g, abs(b[2] - a[2]) / h_seg)
+        return {
+            "switchback": True,
+            "max_grade_pct": round(max_g * 100.0, 2),
+            "total_length_m": round(tot_l, 1),
+            "target_height_m": round(target_h, 2),
+            "turn_pad_m": turn_pad,
+            "points": pts,
         }
 
     def expand_footprint(

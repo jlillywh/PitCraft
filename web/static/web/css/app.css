@@ -125,12 +125,13 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   bottom: calc(var(--bottom-offset) + 6px);
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(780px, calc(100vw - var(--left-offset) - var(--right-offset) - 16px));
+  max-width: min(940px, calc(100vw - var(--left-offset) - var(--right-offset) - 16px));
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 5px;
+  padding: 5px 10px;
   border-radius: 8px;
   background: rgba(12, 34, 52, 0.94);
   border: 1px solid rgba(56, 189, 248, 0.6);
@@ -1204,6 +1205,8 @@ body.hide-dh-labels .label-ore { display: none !important; }
     transform: none;
     width: auto;
     max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    overflow-x: visible;
     bottom: calc(var(--bottom-offset) + 6px);
     z-index: 32;
     padding: 6px 8px;
@@ -1251,3 +1254,19 @@ body.hide-dh-labels .label-ore { display: none !important; }
 .bp-cmp-table .delta-good { color: #22c55e; font-weight: 600; }
 .bp-cmp-table .delta-bad { color: #f87171; font-weight: 600; }
 .bp-cmp-table .delta-flat { color: #94a3b8; }
+
+/* Stage V94: Fleet Traffic Telemetry Bar */
+.fleet-traffic-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 4px 0 6px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 11px;
+  color: var(--muted);
+}
+.fleet-traffic-bar strong { color: var(--text); font-weight: 700; }
+:root[data-theme="light"] .fleet-traffic-bar { background: rgba(241, 245, 249, 0.9); border-color: rgba(100, 116, 139, 0.28); }

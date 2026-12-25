@@ -309,7 +309,31 @@ def compute_feedback_alerts(sim: "MineSim") -> list[dict]:
                 "message": f"Sub-spec iron feed ({pl.last_fe_grade_pct:.1f}% Fe < {iron_spec:.0f}%) raised tailings reject and cut Fe revenue.",
                 "fix": "Raise ore cutoff grade or tighten pit ore/waste selectivity.",
             })
-        if pl.state == "starved" and (sim.ore_dumped_t > EPS or sim.ore_processed_t > EPS):
+        if pl.state == "needs_conveyor":
+            alerts.append({
+                "id": f"plant_needs_conveyor_{pid}",
+                "severity": "halt",
+                "focus": {"type": "plant", "id": int(pid)},
+                "source": "Ore Conveyor Link",
+                "target": pl_name,
+                "cause": f"{pl_name} has no built Ore Conveyor from an Ore Stockpile",
+                "effect": "Plant halted — ore cannot reach primary crusher",
+                "message": f"{pl_name} waiting on Ore Conveyor link from Ore Stockpile.",
+                "fix": "Draw an Ore Conveyor from an Ore Stockpile to the Plant.",
+            })
+        elif pl.state == "needs_pipeline":
+            alerts.append({
+                "id": f"plant_needs_pipeline_{pid}",
+                "severity": "halt",
+                "focus": {"type": "plant", "id": int(pid)},
+                "source": "Slurry Pipeline Link",
+                "target": pl_name,
+                "cause": f"{pl_name} has no built Slurry Pipeline to a TSF",
+                "effect": "Plant halted — tailings slurry cannot discharge safely",
+                "message": f"{pl_name} waiting on Slurry Pipeline link to TSF.",
+                "fix": "Draw a Slurry Pipeline from the Plant to a Tailings Facility (TSF).",
+            })
+        elif pl.state == "starved" and (sim.ore_dumped_t > EPS or sim.ore_processed_t > EPS):
             alerts.append({
                 "id": f"mill_starved_{pid}",
                 "severity": "halt",
