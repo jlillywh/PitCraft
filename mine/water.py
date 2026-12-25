@@ -446,6 +446,7 @@ class WaterBalance:
     seepage_m3: float = 0.0
     entrained_m3: float = 0.0
     river_discharge_m3: float = 0.0
+    dust_suppression_m3: float = 0.0
     # Internal transfers (m3; cancel across the site boundary)
     reclaim_m3: float = 0.0
     dewater_to_tsf_m3: float = 0.0
@@ -494,6 +495,7 @@ class WaterBalance:
             "seepage_m3": self.seepage_m3,
             "entrained_m3": self.entrained_m3,
             "river_discharge_m3": self.river_discharge_m3,
+            "dust_suppression_m3": self.dust_suppression_m3,
             "reclaim_m3": self.reclaim_m3,
             "dewater_to_tsf_m3": self.dewater_to_tsf_m3,
             "channel_flow_m3": self.channel_flow_m3,
@@ -541,11 +543,12 @@ def export_water_balance_csv(sim) -> str:
         ("inflow", "groundwater_m3", "m3", "Pit wall & floor groundwater inflow"),
         ("inflow", "runoff_in_m3", "m3", "Contact runoff from disturbed pads"),
         ("inflow", "inflows_m3", "m3", "Total site inflows"),
-        ("outflow", "evaporation_m3", "m3", "Open-water & moist-beach evaporation"),
+        ("outflow", "evaporation_m3", "m3", "Open-water, moist-beach & WT1 dust-spray evaporation"),
         ("outflow", "seepage_m3", "m3", "TSF basal seepage"),
         ("outflow", "entrained_m3", "m3", "Interstitial pore water locked in settled tailings"),
         ("outflow", "river_discharge_m3", "m3", "Controlled off-site discharge"),
         ("outflow", "outflows_m3", "m3", "Total site outflows"),
+        ("breakdown", "dust_suppression_m3", "m3", "WT1 haul-road dust-suppression spray (included in evaporation_m3)"),
         ("internal", "reclaim_m3", "m3", "TSF supernatant water recycled to plant"),
         ("internal", "dewater_to_tsf_m3", "m3", "Pit sump water pumped to TSF"),
         ("internal", "channel_flow_m3", "m3", "Gravity drainage channel transfer"),

@@ -349,6 +349,7 @@ class MineSim:
         self.ard_rate_kg_t_day = float(wt.get("ard_rate_kg_t_day", 0.004))
         self.paf_cover_efficiency = float(wt.get("paf_cover_efficiency", 0.90))
         self.lime_stoich_ratio = float(wt.get("lime_stoich_ratio", 0.74))
+        self.dust_suppression_m3_per_km_day = max(0.0, float(wt.get("dust_suppression_m3_per_km_day", 180.0)))
         self.ard_treatment_on = bool(wt.get("ard_treatment_on", True))
         self.water_step_s = float(wt.get("step_s", 300.0))
         self.water = WaterBalance()

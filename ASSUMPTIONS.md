@@ -183,6 +183,7 @@ Keep the two in step.
 | water.ard_rate_kg_t_day | 0.004 kg/t/day | Baseline Acid Rock Drainage load (`kg CaCO3 eq` per tonne exposed unsegregated PAF waste per day at 2.5 mm/day rain). |
 | water.paf_cover_efficiency | 0.90 (90%) | ARD load reduction achieved by encapsulating PAF waste in an engineered lined/capped PAF dump. |
 | water.lime_stoich_ratio | 0.74 kg/kg | Stoichiometric hydrated lime `Ca(OH)2` per kg `CaCO3`-equivalent acidity neutralized (`74.09 / 100.09`). |
+| water.dust_suppression_m3_per_km_day | 180 m³/km/day | WT1 haul-road dust-suppression water cart spray consumption (~180 m³/day per km of active haul road; drawn from contact/sediment/evap ponds, then pit sump, then TSF, then fresh make-up; suspended when rainfall >= 10 mm/day). |
 | water.ard_treatment_on | `true` | Automatically neutralize generated ARD acidity with lime (toggle off to observe untreated discharge load). |
 | water.step_s | 300 s | Continuous water balance integration step (flushed exactly at the end of every `run_for`). |
 | water.climate_profile | `"steady"` | Seasonal climate regime (`steady`, `temperate_seasonal`, `monsoon_tropical`, `arid_desert`, or `custom` 12-month curve); defaults to `steady` so baseline scenarios remain time-invariant unless switched. |

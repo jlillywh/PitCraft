@@ -4,6 +4,7 @@ Extracted from ``mine/haulage.py`` to keep ``MineSim`` modular while preserving 
 """
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from .terrain import EPS
@@ -54,7 +55,8 @@ def advance_water(sim: MineSim, dt: float) -> None:
     ]
     excavated_pits = [p for p in all_pits if p.removed_bank_m3 > EPS]
     has_paf = (sim.water.paf_waste_unsegregated_t + sim.water.paf_waste_segregated_t) > EPS
-    if not (has_tsf or has_ponds or has_dumps or has_plants or excavated_pits or has_paf):
+    has_active_roads = bool(sim.active_trucks > 0 and sim.mine_layout.roads.roads)
+    if not (has_tsf or has_ponds or has_dumps or has_plants or excavated_pits or has_paf or has_active_roads):
         return
 
     dt_days = dt / 86400.0
@@ -73,6 +75,7 @@ def advance_water(sim: MineSim, dt: float) -> None:
     w_dewater0 = sim.water.dewater_to_tsf_m3
     w_pump0 = sim.water.pump_transfer_m3
     w_river0 = sim.water.river_discharge_m3
+    w_dust0 = sim.water.dust_suppression_m3
 
     for ch in sim.mine_layout.channels.values():
         ch["last_flow_m3_day"] = 0.0
@@ -382,6 +385,58 @@ def advance_water(sim: MineSim, dt: float) -> None:
                 tsf.flux["discharge_out_m3"] += excess
                 sim.water.river_discharge_m3 += excess
 
+    # 8b. V107: WT1 Haul-Road Dust-Suppression Water Cart Drawdown (suspended during heavy rain >= 10 mm/day)
+    dust_rate_per_km = float(getattr(sim, "dust_suppression_m3_per_km_day", 0.0))
+    if has_active_roads and dust_rate_per_km > EPS and eff_rain_mm_day < 10.0 - EPS:
+        rn = sim.mine_layout.roads
+        road_len_m = 0.0
+        for rid, nids in rn.roads.items():
+            if not sim.blueprint.is_built(f"road:{rid}"):
+                continue
+            for a_id, b_id in zip(nids, nids[1:]):
+                if a_id in rn.nodes and b_id in rn.nodes:
+                    ax, ay = rn.nodes[a_id]
+                    bx, by = rn.nodes[b_id]
+                    road_len_m += math.hypot(bx - ax, by - ay)
+        if road_len_m > EPS:
+            want_dust = (road_len_m / 1000.0) * dust_rate_per_km * dt_days
+            rem_dust = want_dust
+            # Draw from Contact / Sediment / Evap ponds first (site contact-water reuse)
+            for kind in ("contact_pond", "sediment_pond", "evap_pond"):
+                for _, wp_pond in built_ponds:
+                    if wp_pond.kind != kind:
+                        continue
+                    take = min(rem_dust, max(0.0, wp_pond.volume_m3))
+                    if take > EPS:
+                        wp_pond.volume_m3 -= take
+                        rem_dust -= take
+                    if rem_dust <= EPS:
+                        break
+                if rem_dust <= EPS:
+                    break
+            # Next draw from Pit Sump water
+            if rem_dust > EPS and sim.water.pit_water_m3 > EPS:
+                take = min(rem_dust, sim.water.pit_water_m3)
+                sim.water.pit_water_m3 -= take
+                rem_dust -= take
+            # Next draw from TSF supernatant pond
+            if rem_dust > EPS:
+                for _, tsf in built_tsfs:
+                    take = min(rem_dust, max(0.0, tsf.pond_volume_m3))
+                    if take > EPS:
+                        tsf.pond_volume_m3 -= take
+                        tsf.flux["transfer_out_m3"] += take
+                        rem_dust -= take
+                    if rem_dust <= EPS:
+                        break
+            # Any remaining shortfall comes from Fresh Make-up water
+            if rem_dust > EPS:
+                sim.water.makeup_m3 += rem_dust
+                rem_dust = 0.0
+            # Road dust-suppression spray evaporates directly into the atmosphere
+            sim.water.evaporation_m3 += want_dust
+            sim.water.dust_suppression_m3 += want_dust
+
     # 9. Acid Rock Drainage (ARD) generation from exposed PAF waste & lime neutralization
     if has_paf:
         rain_factor = max(0.1, eff_rain_mm_day / 2.5)
@@ -416,6 +471,7 @@ def advance_water(sim: MineSim, dt: float) -> None:
             "dewater_m3_day": round((sim.water.dewater_to_tsf_m3 - w_dewater0) / dt_days, 1),
             "pump_m3_day": round((sim.water.pump_transfer_m3 - w_pump0) / dt_days, 1),
             "river_m3_day": round((sim.water.river_discharge_m3 - w_river0) / dt_days, 1),
+            "dust_m3_day": round((sim.water.dust_suppression_m3 - w_dust0) / dt_days, 1),
         })
 
     if sim.active_storm is not None:
@@ -564,6 +620,7 @@ def build_water_network_state(sim: MineSim) -> dict:
         {"id": "evap", "from": "site", "to": "atmosphere", "label": "Evaporation", "flow_m3_day": float(rates.get("evap_m3_day", 0.0)), "cumulative_m3": round(wb["evaporation_m3"], 1), "kind": "outflow"},
         {"id": "seepage", "from": "tsf", "to": "groundwater", "label": "Basal Seepage", "flow_m3_day": float(rates.get("seepage_m3_day", 0.0)), "cumulative_m3": round(wb["seepage_m3"], 1), "kind": "outflow"},
         {"id": "entrained", "from": "tsf", "to": "beach_pores", "label": "Beach Entrained", "flow_m3_day": float(rates.get("entrained_m3_day", 0.0)), "cumulative_m3": round(wb["entrained_m3"], 1), "kind": "outflow"},
+        {"id": "dust", "from": "site", "to": "atmosphere", "label": "WT1 Dust Cart", "flow_m3_day": float(rates.get("dust_m3_day", 0.0)), "cumulative_m3": round(wb["dust_suppression_m3"], 1), "kind": "outflow"},
         {"id": "river", "from": "site", "to": "river", "label": "River Discharge", "flow_m3_day": float(rates.get("river_m3_day", 0.0)), "cumulative_m3": round(wb["river_discharge_m3"], 1), "kind": "outflow"},
     ]
 
